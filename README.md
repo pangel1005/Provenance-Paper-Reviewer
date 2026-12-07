@@ -149,7 +149,9 @@ parallel, no model fallback), one run each:
 
 | Model (provider) | Recall | Graded major or higher | Citations kept / rejected | Wall-clock | Cost per collection |
 |---|---|---|---|---|---|
-| `claude-haiku-5-5` (Anthropic) | **8 / 8** | 8 / 8 | **310 / 0** | **293 s** | **$0.14** billed (list price) |
+| `claude-haiku-5-5` (Anthropic), run 1 | **8 / 8** | 8 / 8 | **310 / 0** | **293 s** | **$0.14** billed (list price) |
+| `claude-haiku-5-5`, run 2 (stability) | **8 / 8** | 8 / 8 | 341 / 0 | 346 s | $0.15 |
+| `claude-sonnet-5-5` (Anthropic), Parsons only | 3 / 3 | 2 / 3 (E5 only as *Partially supported*) | 47 / 0 | 87 s | $0.33 for one paper (≈ 9× Haiku) |
 | `gemini-3.5-flash-lite` (Gemini, free tier) | 7 / 8 (missed E3) | 6 / 7 (E5 minor) | 99 / 3 | 366 s | $0 (≈ $0.28 at an estimated paid price) |
 | `gemini-3.5-flash-lite`, previous code (no quantifier leads, weaker severity rule) | 7 / 8 (missed E5) | 5 / 7 (E7, E8 minor) | 98 / 0 | 473 s | $0 |
 | `gemini-3.1-flash-lite`, first code version | 6 / 8 | – | 95 / 0 | 1 502 s (503 errors) | $0 |
@@ -158,7 +160,17 @@ On Haiku every unmatched major problem we read was a real issue in the original 
 Strittmatter Z = 2.44 cannot be reproduced from the reported allele frequencies, which a stronger model had also
 found on the unmodified starter paper. `gemini-4-hydrogen` could not be benchmarked on v2: its free-tier quota
 is about 20 requests a day, roughly one paper. Gemma 4 (31B, 26B-A4B) answered `503 high demand` every time
-we tried it.
+we tried it. `gemini-3.8-flash` ran out of its daily free quota partway through its one paper.
+
+In Haiku run 2, Meigs first failed: the model returned malformed JSON in the prompt-specified-JSON mode. The
+system now asks once for a corrected copy (`llm._json_or_retry`, covered by an offline test). After that fix
+Meigs was re-reviewed with `--resume` and run 2 also found all 8 plants.
+
+**Local models.** We tried `qwen3:8b` locally through Ollama on an 8 GB RTX 4060 Ti. With a 20 k-token paper
+context the model did not fit in VRAM (31 % of it ran on the CPU). Claim extraction alone took 652 s, and a full
+review needs about ten such calls, so roughly two hours per paper. Its output was usable (5 claims, 9 of 10
+citations verified), but it is far too slow. Judges would also need the same hardware. Local models are
+therefore not a supported provider.
 
 Two code changes, both inspired by published error-detection work, removed the previous misses:
 
