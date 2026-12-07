@@ -48,6 +48,8 @@ A fabricated citation therefore cannot reach a dossier (the competition scores i
    - The recommendation cannot contradict the findings: a major problem forces at least *Minor revision*, a
      critical one at least *Major revision*.
    - A claim with a serious documented problem cannot stay *Supported*.
+   - *Major revision* or *Reject* needs strong evidence: a critical problem, a contradicted primary claim, or a failed
+     reproduction of a primary claim; otherwise *Minor revision*.
    - **Rubric labels.** Every claim gets one of the three labels the judges use: **Verified**, **Contradicted** or
      **Cannot be assessed**, derived deterministically from our four-level verdict. *Partially supported* becomes
      **Contradicted** only when something directly contradicts the claim (evidence marked as contradicting it, a
@@ -123,10 +125,13 @@ dossiers. Highlights, all with verified verbatim locations:
 * **Labels vs detection.** Every planted error is *detected* as a documented problem, but only the errors the review
   ties to a claim change that claim's label: 5 of 8 on v3 with Haiku (6 of 8 with Opus). The error hunt runs before
   the claims exist, so its findings are not always linked to a claim.
-* **Recommendations discriminate weakly.** Across 43 reviews of the unmodified papers and 98 of planted copies, the
-  model recommends *Major revision* for 86% and 96% respectively, and finds about four "major" problems per paper in
-  both groups (most of them real issues of the published papers). The rubric labels separate the groups much better:
-  a primary claim is *Contradicted* in 52% of original reviews vs 94% of planted ones.
+* **The model's recommendations discriminate weakly.** Across 43 reviews of the unmodified papers and 98 of planted
+  copies, the model recommends *Major revision* for 86% and 96% respectively, and finds about four "major" problems
+  per paper in both groups (most of them real issues of the published papers). The rubric labels separate the groups
+  much better — a primary claim is *Contradicted* in 52% of original reviews vs 94% of planted ones — so the final
+  recommendation now uses them: *Major revision* requires a critical problem, a contradicted primary claim or a failed
+  reproduction of a primary claim. On the same reviews that gives 66% vs 93%. The ceiling also lowers 7 of the 98
+  planted reviews to *Minor revision*: those whose planted error was found but not tied to a claim (see above).
 * Our planted errors are our own design; errors of other kinds may be detected less often.
 
 ## Documented failures

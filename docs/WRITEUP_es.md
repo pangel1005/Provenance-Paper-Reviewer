@@ -52,6 +52,10 @@ Resultado: una cita fabricada no puede llegar al dossier (la regla del concurso 
    - La recomendación no puede contradecir los hallazgos: un problema mayor obliga al menos a *Minor revision*,
      y uno crítico al menos a *Major revision*.
    - Una afirmación con un problema grave no puede quedar como *Supported*.
+   - *Major revision* o *Reject* exige evidencia fuerte: un problema crítico, una afirmación principal contradicha
+     o una reproducción fallida de una afirmación principal; si no, *Minor revision*. En 141 revisiones guardadas,
+     el modelo recomendaba *Major revision* al 86 % de los papers originales y al 96 % de los plantados; con este
+     techo queda 66 % frente a 93 %.
    - **Etiquetas del rubro.** Cada afirmación recibe una de las tres etiquetas que pide el jurado: **Verified**,
      **Contradicted** o **Cannot be assessed**. Se asignan de forma determinista a partir de nuestro veredicto de
      cuatro niveles. Un *Partially supported* pasa a **Contradicted** solo si algo contradice directamente la
