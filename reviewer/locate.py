@@ -211,6 +211,10 @@ class CitationResolver:
                         return Resolution(True, "exact", f"repro/{f.name}", 0, "", f"lines {a}-{b}" if b != a else f"line {a}", txt)
             return Resolution(False, "not_found" if any(f.exists() for f in cands) else "no_such_file", src)
 
+        # ---- no PDF: "the paper" is the text document that holds it (Word, HTML...; see ingest.MAIN_TEXT_EXT)
+        if (src == "" or src.lower() in ("paper", "main paper")) and self.b.main_pdf is None \
+                and getattr(self.b, "main_text", ""):
+            src = self.b.main_text
         # ---- PDFs (paper or supplements)
         if src.lower().endswith(".pdf") or src == "" or src.lower() in ("paper", "main paper"):
             doc = self.b.pdf(src) if src.lower().endswith(".pdf") else self.b.main_pdf

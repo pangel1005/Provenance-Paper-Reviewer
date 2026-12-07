@@ -428,6 +428,78 @@ def test_scanned_pdf_is_flagged():
     assert text_layer_warning(SimpleNamespace(main_pdf=None)) == ""
     assert "> **Warning:**" in render_dossier({"paper_id": "P", "claims": [], "review": {}, "ingest_warnings": [w]})
 
+def test_any_paper_folder_gets_reviewed():
+    """Folders without a PDF are papers too: a Word or HTML manuscript becomes the main text (and is citable as
+    'paper'), a corrupt PDF is reported instead of failing the paper, hidden folders are ignored."""
+    import zipfile
+
+    from reviewer.ingest import bundle_for_prompt, discover_papers, load_paper
+    sent = "The mean reduction was 4.2 mmHg in the treated group of sixty participants overall."
+    with tempfile.TemporaryDirectory() as t:
+        root = Path(t)
+        for n in ("a_word", "b_html", "c_bad_pdf", "d_empty", ".git", "__MACOSX"):
+            (root / n).mkdir()
+        with zipfile.ZipFile(root / "a_word" / "ms.docx", "w") as z:
+            z.writestr("word/document.xml", '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' + "".join(f"<w:p><w:r><w:t>{i}. {sent}</w:t></w:r></w:p>" for i in range(12))
+                       + "</w:body></w:document>")
+        (root / "b_html" / "article.html").write_text("<html><head><style>x{}</style></head><body>"
+                                                      + "".join(f"<p>{i}. {sent} &amp; more</p>" for i in range(12)) + "</body></html>", encoding="utf-8")
+        (root / "c_bad_pdf" / "paper.pdf").write_bytes(b"not a pdf at all" * 100)
+        (root / "c_bad_pdf" / "data.csv").write_text("x,y\n1,2\n", encoding="utf-8")
+        assert [p.name for p in discover_papers(root)] == ["a_word", "b_html", "c_bad_pdf", "d_empty"]
+        for n, main in (("a_word", "ms.docx"), ("b_html", "article.html")):
+            b = load_paper(root / n)
+            assert b.main_pdf is None and b.main_text == main, (n, b.main_text)
+            assert f"The paper's text is the file {main}" in bundle_for_prompt(b)
+            r = CitationResolver(b).resolve({"source": "paper", "quote": sent})
+            assert r.ok and r.source == main, r
+        assert "<style>" not in load_paper(root / "b_html").data_files[0].searchable
+        b = load_paper(root / "c_bad_pdf")
+        assert b.main_pdf is None and b.unreadable and t not in b.unreadable[0], b.unreadable  # no local path
+        assert [x.rel_path for x in b.data_files] == ["data.csv", "paper.pdf"]
+
+
+def test_wrong_key_stops_the_run_early():
+    """A rejected key or unknown model stops the run before any review (free token-count call, stub server)."""
+    import os
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    import run_review
+    status = {"code": 401}
+
+    class H(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers.get("content-length", 0)))
+            c = status["code"]
+            body = json.dumps({"input_tokens": 3} if c == 200 else
+                              {"type": "error", "error": {"type": "authentication_error", "message": "no"}}).encode()
+            self.send_response(c)
+            self.send_header("content-type", "application/json")
+            self.send_header("content-length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+
+    srv = HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    old = {k: os.environ.get(k) for k in ("ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY")}
+    os.environ.update(ANTHROPIC_BASE_URL=f"http://127.0.0.1:{srv.server_port}", ANTHROPIC_API_KEY="stub")
+    try:
+        assert "AuthenticationError" in (run_review.check_access(["claude-haiku-5-5"]) or "")
+        status["code"] = 200
+        assert run_review.check_access(["claude-haiku-5-5", None]) is None
+    finally:
+        srv.shutdown()
+        for k, v in old.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

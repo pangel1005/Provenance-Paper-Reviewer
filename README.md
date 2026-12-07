@@ -71,7 +71,12 @@ A main PDF with little or no text layer (a scanned paper; no OCR is applied) is 
 and by `--check`.
 
 Robustness: every paper always gets a dossier — if anything fails, a fallback dossier is written with all claims
-*Cannot be assessed* and the error recorded (a missing dossier zeroes the whole collection).
+*Cannot be assessed* and the error recorded (a missing dossier zeroes the whole collection). This also holds for
+unusual folders (all tested offline): a paper supplied as Word or HTML instead of a PDF (that document becomes the
+paper's text, and citations to it are verified line by line), a PDF that cannot be opened (reported; the next
+readable PDF becomes the main paper), a folder with only data, and an empty folder (a dossier saying so, without
+any model call). A wrong key or model name stops the run at once with a clear message (a free token-count call),
+instead of producing fallback dossiers.
 
 ## 3. Setup and run
 
@@ -87,8 +92,11 @@ export ANTHROPIC_API_KEY=...         # PowerShell: $env:ANTHROPIC_API_KEY="..."
 python run_review.py --collection /path/to/collection --out outputs
 ```
 
-`--collection` may also be **a single paper folder** (its PDF at the top level). The collection folder contains one sub-folder per paper (any PDF named `paper.pdf`, otherwise the largest top-level
-PDF, is the main paper; other PDFs are supplements; every other file is treated as data/code/documentation).
+`--collection` may also be **a single paper folder** (its PDF at the top level). The collection folder contains one
+sub-folder per paper; every sub-folder is a paper, with or without a PDF (hidden folders such as `.git` or `__MACOSX`
+are skipped, and so is `--out` if it lies inside the collection). Any PDF named `paper.pdf`, otherwise the largest
+top-level PDF, is the main paper; other PDFs are supplements; without a readable PDF, the largest Word, HTML,
+Markdown or text document is the paper's text; every other file is treated as data/code/documentation.
 
 Useful options:
 
@@ -125,10 +133,10 @@ outputs/
 
 The viewer can be rebuilt for any finished run with `python -m reviewer.viewer --out <out> --collection <collection>`.
 
-Offline tests (no key, no data): `python tests/test_offline.py` (18 tests: citation resolver, numeric checks,
+Offline tests (no key, no data): `python tests/test_offline.py` (20 tests: citation resolver, numeric checks,
 calibration, second referee, JSON repair and schema conformance, patch repair, concurrent schema fallback,
 two-phase agent, rubric labels, cache warm-up order, Excel sheet cache, recommendation ceiling, linking hunt
-problems to claims, scanned-PDF warning).
+problems to claims, scanned-PDF warning, papers without a PDF or with a corrupt one, wrong-key stop).
 
 Code layout:
 
@@ -148,12 +156,16 @@ reviewer/
   sandbox.py             isolated Python execution for the reproduction agent
   render.py, viewer.py   dossier markdown, collection summary, offline HTML viewer
   collection.py          cross-paper overlaps and the collection synthesis
-tools/                   planted-error generator and scorer (benchmarks v1–v3)
+tools/                   planted-error generator and scorer (benchmarks v1–v3), run summary, API validation script
 tests/test_offline.py    tests that need no key and no data
 ```
 
 To measure recall on planted errors: `python tools/plant_errors.py --src <collection> --dst <copy> --spec tools/planted_spec_v2.json`,
 run the reviewer on the copy, then `python tools/score_planted.py --out <run> --key <copy>/../planted_answer_key.json`.
+The scorer reports, for each planted error, whether it was detected and whether the claim the review ties it to is
+labelled *Contradicted* (the rubric's label). `python tools/summarize_run.py <run>` prints time, cost, labels,
+recommendations, citations and any error of a finished run; `bash tools/validate_api.sh` runs the offline tests, the
+v3 planted set (scored) and the starter collection with the final settings in one command.
 
 ## 4. Results on the starter collection
 
@@ -226,9 +238,12 @@ included) and runs fewer reproduction steps. Two findings from the per-stage acc
   writing it again (`pipeline._start_hunts`). On Sonnet that is about $0.06 of the $0.07 the second hunt call
   cost; on Haiku about $0.003 per paper. Not yet re-measured on the API.
 
-**Rubric labels on the same outputs.** Applying `pipeline.assign_rubric_labels` to the saved v3 dossiers: every
-planted error that the review ties to a claim (H1, H3 Meigs; H4 Cohen; H5, H6 Parsons) labels that claim
-**Contradicted** with both Haiku and Opus. Our first mapping (*Partially supported* → Contradicted whenever a major
+**Rubric labels on the same outputs.** Applying `pipeline.assign_rubric_labels` to the saved v3 dossiers
+(`tools/score_planted.py` does this for dossiers written before the labels existed), the claim tied to the planted
+error is labelled **Contradicted** for 5 of 8 errors with Haiku (H1, H2 Meigs; H4 Cohen; H5, H6 Parsons), 6 of 8
+with Opus (the same plus H7) and 4 of 8 with Sonnet. H3 (causal wording) and H8 (a sentence contradicting the next)
+are found by every model but tied to no claim: the error hunt that finds them runs before the claims exist, which
+is what `--link-claims` addresses. Our first mapping (*Partially supported* → Contradicted whenever a major
 problem was tied to the claim) over-called: on the unmodified starter papers it labelled *"IDH1 mutations are
 associated with younger age"* Contradicted because of a survival-analysis denominator problem. The final rule
 requires a direct contradiction (see step 6) and removes those cases.

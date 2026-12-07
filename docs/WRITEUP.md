@@ -151,8 +151,8 @@ the dossier lost its evidence check. The repair round now also asks for citation
 partially supported claim with a major problem attached into *Contradicted*. On the unmodified papers that labelled
 "IDH1 mutations are associated with younger age" *Contradicted* because of a survival-analysis denominator problem
 that has nothing to do with age: the model links problems to claims loosely. The final rule requires a direct
-contradiction; the planted errors tied to a claim (H1, H3, H4, H5, H6) still come out *Contradicted* with Haiku and
-Opus.
+contradiction; with it, the claims tied to five planted errors (H1, H2, H4, H5, H6) still come out *Contradicted*
+with Haiku, and six with Opus.
 
 There was also an operational failure: the free Gemini quota (about 20 requests per model per day) stopped the first
 full run. We added a fallback chain of models, then moved to Claude Haiku, which does not have that limit.

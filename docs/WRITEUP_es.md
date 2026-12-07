@@ -156,8 +156,8 @@ regla convertía en *Contradicted* toda afirmación parcialmente sostenida que t
 papers originales, sin errores plantados, eso marcó como contradicha la afirmación de que las mutaciones IDH1 se
 asocian a menor edad, por un problema de denominadores del análisis de supervivencia, que no tiene que ver con la
 edad. El modelo liga problemas a afirmaciones de forma laxa. La regla final exige una contradicción directa. Con
-ella, los errores plantados ligados a una afirmación (H1, H3, H4, H5 y H6) siguen saliendo *Contradicted*, con Haiku
-y con Opus.
+ella, las afirmaciones ligadas a cinco errores plantados (H1, H2, H4, H5 y H6) siguen saliendo *Contradicted* con
+Haiku, y seis con Opus.
 
 Hubo además un fallo operativo: la cuota gratuita de Gemini (unas 20 peticiones por modelo al día) detuvo la
 primera corrida completa. Lo resolvimos con una cadena de modelos de respaldo. Después pasamos a Claude Haiku, que

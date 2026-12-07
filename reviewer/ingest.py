@@ -19,6 +19,9 @@ from .formats import ARCHIVE_EXT, DOC_EXT, RDATA_EXT, TABLE_EXT, docx_text, load
 PDF_EXT = {".pdf"}
 CODE_EXT = {".py", ".r", ".rmd", ".ipynb", ".m", ".jl", ".sh", ".do", ".sas", ".stan", ".c", ".cpp", ".java", ".js", ".ts", ".sql"}
 TEXT_EXT = {".md", ".txt", ".rd", ".json", ".yaml", ".yml", ".tex", ".bib", ".xml", ""}
+HTML_EXT = {".html", ".htm", ".xhtml"}
+# documents that can carry the paper's text when no PDF is supplied
+MAIN_TEXT_EXT = DOC_EXT | HTML_EXT | {".md", ".txt", ".tex", ".rtf"}
 
 KNOWN_HEADINGS = re.compile(
     r"^(abstract|summary|introduction|background|methods?|materials and methods|"
@@ -65,6 +68,8 @@ class PaperBundle:
     other_pdfs: list[PdfDoc]
     data_files: list[DataFile]
     readme: str
+    main_text: str = ""  # when no PDF could be read: the data file that holds the paper's text (rel path)
+    unreadable: list = field(default_factory=list)  # PDFs that could not be opened: "rel path: error"
 
     def all_pdfs(self) -> list[PdfDoc]:
         return ([self.main_pdf] if self.main_pdf else []) + self.other_pdfs
@@ -289,6 +294,17 @@ def profile_rdata(path: Path) -> tuple[str, str]:
     return "\n".join(parts), "\n".join(search)[:3_000_000]
 
 
+def html_text(raw: str) -> str:
+    """Visible text of an HTML page, one block per line."""
+    import html as _html
+    raw = re.sub(r"(?is)<(script|style|head)\b.*?</\1\s*>", " ", raw)
+    raw = re.sub(r"(?i)<br\s*/?>|</(p|div|li|tr|h[1-6]|table|section|article|caption|figcaption)\s*>", "\n", raw)
+    raw = re.sub(r"(?i)</t[dh]\s*>", " | ", raw)
+    txt = _html.unescape(re.sub(r"<[^>]+>", " ", raw))
+    lines = (re.sub(r"[ \t\u00a0]+", " ", l).strip(" |") for l in txt.splitlines())
+    return "\n".join(l for l in lines if l)
+
+
 def numbered(text: str, max_lines: int = 1500) -> str:
     ls = text.splitlines()
     body = "\n".join(f"{i:>4}| {l}" for i, l in enumerate(ls[:max_lines], start=1))
@@ -311,17 +327,21 @@ def load_paper(folder: Path, head_rows: int = 12, search_cap: int = 6_000_000) -
 
 def _load_paper(folder: Path, head_rows: int = 12, search_cap: int = 6_000_000) -> PaperBundle:
     folder = folder.resolve()
-    pdfs = sorted(p for p in folder.rglob("*") if p.suffix.lower() in PDF_EXT)
-    main = None
-    for p in pdfs:
-        if p.name.lower() == "paper.pdf":
-            main = p
-    if main is None and pdfs:  # largest top-level pdf
-        top = [p for p in pdfs if p.parent == folder] or pdfs
-        main = max(top, key=lambda p: p.stat().st_size)
+    pdfs = sorted(p for p in folder.rglob("*") if p.is_file() and p.suffix.lower() in PDF_EXT)
     rel = lambda p: p.relative_to(folder).as_posix()
-    main_doc = read_pdf(main, rel(main)) if main else None
-    others = [read_pdf(p, rel(p)) for p in pdfs if p != main]
+    # main paper: paper.pdf, else the largest top-level PDF, else the largest PDF; a PDF that cannot be opened is
+    # skipped (and reported) instead of failing the whole paper
+    order = sorted(pdfs, key=lambda p: (p.name.lower() != "paper.pdf", p.parent != folder, -p.stat().st_size))
+    read, unreadable = {}, []
+    for p in order:
+        try:
+            read[p] = read_pdf(p, rel(p))
+        except Exception as e:
+            msg = str(e).replace(str(p), rel(p)).replace(str(p).replace("\\", "\\\\"), rel(p))  # no local paths
+            unreadable.append(f"{rel(p)}: {type(e).__name__}: {msg[:160]}")
+    main = next((p for p in order if p in read), None)
+    main_doc = read[main] if main else None
+    others = [read[p] for p in pdfs if p in read and p != main]
 
     data_files = []
     for p in sorted(folder.rglob("*")):
@@ -345,6 +365,9 @@ def _load_paper(folder: Path, head_rows: int = 12, search_cap: int = 6_000_000) 
             elif ext in DOC_EXT:
                 txt = docx_text(p)
                 prof, search, kind = numbered(txt, 600), txt, "text"
+            elif ext in HTML_EXT and p.stat().st_size < 20_000_000:
+                txt = html_text(p.read_text(encoding="utf-8", errors="replace"))
+                prof, search, kind = numbered(txt, 600), txt, "text"
             elif ext in ARCHIVE_EXT:
                 prof, search, kind = zip_listing(p), "", "other"
             elif ext in TEXT_EXT and p.stat().st_size < 2_000_000:
@@ -355,28 +378,57 @@ def _load_paper(folder: Path, head_rows: int = 12, search_cap: int = 6_000_000) 
         except Exception as e:
             prof, search, kind = f"(failed to parse: {type(e).__name__}: {e})", "", "other"
         data_files.append(DataFile(rel(p), kind, sha256(p), p.stat().st_size, prof, search))
+    for u in unreadable:
+        p = folder / u.split(": ", 1)[0]
+        data_files.append(DataFile(rel(p), "other", sha256(p), p.stat().st_size,
+                                   f"(PDF could not be opened: {u.split(': ', 1)[1]})", ""))
+
+    main_text = ""
+    if main_doc is None:  # no readable PDF: the largest text document (Word, HTML, Markdown...) is the paper
+        cands = [x for x in data_files if x.kind == "text" and Path(x.rel_path).suffix.lower() in MAIN_TEXT_EXT
+                 and x.rel_path.lower() not in ("readme.md", "readme.txt") and len(x.searchable) > 500]
+        if cands:
+            m = max(cands, key=lambda x: len(x.searchable))
+            m.profile = numbered(m.searchable, 6000)
+            data_files.remove(m)
+            data_files.insert(0, m)
+            main_text = m.rel_path
 
     readme = ""
     for name in ("README.md", "readme.md", "README.txt"):
         if (folder / name).exists():
             readme = (folder / name).read_text(encoding="utf-8", errors="replace")
             break
-    return PaperBundle(folder.name, folder, main_doc, others, data_files, readme)
+    return PaperBundle(folder.name, folder, main_doc, others, data_files, readme, main_text, unreadable)
 
 
 def discover_papers(collection: Path) -> list[Path]:
-    """A paper = a sub-folder that contains at least one PDF; a folder with a PDF at its top level is itself one paper."""
+    """A paper = a sub-folder of the collection (hidden and system folders such as .git or __MACOSX excluded),
+    whatever files it holds: one without a PDF still gets a dossier. A folder with a PDF at its top level, or with
+    files but no sub-folders, is itself one paper."""
     collection = collection.resolve()
-    if any(p.is_file() and p.suffix.lower() == ".pdf" for p in collection.iterdir()):
+    entries = list(collection.iterdir())
+    subdirs = sorted(p for p in entries if p.is_dir() and not p.name.startswith((".", "__")))
+    if any(p.is_file() and p.suffix.lower() == ".pdf" for p in entries):
         return [collection]  # a single paper folder was given (its PDF is at the top level)
-    folders = sorted(p for p in collection.iterdir() if p.is_dir() and any(p.rglob("*.pdf")))
-    return folders
+    if not subdirs and any(p.is_file() and not p.name.startswith(".") for p in entries):
+        return [collection]  # a single paper folder without a PDF
+    return subdirs
 
 
 def bundle_for_prompt(b: PaperBundle, max_profile_chars: int = 60_000) -> str:
     parts = [f"PAPER_ID: {b.paper_id}"]
     if b.readme:
         parts.append("=== Folder README (provided by the organisers; describes files, not findings) ===\n" + b.readme.strip())
+    if not b.main_pdf:
+        parts.append("=== NO READABLE PDF WAS SUPPLIED FOR THIS PAPER ===\n" + (
+            f"The paper's text is the file {b.main_text} (first file below, numbered lines). Cite it with source "
+            f"'{b.main_text}' and a verbatim quote." if b.main_text else
+            "No document with the paper's text was found; review only what the files below show, and give "
+            "'Cannot be assessed' where the paper's text would be needed."))
+        max_profile_chars = 200_000 if b.main_text else max_profile_chars
+    if b.unreadable:
+        parts.append("PDFs that could not be opened: " + "; ".join(b.unreadable))
     if b.main_pdf:
         parts.append("=== MAIN PAPER (" + b.main_pdf.rel_path + ") ===" + pdf_for_prompt(b.main_pdf))
         if b.main_pdf.captions:

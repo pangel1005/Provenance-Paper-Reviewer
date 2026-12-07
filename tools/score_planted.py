@@ -6,14 +6,19 @@ An error counts as detected when a documented problem, a failed data/code check,
 evidence item or an automated check mentions the planted value (the number that is in "replace" but not in
 "find") - a strict, transparent heuristic. Only papers that have a dossier in --out are scored.
 
-Also reported, to compare models/settings: severity given to each detected error, how many major/critical
+Also reported: whether the claim the review ties to each planted error is labelled Contradicted (the judging
+rubric's label). To compare models/settings: severity given to each detected error, how many major/critical
 problems do not match any planted error (candidates for false alarms - some are real problems of the original
 paper), citations kept/rejected, time, calls and tokens.
 """
 import argparse
+import copy
 import json
 import re
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 
 def problem_items(d: dict) -> list[tuple[str, str]]:
@@ -44,6 +49,32 @@ def mentions(text: str, nums: list[str]) -> bool:
                re.search(rf"(?<![\d.]){re.escape(n)}(?![\d])", text) for n in nums)
 
 
+def claims_hit(d: dict, nums: list[str]) -> tuple[list, list]:
+    """Claims that the review ties to the planted error (through a problem, a failed check or an evidence item that
+    mentions it), and those of them labelled Contradicted - the rubric's measure."""
+    r = d.get("review", {})
+    if any("label" not in e for e in r.get("evidence_check", [])):  # dossier from before the rubric labels
+        from reviewer.pipeline import assign_rubric_labels
+        r = copy.deepcopy(r)
+        assign_rubric_labels(r)
+    ids: set = set()
+    for p in r.get("documented_problems", []):
+        if mentions(p["problem"] + " " + " ".join(c.get("quote", "") for c in p.get("citations", [])), nums):
+            ids |= set(p.get("claim_ids", [])) | set(p.get("contradicts_claims", []))
+    for x in r.get("data_code_check", {}).get("failed", []):
+        if mentions(f"{x['description']} {x.get('reported_value', '')} {x.get('reproduced_value', '')}", nums):
+            ids |= set(x.get("claim_ids", []))
+    labels = {}
+    for e in r.get("evidence_check", []):
+        labels[e.get("claim_id")] = e.get("label")
+        for x in e.get("evidence", []):
+            if x.get("effect") in ("contradicts", "limits") and mentions(
+                    x.get("finding", "") + " " + " ".join(c.get("quote", "") for c in x.get("citations", [])), nums):
+                ids.add(e.get("claim_id"))
+    ids &= set(labels)
+    return sorted(ids), sorted(i for i in ids if labels[i] == "Contradicted")
+
+
 def score(out: Path, key: list) -> dict:
     res = {"errors": [], "papers": {}}
     papers = sorted({e["paper"] for e in key if (out / e["paper"] / "dossier.json").exists()})
@@ -55,7 +86,9 @@ def score(out: Path, key: list) -> dict:
         items = problem_items(dossiers[e["paper"]])
         found = [(t, s) for t, s in items if mentions(t, nums)]
         sevs = sorted({s for _, s in found})
+        tied, contra = claims_hit(dossiers[e["paper"]], nums)
         res["errors"].append({"id": e["id"], "paper": e["paper"], "detected": bool(found), "how": sevs,
+                              "claims": tied, "contradicted": contra,
                               "expected": e["expected"], "evidence": [t[:160] for t, _ in found[:2]]})
     for p, d in dossiers.items():
         nums = [n for e in key if e["paper"] == p for n in planted_numbers(e)]
@@ -78,6 +111,7 @@ def score(out: Path, key: list) -> dict:
                             "error": d.get("error")}
     n = len(res["errors"])
     res["recall"] = f"{sum(e['detected'] for e in res['errors'])}/{n}"
+    res["labelled_contradicted"] = f"{sum(bool(e['contradicted']) for e in res['errors'])}/{n}"
     return res
 
 
@@ -92,7 +126,9 @@ def main():
         print(json.dumps(res, indent=1, ensure_ascii=False))
         return
     for e in res["errors"]:
-        print(f"{e['id']} {'DETECTED' if e['detected'] else 'missed  '} {','.join(e['how']):28s} | {e['expected'][:80]}")
+        lab = f"Contradicted {','.join(e['contradicted'])}" if e["contradicted"] else (
+            f"tied to {','.join(e['claims'])}, not Contradicted" if e["claims"] else "not tied to a claim")
+        print(f"{e['id']} {'DETECTED' if e['detected'] else 'missed  '} {','.join(e['how']):28s} | {lab:32s} | {e['expected'][:60]}")
         for t in e["evidence"]:
             print("      ->", t.replace("\n", " "))
     for p, s in res["papers"].items():
@@ -102,7 +138,7 @@ def main():
               + (f" | ERROR {s['error']}" if s["error"] else ""))
         for u in s["unmatched_major"]:
             print("    other major+:", u)
-    print(f"\nRecall: {res['recall']}")
+    print(f"\nRecall: {res['recall']} | claim labelled Contradicted: {res['labelled_contradicted']}")
 
 
 if __name__ == "__main__":

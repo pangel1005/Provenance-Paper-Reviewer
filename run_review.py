@@ -48,6 +48,10 @@ def preflight(folders) -> int:
     bad = 0
     t0 = time.time()
     for f in folders:
+        if not _has_files(f):
+            bad += 1
+            log(f"[{f.name}] EMPTY: the folder holds no files (it will get a dossier saying so)")
+            continue
         try:
             b = load_paper(f)
         except Exception as e:
@@ -61,8 +65,11 @@ def preflight(folders) -> int:
         for x in b.data_files:
             kinds[x.kind] = kinds.get(x.kind, 0) + 1
         warn = []
+        if b.unreadable:
+            warn.append(f"PDF(s) that cannot be opened: {'; '.join(b.unreadable)}")
         if not b.main_pdf:
-            warn.append("no main PDF")
+            warn.append(f"no readable PDF: the paper's text is taken from {b.main_text}" if b.main_text else
+                        "no readable PDF and no text document: only the data and code files can be reviewed")
         elif pages and chars / pages < 300:
             warn.append(f"very little text per page ({chars // max(pages, 1)} chars): scanned PDF? citations will be hard to verify")
         unparsed = [x.rel_path for x in b.data_files if x.kind == "other" and not x.rel_path.lower().endswith(".zip")]
@@ -72,9 +79,31 @@ def preflight(folders) -> int:
         log(f"[{b.paper_id}] main={b.main_pdf.rel_path if b.main_pdf else '-'} | {len(pdfs)} PDF(s), {pages} pages, "
             f"{chars:,} chars | files {kinds or 'none'} | numeric-check flags {len(hits)}"
             + (f" | WARNING: {'; '.join(warn)}" if warn else ""))
-        bad += bool(not b.main_pdf)
+        bad += bool(not b.main_pdf and not b.main_text)
     log(f"Checked {len(folders)} paper folder(s) in {time.time() - t0:.1f} s: {'OK' if not bad else f'{bad} problem(s)'}")
     return 1 if bad else 0
+
+
+def check_access(models) -> str | None:
+    """Free start-up check that the key and model(s) work, so that a wrong key or model name stops the run with a
+    clear message instead of producing fallback dossiers. Token counting costs nothing and sends no paper data.
+    Only definite answers (bad key, no access, no credit, unknown model) stop the run; anything else (network,
+    overload) is left to the run's own retries."""
+    import anthropic
+    client = anthropic.Anthropic(max_retries=1, timeout=30)
+    for m in dict.fromkeys(m for m in models if m and m.startswith("claude")):
+        try:
+            client.messages.count_tokens(model=m, messages=[{"role": "user", "content": "ping"}])
+        except (anthropic.AuthenticationError, anthropic.PermissionDeniedError, anthropic.PaymentRequiredError,
+                anthropic.NotFoundError) as e:
+            return f"{m}: {type(e).__name__} ({e.status_code}): {getattr(e, 'message', e)}"
+        except Exception:
+            return None
+    return None
+
+
+def _has_files(folder: Path) -> bool:
+    return any(p.is_file() for p in Path(folder).rglob("*"))
 
 
 def log(msg: str):
@@ -155,11 +184,11 @@ def main():
     collection = Path(args.collection).resolve()
     out_root = Path(args.out).resolve()
     out_root.mkdir(parents=True, exist_ok=True)
-    folders = discover_papers(collection)
+    folders = [f for f in discover_papers(collection) if f != out_root]  # --out may lie inside the collection
     if args.papers:
         folders = [f for f in folders if f.name in set(args.papers)]
     if not folders:
-        sys.exit(f"No paper folders with a PDF found in {collection}")
+        sys.exit(f"No paper folders found in {collection}")
     if args.check:
         sys.exit(preflight(folders))
     model = args.model or DEFAULT_MODELS[args.provider]
@@ -167,6 +196,12 @@ def main():
                 "local": ()}[args.provider]
     if key_vars and not any(os.environ.get(k) for k in key_vars):
         sys.exit(f"No API key: set {' or '.join(key_vars)} (provider {args.provider}, model {model}).")
+    if args.provider == "anthropic":
+        hunt = [] if args.hunt_model in (None, "same", "off", "none") else [x.split("=")[-1] for x in args.hunt_model.split(",")]
+        bad = check_access([model, args.verify_model, args.collection_model, *hunt])
+        if bad:
+            sys.exit(f"The API rejected the key or model, so no review was started: {bad}. "
+                     "Check ANTHROPIC_API_KEY and --model.")
     # one local GPU serves one paper at a time; the API serves all papers at once
     workers = args.workers if args.workers > 0 else (1 if args.provider == "local" else min(len(folders), 8))
 
@@ -199,6 +234,10 @@ def main():
             d = refinalize_dossier(f, out_root, log)
             if d is not None:
                 dossiers[f.name] = d
+    for f in folders:  # an empty folder still gets a (minimal) dossier; no model call
+        if f.name not in dossiers and not _has_files(f):
+            log(f"[{f.name}] the folder holds no files; writing a minimal dossier")
+            dossiers[f.name] = write_fallback_dossier(f, out_root, "the paper folder contains no files to review")
     todo = [f for f in folders if f.name not in dossiers]
     with ThreadPoolExecutor(max_workers=max(1, workers)) as ex:
         futs = {ex.submit(review_paper, f, out_root, make_llm, cfg, log): f for f in todo}
