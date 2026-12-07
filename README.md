@@ -56,11 +56,11 @@ all dossiers ──► 8. Overlap detection (hashes, cohorts, accession IDs) + c
 | Step | Module | What it does |
 |---|---|---|
 | 1. Ingest | `reviewer/ingest.py` | PDF → text per page with detected section headings and figure/table captions (PyMuPDF). Stray text blocks are re-attached to the paragraph they sit in geometrically (text edited into a PDF is otherwise extracted out of its sentence). CSV/XLSX/XLS → per-sheet profiles with spreadsheet coordinates; `.rda` → R objects via `pyreadr`; code/text → line-numbered listings. Every file is hashed (SHA-256). |
-| 2. Deterministic checks | `reviewer/checks.py` | Model-free recomputation from the text: `a/b (p%)` percentages, ratio estimates inside their 95% CI, log-scale CI symmetry (allowing for rounding), P value recomputed from a ratio CI, and *statcheck*-style χ²/t/F/z → P. Each hit already carries page + quote. Also extracts cohort names and accession IDs (dbGaP, GEO, Synapse, …) for cross-paper overlap. |
+| 2. Deterministic checks | `reviewer/checks.py` | Model-free recomputation from the text: `a/b (p%)` percentages, ratio estimates inside their 95% CI, log-scale CI symmetry (allowing for rounding), P value recomputed from a ratio CI, and *statcheck*-style χ²/t/F/z → P. Each hit already carries page + quote. **Leads for the model:** abstract numbers found nowhere else, small-table data values missing from the paper, and quantifiers that contradict a count in the same sentence. Also extracts cohort names and accession IDs (dbGaP, GEO, Synapse, …) for cross-paper overlap. |
 | 3. Claim extraction | `reviewer/pipeline.py`, `prompts.EXTRACT_TASK` | One structured-output call: ≤150-word summary, design/sample, 4–8 main claims with reported numbers, which supplied files can test each claim, what any correction/erratum changes. |
 | 4. Reproduction agent | `reviewer/gemini_llm.py` / `llm.py`, `reviewer/sandbox.py` | Tool loop with a single tool, `run_python`. The model loads the data files, recomputes counts, percentages, CIs, tests, model metrics…; prints `REPORTED x / REPRODUCED y / MATCH`. Each call is saved as `repro/step_NN.py` + `step_NN.out.txt`, runs in an isolated process (`python -I`, timeout, no network, no API keys in its environment). When no data are supplied it still recomputes what the printed numbers allow (e.g. tests from 2×2 tables). It then writes the review as JSON. |
 | 5. Citation verifier | `reviewer/locate.py` | For PDFs: normalised (ligatures, dashes, hyphenation, case, whitespace) exact search, then 12-char shingle coverage ≥ 75 % on one page; page and section are rewritten from the match; figure/table labels not present in the document are flagged. For tables: the quoted value must be in a cell, or all quoted numbers (rounded to the quoted precision) and words must be on one row → `sheet 'Table S6', cell D45`. For code/outputs: exact line → `lines 12-14`. Failures are sent back to the model once to fix; the better version is kept. |
-| 6. Calibration | `pipeline._postprocess`, `pipeline.calibrate_recommendation` | A verdict left without verifiable evidence → *Cannot be assessed* (Low). Problems and data checks without a surviving citation are dropped. Every claim gets an evaluation. The recommendation cannot contradict the review's own findings: a critical problem or an unsupported primary claim → at least *Major revision*; a major problem, any unsupported claim or a failed reproduction → at least *Minor revision*; ≥ 1/3 of claims not assessable → confidence at most *Medium*. A claim cannot stay *Supported* when the review itself documents a major/critical problem with it or a failed reproduction of it (→ *Partially supported*). Every adjustment is written into the dossier. |
+| 6. Verification + calibration | `pipeline.verify_problems`, `pipeline._postprocess`, `pipeline.calibrate_recommendation` | An independent second-referee call re-reads every documented problem with its cited evidence: *confirmed* (severity re-graded), *overstated* (lowered) or *not shown* (dropped). A verdict left without verifiable evidence → *Cannot be assessed* (Low). Problems and data checks without a surviving citation are dropped. Every claim gets an evaluation. The recommendation cannot contradict the review's own findings: a critical problem or an unsupported primary claim → at least *Major revision*; a major problem, any unsupported claim or a failed reproduction → at least *Minor revision*; ≥ 1/3 of claims not assessable → confidence at most *Medium*. A claim cannot stay *Supported* when the review itself documents a major/critical problem with it or a failed reproduction of it (→ *Partially supported*). Every adjustment is written into the dossier. |
 | 7. Dossier | `reviewer/render.py` | Summary · Main claims · Evidence check (verdict + confidence + cited evidence) · Data and code check (verified / failed / not run) · Reporting gaps (documented problems **separate from** missing information) · Questions for the authors · Recommendation with confidence. Also `dossier.json`, `citation_audit.json` and `repro/`. |
 | 8. Collection | `reviewer/collection.py` | Deterministic overlaps (identical file hashes, shared cohort names, accession IDs — each with the page and sentence where every paper mentions it) + one synthesis call: conflicting findings, studies sharing data, common weaknesses, further evidence needed. Every item must carry citations, which are verified against each paper's own files; items left without a verified citation are dropped (and logged). |
 
@@ -116,8 +116,8 @@ The viewer can be rebuilt for any finished run with `python -m reviewer.viewer -
 
 Offline tests (no key, no data): `python tests/test_offline.py`.
 
-To measure recall on planted errors: `python tools/plant_errors.py --src <collection> --dst <copy> --spec tools/planted_spec.json`
-then run the reviewer on the copy and compare with `planted_answer_key.json`.
+To measure recall on planted errors: `python tools/plant_errors.py --src <collection> --dst <copy> --spec tools/planted_spec_v2.json`,
+run the reviewer on the copy, then `python tools/score_planted.py --out <run> --key <copy>/../planted_answer_key.json`.
 
 ## 4. Results on the starter collection
 
@@ -137,6 +137,43 @@ wording ("nearly all" with 5 of 16). PDF edits are made with redaction + re-inse
 | E5 "5 of 6" → "5 of 16" secondary GBMs | yes | overclaim vs own numbers; Fisher test recomputed P = 0.012 vs reported < 0.001 |
 
 **Recall 5/5, 115 citations kept, 0 rejected** (`python tools/score_planted.py --out <run> --key <answer key>`).
+
+### Planted-error benchmark v2 and model comparison
+
+`tools/planted_spec_v2.json` adds three harder plants to all four papers with data: a data-file value that
+contradicts Table 1 (E6, Strittmatter), an abstract P value 0.11 → 0.011 that turns a null result into a
+significant one (E7, Meigs) and an abstract denominator 812 → 182 that breaks the specificity claim (E8, Cohen).
+The scorer also reports the severity each detection received and every *major/critical* problem that matches no
+plant (false-positive candidates, read by hand). Same code, same settings (`--max-steps 8`, all 4 papers in
+parallel, no model fallback), one run each:
+
+| Model (provider) | Recall | Graded major or higher | Citations kept / rejected | Wall-clock | Cost per collection |
+|---|---|---|---|---|---|
+| `claude-haiku-5-5` (Anthropic) | **8 / 8** | 8 / 8 | **310 / 0** | **293 s** | **$0.14** billed (list price) |
+| `gemini-3.5-flash-lite` (Gemini, free tier) | 7 / 8 (missed E3) | 6 / 7 (E5 minor) | 99 / 3 | 366 s | $0 (≈ $0.28 at an estimated paid price) |
+| `gemini-3.5-flash-lite`, previous code (no quantifier leads, weaker severity rule) | 7 / 8 (missed E5) | 5 / 7 (E7, E8 minor) | 98 / 0 | 473 s | $0 |
+| `gemini-3.1-flash-lite`, first code version | 6 / 8 | – | 95 / 0 | 1 502 s (503 errors) | $0 |
+
+On Haiku every unmatched major problem we read was a real issue in the original paper. Example: the
+Strittmatter Z = 2.44 cannot be reproduced from the reported allele frequencies, which a stronger model had also
+found on the unmodified starter paper. `gemini-4-hydrogen` could not be benchmarked on v2: its free-tier quota
+is about 20 requests a day, roughly one paper. Gemma 4 (31B, 26B-A4B) answered `503 high demand` every time
+we tried it.
+
+Two code changes, both inspired by published error-detection work, removed the previous misses:
+
+* **Cross-document number leads** (`checks.number_audit`): every number in the abstract must appear somewhere
+  else in the paper, supplements or data, and every value in a small data table must appear in the paper.
+  Mismatches are handed to the model as leads with exact locations. This catches E1, E2, E6 and E7 without the
+  model having to notice them.
+* **Quantifier-vs-count leads** (`checks.quantifier_leads`): "nearly all", "most", "the majority"… followed
+  in the same sentence by a count `a of n` that is below the quantifier's meaning (E5: "nearly all" with 5 of 16).
+  It fires once on the planted copy and never on the five unmodified papers.
+
+An **independent second-referee call** (`pipeline.verify_problems`) then re-reads each documented problem with
+its citations and returns *confirmed / overstated / not shown*. Problems it cannot confirm are dropped, which is
+the main defence against false positives. Detector-then-verifier is the pattern that the error-detection
+benchmarks we read found most reliable.
 
 ### Starter collection
 
@@ -211,7 +248,7 @@ model-specific thought signatures from the conversation so the switch can happen
 | Fallback chain (used when a model's daily quota runs out) | `gemini-3.6-flash` → `gemini-3.5-flash` → `gemini-3.8-flash` → `gemini-3.7-flash` → `gemini-3.1-flash-lite` |
 | Calls actually served, starter run | hydrogen 17, 3.6-flash 18, 3.5-flash 2, 3.1-flash-lite 25 (the counts are recorded in every dossier footer and in `run_report.json`) |
 | Other dependencies | Python 3.11, PyMuPDF, pandas, NumPy, SciPy, statsmodels, scikit-learn, lifelines, openpyxl, xlrd, pyreadr, pyreadstat, pyarrow (exact versions in `requirements.txt`) |
-| Optional provider | Anthropic API, `claude-opus-5-5` (`--provider anthropic`); implemented, not used for these results |
+| Second provider | Anthropic API via `anthropic` 2.17.0 (`--provider anthropic`). Benchmarked with `claude-haiku-5-5` (section 4): $0.035 per paper, 4–5 min per paper. When a schema is too large for constrained decoding on a model, that stage falls back to JSON specified in the prompt, still parsed and citation-verified. |
 | Tokens, starter collection | 1.13 M input, 0.17 M output (including thinking), 62 calls |
 | Time, starter collection | 1 476 s (24.6 min) wall-clock for all 5 papers and the summary, 3 papers in parallel on the free tier; per paper 314–1 142 s, mostly spent waiting for rate limits |
 | Cost, starter collection | **$0** billed (free tier). At the `gemini-4-hydrogen` list price ($1.50 / $7.50 per M input / output tokens, $0.075 per M cached input) the same tokens cost about **$3.02 per collection, $0.60 per paper** (range $0.30–0.77). `run_report.json` prices each call by the model that served it; override with `--price-in/--price-out`. |
