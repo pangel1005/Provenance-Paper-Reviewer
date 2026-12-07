@@ -81,7 +81,9 @@ only those the materials prove):
   e. a data/code file that disagrees with the table or figure it is said to underlie;
   f. claims stronger than the numbers ("nearly all" for a minority, causal language for association, a subgroup
      result generalised, significance claimed with P > 0.05 or "no difference" with a small P);
-  g. corrections/errata that change a result the text still states.
+  g. corrections/errata that change a result the text still states;
+  h. a number that contradicts the words of its own sentence (direction: "younger" with a higher mean age,
+     "improved" with a shorter survival; wrong units such as months vs years; wrong group or category named).
 
 Procedure:
 1. Use the run_python tool to re-do the analyses step by step: load the supplied data files, recompute the
@@ -159,8 +161,33 @@ A number that differs between the abstract and the body/tables/data is at least 
 typo: readers rely on the abstract, and a reviewer cannot know which value is right. Calling it a "typo" is
 not a reason to lower the severity. Be strict about evidence but do not dismiss a real numeric inconsistency."""
 
-VERIFY_TASK = """Paper {paper_id}. Items to check:
+VERIFY_TASK = """Paper {paper_id}. Items to check (they come from two independent reviewers, so some may repeat):
 
 {items}
 
-Return one entry per item index."""
+Return one entry per item index. If an item describes the same problem as an earlier item, mark it "duplicate"
+(keep the earlier, better-cited one)."""
+
+
+HUNT_TASK = """TASK - INDEPENDENT ERROR HUNT for paper {paper_id}.
+
+Another reviewer is re-running the analyses. Your only job is to read the paper and its supplied files above and
+find errors and inconsistencies. Think of it as proof-reading the science. Main claims, for reference:
+{claims}
+
+Deterministic leads (numbers that occur in only one place; check those that matter):
+{leads}
+
+Go through the whole paper (abstract, results, tables, figure legends, discussion, supplements, data profiles) and
+look for every instance of:
+  a. the same quantity with different values in different places (including the sample size);
+  b. totals and percentages that do not add up; a/b (p%) that does not compute;
+  c. estimate vs CI vs P value inconsistencies; significance claimed with P > 0.05, or "no effect" with a small P;
+  d. a number that contradicts the words around it (direction: "younger" with a higher mean, "improved" with a
+     worse value; wrong units such as months vs years; the wrong group or category named);
+  e. a data file or table value that disagrees with the text or a figure legend;
+  f. claims stronger than the evidence: causal language ("caused", "leads to", "prevents") for an observational
+     association, "nearly all"/"most" for a minority, a subgroup result generalised;
+  g. a sentence that contradicts another sentence or the paper's own conclusion.
+Report only problems the cited quotes prove; quote both sides of every inconsistency verbatim. Return at most
+{max_items} problems, most important first. An empty list is fine if the paper is clean."""

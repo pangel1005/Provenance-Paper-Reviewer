@@ -92,6 +92,13 @@ def main():
                     help="thinking effort for the intermediate tool-calling steps (writing the next script); default low")
     ap.add_argument("--extract-effort", default=None,
                     help="thinking effort for claim extraction (default: same as --effort)")
+    ap.add_argument("--hunt-model", default=None,
+                    help="second model that hunts for errors independently, in parallel with the reproduction agent "
+                         "(e.g. claude-sonnet-5-5); its findings are merged and verified. Default: off")
+    ap.add_argument("--hunt-effort", default="medium", help="thinking effort of the error hunt")
+    ap.add_argument("--verify-model", default=None,
+                    help="model for the independent second-referee check of documented problems (default: --model)")
+    ap.add_argument("--collection-model", default=None, help="model for the collection summary (default: --model)")
     ap.add_argument("--workers", type=int, default=int(os.environ.get("REVIEW_WORKERS", 0)),
                     help="papers reviewed in parallel (default: all papers, at most 8)")
     ap.add_argument("--max-steps", type=int, default=12, help="max python executions per paper")
@@ -126,20 +133,25 @@ def main():
         sys.exit(f"No API key: set {' or '.join(key_vars)} (provider {args.provider}, model {model}).")
     workers = args.workers if args.workers > 0 else min(len(folders), 8)
 
-    def make_llm():
+    def make_llm(model_override=None, usage=None):
+        """One client per paper/stage. model_override selects a stage-specific model (cascade); usage is shared so
+        that every call of a paper is priced, by the model that served it, in one account."""
+        m = model_override or model
+        usage = usage or Usage()
         if args.provider == "gemini":
             from reviewer.gemini_llm import GEMINI_PRICES, Gemini
             price = None
             if args.price_in is not None and args.price_out is not None:
                 price = (args.price_in, args.price_out, args.price_in / 10)
-            return Gemini(model=model, effort=args.effort, step_effort=args.step_effort, usage=Usage(), log=log, price=price,
+            return Gemini(model=m, effort=args.effort, step_effort=args.step_effort, usage=usage, log=log, price=price,
                           fallbacks=args.fallbacks)
         from reviewer.llm import Claude
-        return Claude(model=model, effort=args.effort, step_effort=args.step_effort, usage=Usage(), log=log,
+        return Claude(model=m, effort=args.effort, step_effort=args.step_effort, usage=usage, log=log,
                       use_fallbacks=args.fallbacks is None or bool(args.fallbacks))
 
     cfg = {"max_steps": args.max_steps, "step_timeout": args.step_timeout, "verify": not args.no_verify,
-           "extract_effort": args.extract_effort}
+           "extract_effort": args.extract_effort,
+           "hunt_model": args.hunt_model, "hunt_effort": args.hunt_effort, "verify_model": args.verify_model}
     log(f"Reviewing {len(folders)} paper(s) from {collection} with {args.provider}:{model}, {workers} in parallel")
     t0 = time.time()
     dossiers = {}
@@ -163,7 +175,7 @@ def main():
         log(f"WARNING: no dossier for {missing}")
 
     log("Collection summary")
-    cl = make_llm()
+    cl = make_llm(args.collection_model)
     summary, overlaps, caudit = summarise_collection(ordered, collection, cl, log)
     total_cost = sum(d.get("run", {}).get("usage", {}).get("cost_usd", 0) for d in ordered) + cl.usage.cost_usd
     models_used: dict = {}

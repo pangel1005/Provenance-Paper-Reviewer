@@ -49,6 +49,17 @@ CHECK_ITEM = _obj({
     "citations": CITES,
 })
 
+PROBLEM = _obj({
+    "problem": S,
+    "category": {"type": "string", "enum": ["methods", "statistics", "results", "internal inconsistency", "data",
+                                            "code", "figures/tables", "interpretation/overclaiming", "correction/erratum"]},
+    "severity": {"type": "string", "enum": ["critical", "major", "minor"]},
+    "claim_ids": {"type": "array", "items": S},
+    "citations": CITES,
+})
+
+HUNT = _obj({"problems": {"type": "array", "items": PROBLEM}})
+
 REVIEW = _obj({
     "evidence_check": {"type": "array", "items": _obj({
         "claim_id": S,
@@ -66,14 +77,7 @@ REVIEW = _obj({
         "failed": {"type": "array", "items": CHECK_ITEM},
         "not_run": {"type": "array", "items": _obj({"description": S, "reason": S, "citations": CITES})},
     }),
-    "documented_problems": {"type": "array", "items": _obj({
-        "problem": S,
-        "category": {"type": "string", "enum": ["methods", "statistics", "results", "internal inconsistency", "data",
-                                                "code", "figures/tables", "interpretation/overclaiming", "correction/erratum"]},
-        "severity": {"type": "string", "enum": ["critical", "major", "minor"]},
-        "claim_ids": {"type": "array", "items": S},
-        "citations": CITES,
-    })},
+    "documented_problems": {"type": "array", "items": PROBLEM},
     "missing_information": {"type": "array", "items": _obj({"item": S, "why_it_matters": S, "citations": CITES})},
     "questions_for_authors": {"type": "array", "items": _obj({"question": S, "citations": CITES})},
     "recommendation": _obj({
@@ -101,6 +105,6 @@ COLLECTION = _obj({
 
 VERIFY = _obj({"items": {"type": "array", "items": _obj({
     "index": I,
-    "verdict": {"type": "string", "enum": ["confirmed", "overstated", "not_shown"]},
+    "verdict": {"type": "string", "enum": ["confirmed", "overstated", "not_shown", "duplicate"]},
     "severity": {"type": "string", "enum": ["critical", "major", "minor"]},
     "reason": S})}})

@@ -6,6 +6,7 @@ import copy
 import json
 import time
 import traceback
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from . import prompts, schemas
@@ -24,17 +25,39 @@ def _count_cites(obj) -> int:
     return 0
 
 
+def _uncited(data: dict) -> list:
+    """Paths of findings that must carry evidence but came back with no citation at all (a cheaper model writing
+    JSON from a prompt-specified schema sometimes leaves the arrays empty)."""
+    out = []
+    for i, e in enumerate(data.get("evidence_check", []) or []):
+        for j, x in enumerate(e.get("evidence", []) or []):
+            if not x.get("citations"):
+                out.append(f"evidence_check[{i}].evidence[{j}] ({str(x.get('finding', ''))[:70]!r})")
+    for i, p in enumerate(data.get("documented_problems", []) or []):
+        if not p.get("citations"):
+            out.append(f"documented_problems[{i}] ({str(p.get('problem', ''))[:70]!r})")
+    for k in ("verified", "failed"):
+        for i, x in enumerate((data.get("data_code_check") or {}).get(k, []) or []):
+            if not x.get("citations"):
+                out.append(f"data_code_check.{k}[{i}] ({str(x.get('description', ''))[:70]!r})")
+    return out
+
+
 def _verify_with_repair(llm, data, convo, resolver, schema, stage, system, audit, tools=False, effort="low"):
-    """Verify citations; if some fail, ask the model once to fix them; keep the better version."""
+    """Verify citations; if some fail or findings have none, ask the model once to fix them; keep the better version."""
     first = copy.deepcopy(data)
     a1: list = []
     kept1 = verify_citations(first, resolver, a1)
     failures = [a for a in a1 if not a["ok"]]
-    if not failures:
+    missing = _uncited(data)
+    if not failures and not missing:
         audit.extend(a1)
         return first, convo
     lines = "\n".join(f"- at {f['where']}: source={f['claimed'].get('source')!r} page={f['claimed'].get('page')} "
                       f"quote={f['claimed'].get('quote', '')[:160]!r} -> {f['status']}" for f in failures[:60])
+    if missing:
+        lines += ("\n" if lines else "") + "\n".join(f"- at {m}: NO citation given -> add verbatim citation(s)"
+                                                     for m in missing[:40])
     try:
         fixed, convo2 = llm.continue_structured(system, convo, prompts.REPAIR_TASK.format(failures=lines), schema,
                                                 stage + "_repair", tools=[1] if tools else None, effort=effort)
@@ -111,8 +134,9 @@ def verify_problems(llm, paper_id: str, review: dict, log_notes: list, log=print
         if not v:
             kept.append(p)
             continue
-        if v.get("verdict") == "not_shown":
-            log_notes.append(f"problem dropped by verifier: {p.get('problem', '')[:90]} ({v.get('reason', '')[:120]})")
+        if v.get("verdict") in ("not_shown", "duplicate"):
+            log_notes.append(f"problem dropped by verifier ({v.get('verdict')}): {p.get('problem', '')[:90]} "
+                             f"({v.get('reason', '')[:120]})")
             continue
         new = v.get("severity")
         if new in ("critical", "major", "minor") and new != p.get("severity"):
@@ -221,6 +245,16 @@ def review_paper(folder: Path, out_root: Path, make_llm, cfg: dict, log=print) -
     notes: list = []
     extract = None
     llm = make_llm()
+    side: list = []  # stage-specific model instances (cascade); they share llm.usage for cost accounting
+    pool = None
+
+    def stage_llm(model):
+        if not model or model == getattr(llm, "model", None):
+            return llm
+        x = make_llm(model, llm.usage)
+        side.append(x)
+        return x
+
     try:
         log(f"[{folder.name}] ingesting")
         b = load_paper(folder)
@@ -250,6 +284,15 @@ def review_paper(folder: Path, out_root: Path, make_llm, cfg: dict, log=print) -
         leads_txt = "\n".join(f"- {h['detail']} | cite: source={h['citation']['source']} page={h['citation']['page']}"
                               f"{' locator=' + h['citation'].get('locator', '') if h['citation'].get('locator') else ''} "
                               f"quote=\"{h['citation']['quote'][:160]}\"" for h in leads) or "- none"
+        hunt_future = None
+        if cfg.get("hunt_model"):  # independent error hunt by a second model, in parallel with the reproduction agent
+            hunter = stage_llm(cfg["hunt_model"])
+            pool = ThreadPoolExecutor(max_workers=1)
+            hunt_future = pool.submit(hunter.structured, system, [
+                {"type": "text", "text": bundle_text},
+                {"type": "text", "text": prompts.HUNT_TASK.format(paper_id=b.paper_id, claims=claims_txt, leads=leads_txt,
+                                                                  max_items=12)}],
+                schemas.HUNT, "hunt", cfg.get("hunt_effort", "medium"))
         task = prompts.REVIEW_TASK.format(paper_id=b.paper_id, claims=claims_txt, auto_checks=auto_txt, files=files_txt, leads=leads_txt,
                                           max_steps=cfg.get("max_steps", 14))
         log(f"[{b.paper_id}] stage 2: reproduction agent (<= {cfg.get('max_steps', 14)} python steps)")
@@ -258,8 +301,21 @@ def review_paper(folder: Path, out_root: Path, make_llm, cfg: dict, log=print) -
                                    max_steps=cfg.get("max_steps", 14), trace=trace)
         review, _ = _verify_with_repair(llm, review, convo2, resolver, schemas.REVIEW, "review", system, audit, tools=True)
         review = _postprocess(claims, review, notes)
+        if hunt_future is not None:
+            try:
+                hunt, _ = hunt_future.result(timeout=1200)
+                ha: list = []
+                verify_citations(hunt, resolver, ha)
+                audit.extend(ha)
+                extra = [x for x in hunt.get("problems", []) if x.get("citations")]
+                for x in extra:
+                    x["found_by"] = "independent error hunt"
+                review["documented_problems"] = review.get("documented_problems", []) + extra
+                log(f"[{b.paper_id}] error hunt ({cfg['hunt_model']}): {len(extra)} problem(s) with verified citations")
+            except Exception as e:  # the main review stands on its own
+                notes.append(f"independent error hunt skipped ({type(e).__name__}: {str(e)[:120]})")
         if cfg.get("verify", True):
-            review = verify_problems(llm, b.paper_id, review, notes, log)
+            review = verify_problems(stage_llm(cfg.get("verify_model")), b.paper_id, review, notes, log)
         review = calibrate_recommendation(claims, review, notes)
 
         # automated checks are traceable by construction, but verify them like everything else
@@ -285,10 +341,16 @@ def review_paper(folder: Path, out_root: Path, make_llm, cfg: dict, log=print) -
         dossier["reproduction_steps"] = trace
         dossier["shared_resource_signals"] = {}
 
+    if pool is not None:
+        pool.shutdown(wait=False, cancel_futures=True)
+    models_used: dict = {}
+    for x in [llm] + side:
+        for m, n in (getattr(x, "models_used", {}) or {}).items():
+            models_used[m] = models_used.get(m, 0) + n
     n_ok = sum(1 for a in audit if a.get("ok"))
     n_bad = sum(1 for a in audit if a.get("ok") is False)
     dossier["run"] = {"seconds": round(time.time() - t0, 1), "usage": llm.usage.as_dict(),
-                      "model": getattr(llm, "model", ""), "models_used": getattr(llm, "models_used", {}),
+                      "model": getattr(llm, "model", ""), "models_used": models_used,
                       "citations_verified": n_ok, "citations_rejected": n_bad}
     (out / "dossier.json").write_text(json.dumps(dossier, indent=2, ensure_ascii=False), encoding="utf-8")
     (out / "citation_audit.json").write_text(json.dumps(audit, indent=2, ensure_ascii=False), encoding="utf-8")
