@@ -170,7 +170,7 @@ abstract was a transcription slip, and our prompt had no rule tying the severity
 numbers are misreported anywhere (abstract included) is at most *Partially supported*; and a wrong or
 inconsistent key number, sample size, effect size, CI or P value is at least **major**. Because a prompt rule is only a request, we also
 added a deterministic check (`pipeline.calibrate_recommendation`): the final recommendation cannot be milder than
-the documented problems allow (a major problem → at least *Minor revision*). In the starter run this raised four
+the documented problems allow (a major problem → at least *Minor revision*). In the starter run this raised three
 *Accept* recommendations to *Minor revision*, and each change is recorded in the dossier. The rest of the pipeline
 (detection, citations) was already correct, which is why the failure was cheap to fix: it was a calibration
 rule, not a missing capability.
