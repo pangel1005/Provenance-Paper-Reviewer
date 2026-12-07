@@ -36,7 +36,8 @@ Resultado: una cita fabricada no puede llegar al dossier (la regla del concurso 
    `repro/step_NN.py` + salida, y se vuelve evidencia citable.
 5. **Verificador de citas** + una ronda de reparación.
 6. **Calibración**: veredictos sin evidencia → *Cannot be assessed*; problemas sin cita → eliminados; la
-   recomendación no puede contradecir los hallazgos (p. ej. un problema mayor → al menos *Minor revision*).
+   recomendación no puede contradecir los hallazgos (p. ej. un problema mayor → al menos *Minor revision*), y una
+   afirmación con un problema grave o una reproducción fallida no puede quedar como *Supported*.
 7. **Dossier** con las 7 secciones exigidas (problemas documentados separados de información faltante).
 8. **Resumen de colección**: solapamientos deterministas (mismos archivos por hash, mismas cohortes o
    identificadores de repositorio) + síntesis de conflictos, datos compartidos y evidencia que falta.
@@ -50,7 +51,10 @@ script de reproducción con la línea marcada. Así un juez puede comprobar cada
 ## Decisiones de diseño
 
 * **Python en lugar de "razonar" números**: los LLM se equivocan con la aritmética; el código no.
-* **Un solo comando** (`python run_review.py --collection ... --out ...`), sin pasos manuales.
+* **Un solo comando** (`python run_review.py --collection ... --out ...`), sin pasos manuales. Con `--check` los
+  jueces pueden verificar en 20 s, sin clave, que el sistema lee todos los archivos de su colección.
+* **Costo controlado**: razonamiento alto para extraer afirmaciones y escribir la revisión, medio para los pasos
+  intermedios que solo escriben el siguiente script; todos los papers en paralelo.
 * **Proveedor intercambiable**: Gemini (por defecto) o Claude; cadena de modelos de respaldo cuando un modelo
   agota su cuota.
 * **Cualquier área científica**: PDF, CSV/Excel, Stata, SPSS, Parquet, datos de R, Word, código y ZIP; el
