@@ -101,7 +101,7 @@ def main():
     ap.add_argument("--collection-model", default=None, help="model for the collection summary (default: --model)")
     ap.add_argument("--workers", type=int, default=int(os.environ.get("REVIEW_WORKERS", 0)),
                     help="papers reviewed in parallel (default: all papers, at most 8)")
-    ap.add_argument("--max-steps", type=int, default=12, help="max python executions per paper")
+    ap.add_argument("--max-steps", type=int, default=8, help="max python executions per paper")
     ap.add_argument("--step-timeout", type=int, default=180)
     ap.add_argument("--papers", nargs="*", help="only these paper folder names (default: all)")
     ap.add_argument("--fallbacks", nargs="*", default=None,
