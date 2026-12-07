@@ -91,6 +91,22 @@ def test_verifier_drops_and_regrades():
     assert [p["severity"] for p in review["documented_problems"]] == ["major"] and len(notes) == 2
 
 
+def test_malformed_json_gets_one_repair_turn():
+    from types import SimpleNamespace
+
+    from reviewer.llm import Claude
+    replies = iter(['{"a": 1 "b": 2}', '{"a": 1, "b": 2}'])
+
+    def fake_request(system, messages, schema, stage, tools=None, tool_choice=None, effort=None):
+        return SimpleNamespace(content=[SimpleNamespace(type="text", text=next(replies))], stop_reason="end_turn")
+
+    c = Claude.__new__(Claude)
+    c.log = lambda *a: None
+    c._request = fake_request
+    out, convo = c.structured("sys", [{"type": "text", "text": "x"}], {"type": "object"}, "test")
+    assert out == {"a": 1, "b": 2} and len(convo) == 4  # user, bad answer, repair request, fixed answer
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

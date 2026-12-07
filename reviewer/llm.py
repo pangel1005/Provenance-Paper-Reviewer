@@ -177,6 +177,22 @@ class Claude:
                 return json.loads(text[a:b + 1])
             raise
 
+    def _json_or_retry(self, system: str, messages: list, msg, schema: dict, stage: str, tools: list | None = None):
+        """Parse the final JSON; if it is malformed (possible when the schema had to be given in the prompt), ask once
+        for a corrected copy. `messages` must already end with the assistant turn that produced `msg`."""
+        try:
+            return self._parse_json(self._text(msg))
+        except json.JSONDecodeError as e:
+            self.log(f"  [{stage}] invalid JSON ({e.msg} at char {e.pos}); asking once for a corrected copy")
+            messages.append({"role": "user", "content": f"Your last reply is not valid JSON ({e.msg} at character "
+                             f"{e.pos}). Reply again with the same content as ONE complete, valid JSON object only."})
+            msg2 = self._request(system, messages, schema, stage, tools=tools,
+                                 tool_choice={"type": "none"} if tools else None)
+            messages.append({"role": "assistant", "content": msg2.content})
+            if msg2.stop_reason == "max_tokens":
+                raise LLMError("corrected JSON truncated (max_tokens)")
+            return self._parse_json(self._text(msg2))
+
     # ---------------------------------------------------------------- structured single call (+ repair turns)
     def structured(self, system: str, user_blocks: list, schema: dict, stage: str, effort: str | None = None):
         """Returns (parsed_json, conversation) so the caller can append a repair turn."""
@@ -185,7 +201,7 @@ class Claude:
         if msg.stop_reason == "max_tokens":
             raise LLMError("output truncated (max_tokens)")
         messages.append({"role": "assistant", "content": msg.content})
-        return self._parse_json(self._text(msg)), messages
+        return self._json_or_retry(system, messages, msg, schema, stage), messages
 
     def continue_structured(self, system: str, messages: list, user_text: str, schema: dict, stage: str,
                             tools: list | None = None, effort: str | None = None):
@@ -194,7 +210,7 @@ class Claude:
         msg = self._request(system, messages, schema, stage, tools=tools,
                             tool_choice={"type": "none"} if tools else None, effort=effort)
         messages.append({"role": "assistant", "content": msg.content})
-        return self._parse_json(self._text(msg)), messages
+        return self._json_or_retry(system, messages, msg, schema, stage, tools), messages
 
     # ---------------------------------------------------------------- agent loop with run_python
     def agent(self, system: str, user_blocks: list, schema: dict, sandbox, stage: str, max_steps: int = 14,
@@ -223,7 +239,7 @@ class Claude:
                 text = self._text(msg)
                 if msg.stop_reason == "max_tokens":
                     raise LLMError("final answer truncated (max_tokens)")
-                return self._parse_json(text), messages
+                return self._json_or_retry(system, messages, msg, schema, stage, tools), messages
             results = []
             for c in calls:
                 inp = c.input if isinstance(c.input, dict) else {}
