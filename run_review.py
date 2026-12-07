@@ -3,7 +3,8 @@
 
     python run_review.py --collection path/to/collection --out outputs
 
-Provider/model: --provider gemini (default, needs GEMINI_API_KEY) or --provider anthropic (needs ANTHROPIC_API_KEY).
+Provider/model: --provider anthropic (default, needs ANTHROPIC_API_KEY; model claude-haiku-5-5) or
+--provider gemini (needs GEMINI_API_KEY; model gemini-4-hydrogen). With only one key set, that provider is used.
 """
 from __future__ import annotations
 
@@ -25,16 +26,17 @@ from reviewer.llm import Usage
 from reviewer.pipeline import refinalize_dossier, review_paper
 from reviewer.render import render_collection
 
-DEFAULT_MODELS = {"gemini": "gemini-4-hydrogen", "anthropic": "claude-opus-5-5"}
+DEFAULT_MODELS = {"anthropic": "claude-haiku-5-5", "gemini": "gemini-4-hydrogen"}
 _print_lock = threading.Lock()
 
 
 def _default_provider() -> str:
-    if os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY"):
-        return "gemini"
+    """Anthropic (Claude Haiku) is the benchmarked default; Gemini is used when only a Gemini key is set."""
     if os.environ.get("ANTHROPIC_API_KEY"):
         return "anthropic"
-    return "gemini"
+    if os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY"):
+        return "gemini"
+    return "anthropic"
 
 
 def preflight(folders) -> int:
@@ -83,11 +85,13 @@ def main():
     ap.add_argument("--collection", required=True, help="Folder with one sub-folder per paper")
     ap.add_argument("--out", default="outputs", help="Output folder")
     ap.add_argument("--provider", choices=["gemini", "anthropic"], default=os.environ.get("REVIEW_PROVIDER") or _default_provider(),
-                    help="default: gemini if GEMINI_API_KEY (or GOOGLE_API_KEY) is set, else anthropic if ANTHROPIC_API_KEY is set")
+                    help="default: anthropic if ANTHROPIC_API_KEY is set, else gemini if GEMINI_API_KEY (or GOOGLE_API_KEY) is set")
     ap.add_argument("--model", default=os.environ.get("REVIEW_MODEL"))
     ap.add_argument("--effort", default="high", help="thinking effort for claim extraction and the final review: low|medium|high")
     ap.add_argument("--step-effort", default="medium",
                     help="thinking effort for the intermediate tool-calling steps (writing the next script); default medium")
+    ap.add_argument("--extract-effort", default=None,
+                    help="thinking effort for claim extraction (default: same as --effort)")
     ap.add_argument("--workers", type=int, default=int(os.environ.get("REVIEW_WORKERS", 0)),
                     help="papers reviewed in parallel (default: all papers, at most 8)")
     ap.add_argument("--max-steps", type=int, default=12, help="max python executions per paper")
@@ -134,7 +138,8 @@ def main():
         return Claude(model=model, effort=args.effort, step_effort=args.step_effort, usage=Usage(), log=log,
                       use_fallbacks=args.fallbacks is None or bool(args.fallbacks))
 
-    cfg = {"max_steps": args.max_steps, "step_timeout": args.step_timeout, "verify": not args.no_verify}
+    cfg = {"max_steps": args.max_steps, "step_timeout": args.step_timeout, "verify": not args.no_verify,
+           "extract_effort": args.extract_effort}
     log(f"Reviewing {len(folders)} paper(s) from {collection} with {args.provider}:{model}, {workers} in parallel")
     t0 = time.time()
     dossiers = {}

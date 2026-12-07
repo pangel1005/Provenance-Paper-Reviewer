@@ -24,7 +24,7 @@ def _count_cites(obj) -> int:
     return 0
 
 
-def _verify_with_repair(llm, data, convo, resolver, schema, stage, system, audit, tools=False):
+def _verify_with_repair(llm, data, convo, resolver, schema, stage, system, audit, tools=False, effort="low"):
     """Verify citations; if some fail, ask the model once to fix them; keep the better version."""
     first = copy.deepcopy(data)
     a1: list = []
@@ -37,7 +37,7 @@ def _verify_with_repair(llm, data, convo, resolver, schema, stage, system, audit
                       f"quote={f['claimed'].get('quote', '')[:160]!r} -> {f['status']}" for f in failures[:60])
     try:
         fixed, convo2 = llm.continue_structured(system, convo, prompts.REPAIR_TASK.format(failures=lines), schema,
-                                                stage + "_repair", tools=[1] if tools else None)
+                                                stage + "_repair", tools=[1] if tools else None, effort=effort)
     except Exception as e:  # repair is best-effort
         audit.extend(a1)
         audit.append({"where": stage, "repair_error": str(e)[:300]})
@@ -235,7 +235,7 @@ def review_paper(folder: Path, out_root: Path, make_llm, cfg: dict, log=print) -
         # ---- stage 1: claims
         log(f"[{b.paper_id}] stage 1: extracting claims ({len(bundle_text):,} chars of context)")
         extract, convo = llm.structured(system, [bundle_block, {"type": "text", "text": prompts.EXTRACT_TASK.format(paper_id=b.paper_id)}],
-                                        schemas.EXTRACT, "extract")
+                                        schemas.EXTRACT, "extract", effort=cfg.get("extract_effort"))
         extract, _ = _verify_with_repair(llm, extract, convo, resolver, schemas.EXTRACT, "extract", system, audit)
         claims = extract.get("claims", [])
         for i, c in enumerate(claims, start=1):  # normalise ids

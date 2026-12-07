@@ -1,6 +1,7 @@
 # Reproducible environment for the reviewer.
 #   docker build -t paper-reviewer .
-#   docker run --rm -e GEMINI_API_KEY -v /path/to/collection:/data:ro -v "$PWD/outputs:/out" paper-reviewer
+#   docker run --rm -e ANTHROPIC_API_KEY -v /path/to/collection:/data:ro -v "$PWD/outputs:/out" paper-reviewer
+#   (or -e GEMINI_API_KEY to use Gemini)
 # Offline check of a collection (no key needed):
 #   docker run --rm -v /path/to/collection:/data:ro paper-reviewer --collection /data --check
 FROM python:3.11-slim
