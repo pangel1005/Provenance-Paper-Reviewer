@@ -1,4 +1,4 @@
-# Revisor de papers trazable — Writeup (borrador)
+# Revisor de papers trazable — Writeup
 
 > Borrador para la pestaña *Writeups* de Kaggle. Enlaces: repositorio de GitHub (*Project links*) y video.
 
@@ -21,26 +21,40 @@ suministrados y **demuestra cada afirmación con una cita verificada por código
 
 Resultado: una cita fabricada no puede llegar al dossier (la regla del concurso le da cero puntos).
 
-## Cómo funciona (8 etapas)
+## Cómo funciona
 
-1. **Ingesta**: texto por página con secciones y leyendas de tablas/figuras; tablas con coordenadas de hoja de
-   cálculo; objetos R (`.rda`); código numerado; hash SHA-256 de cada archivo. Los fragmentos de texto editados
-   dentro del PDF se reubican en su párrafo (si no, la extracción los saca de su frase — justo lo que pasa con
-   errores plantados).
-2. **Chequeos deterministas** (sin modelo): porcentajes `a/b (p%)`, estimador dentro de su IC 95 %, simetría del
-   IC en escala log, P recalculado desde el IC, y estadísticos χ²/t/F/z → P (estilo *statcheck*).
-3. **Extracción de afirmaciones** (LLM, salida JSON estructurada): resumen ≤150 palabras, 4–8 afirmaciones
-   principales con sus números y citas.
-4. **Agente de reproducción** (LLM + Python): herramienta `run_python` en un proceso aislado y sin red; carga los
-   datos, recalcula y compara (`REPORTADO x | REPRODUCIDO y | COINCIDE`). Cada paso queda guardado como
-   `repro/step_NN.py` + salida, y se vuelve evidencia citable.
-5. **Verificador de citas** + una ronda de reparación.
-6. **Calibración**: veredictos sin evidencia → *Cannot be assessed*; problemas sin cita → eliminados; la
-   recomendación no puede contradecir los hallazgos (p. ej. un problema mayor → al menos *Minor revision*), y una
-   afirmación con un problema grave o una reproducción fallida no puede quedar como *Supported*.
-7. **Dossier** con las 7 secciones exigidas (problemas documentados separados de información faltante).
-8. **Resumen de colección**: solapamientos deterministas (mismos archivos por hash, mismas cohortes o
-   identificadores de repositorio) + síntesis de conflictos, datos compartidos y evidencia que falta.
+1. **Ingesta.** Texto por página, con secciones y leyendas de tablas y figuras; tablas con coordenadas de hoja de
+   cálculo; objetos R (`.rda`); código numerado; hash SHA-256 de cada archivo. Los fragmentos editados dentro del
+   PDF, incluida la primera o la última línea de un párrafo, se reubican en su frase. Si no, la extracción los
+   saca de contexto, que es justo lo que pasa con los errores plantados.
+2. **Chequeos deterministas y pistas** (sin modelo):
+   - porcentajes `a/b (p%)`, estimador dentro de su IC 95 %, simetría del IC, P recalculado desde el IC y
+     χ²/t/F/z → P (estilo *statcheck*);
+   - **números del abstract que no aparecen en ningún otro lugar** y valores de datos que no aparecen en el paper;
+   - **cuantificadores contradichos por su propio conteo** ("nearly all" con 5 de 16).
+   Las pistas llegan al modelo con su ubicación exacta.
+3. **Extracción de afirmaciones** (LLM, JSON estructurado): resumen de 150 palabras como máximo y de 4 a 8
+   afirmaciones principales con sus números y citas.
+4. **Dos lecturas independientes, en paralelo:**
+   - **Agente de reproducción** (LLM + Python). Usa la herramienta `run_python` en un proceso aislado y sin red:
+     carga los datos, recalcula y compara (`REPORTADO x | REPRODUCIDO y | COINCIDE`). Cada paso queda guardado
+     como `repro/step_NN.py` más su salida, y se vuelve evidencia citable.
+   - **Cazador de errores.** Una segunda llamada, con otro prompt, solo relee el paper contra una lista de tipos
+     de error: el mismo dato con valores distintos, totales, estimador/IC/P, un número que contradice su propia
+     frase o sus unidades, datos frente a texto, lenguaje causal o exagerado, y frases que se contradicen.
+     Corre **al mismo tiempo** que el agente, así que no añade tiempo de espera.
+5. **Verificador de citas**, con una ronda de reparación que también pide citas para los hallazgos que llegaron
+   sin ninguna.
+6. **Segundo árbitro.** Revisa cada problema solo con sus citas verificadas: lo confirma, baja su severidad o lo
+   descarta (no demostrado o duplicado). Es la principal defensa contra los falsos positivos.
+7. **Calibración determinista.**
+   - Un veredicto sin evidencia baja a *Cannot be assessed*.
+   - La recomendación no puede contradecir los hallazgos: un problema mayor obliga al menos a *Minor revision*,
+     y uno crítico al menos a *Major revision*.
+   - Una afirmación con un problema grave no puede quedar como *Supported*.
+8. **Dossier** con las 7 secciones exigidas, en Markdown y JSON, y **resumen de colección**: solapamientos
+   deterministas (hash de archivos, cohortes, identificadores de repositorio) más una síntesis con citas
+   verificadas.
 
 ## Visor de resultados
 
@@ -53,35 +67,52 @@ script de reproducción con la línea marcada. Así un juez puede comprobar cada
 * **Python en lugar de "razonar" números**: los LLM se equivocan con la aritmética; el código no.
 * **Un solo comando** (`python run_review.py --collection ... --out ...`), sin pasos manuales. Con `--check` los
   jueces pueden verificar en 20 s, sin clave, que el sistema lee todos los archivos de su colección.
-* **Costo controlado**: razonamiento alto para extraer afirmaciones y escribir la revisión, medio para los pasos
-  intermedios que solo escriben el siguiente script; todos los papers en paralelo.
-* **Proveedor intercambiable**: Gemini (por defecto) o Claude; cadena de modelos de respaldo cuando un modelo
-  agota su cuota.
+* **Costo y tiempo mínimos.** Un solo modelo barato (Claude Haiku 5.5) en todas las etapas, con razonamiento
+  medio para la revisión final y bajo para los pasos intermedios. Todos los papers van en paralelo, y la
+  colección y el paper se guardan en caché.
+* **Proveedor intercambiable.** Claude por defecto; Gemini como alternativa, con una cadena de modelos de
+  respaldo. Cada etapa puede usar otro modelo (`--hunt-model`, `--verify-model`).
 * **Cualquier área científica**: PDF, CSV/Excel, Stata, SPSS, Parquet, datos de R, Word, código y ZIP; el
   sandbox trae SciPy, statsmodels, scikit-learn y lifelines para rehacer regresiones, curvas ROC y supervivencia.
 * **Siempre hay dossier**: si algo falla, se escribe uno de respaldo (un dossier faltante anula la colección).
 
 ## Resultados
 
-**Prueba con errores plantados (recall).** Plantamos 5 errores en copias de 2 papers, del tipo que plantan los
-jueces: un número cambiado en el abstract, un CSV que contradice la leyenda de una figura, un número del texto
-distinto al de la leyenda, un IC 95 % incompatible con su P, y un conteo que contradice la propia redacción del
-paper. **El sistema detectó los 5**, con 115 citas verificadas y 0 rechazadas.
+**Errores plantados.** Construimos tres conjuntos editando copias de los papers. El sistema final detecta:
 
-**Colección inicial (5 papers).** 129 citas verificadas y 0 rechazadas en los dossiers, más 8 verificadas en el
-resumen de colección. Hallazgos destacados, todos con ubicación textual verificada:
+| Conjunto | Tipos de error | Detectados |
+|---|---|---|
+| v1 (5 errores) | números en el abstract, CSV frente a leyenda, IC frente a P, "nearly all" con 5 de 16 | **5 / 5** |
+| v2 (8 errores, 4 papers) | lo anterior más P 0,11 → 0,011 y un denominador 812 → 182 | **8 / 8**, todos calificados como mayores; 155 s; $0,12 |
+| v3 (8 errores difíciles, sin pista automática) | lenguaje causal, categoría equivocada, edad que contradice "más jóvenes", unidades (meses por años), "significativo" con P = 0,37, una frase que contradice la siguiente | **8 / 8**, todos mayores; 233 s; $0,12 |
 
-* **Strittmatter 1993:** el abstract reporta Z = 2,44, P = 0,014. Recalculado desde las frecuencias y tamaños
-  muestrales que el propio paper reporta, da Z ≈ 4,9, P ≈ 1e-6. La dirección se mantiene, pero el estadístico
-  impreso no es reproducible.
-* **Cohen 2018 (CancerSEEK):** el texto dice que se detectaron dos mutaciones en el 47 % de los 805 cánceres; al
-  contar la Tabla S2 suministrada sale 27 %.
-* **Mathys 2019:** la corrección de los autores indica columnas invertidas en la Tabla S2. Se marca como problema
-  mayor y los conteos de la Fig. 2b no se reproducen exactamente.
-* **Meigs 2008:** se reprodujeron los conteos de la Fig. 1B y los estadísticos C de la Tabla 3 desde los CSV.
-* **Colección:** ningún archivo, cohorte ni identificador de repositorio se comparte entre papers, así que no se
-  reportan datos compartidos. Los dos papers de Alzheimer abordan preguntas distintas y no se presentan como
-  conflictivos.
+**Búsqueda de modelos.** Probamos estas opciones:
+- Claude Haiku, Sonnet y Opus;
+- Gemini flash-lite, flash y hydrogen;
+- Gemma 4;
+- un modelo local (qwen3:8b con Ollama).
+
+La lección principal fue que **una segunda lectura independiente vale más que un modelo más grande**:
+- Haiku solo detectaba 7/8 en v3.
+- Haiku más un cazador Haiku en paralelo detecta 8/8 por $0,01 extra por paper.
+- Usar Sonnet como cazador y verificador costó 6 veces más y detectó 7/8, porque su verificador, más estricto,
+  descartó un error real.
+- El modelo local tardaba unas 2 horas por paper en una GPU de 8 GB, y los jueces necesitarían el mismo hardware.
+
+**Colección inicial (5 papers, configuración final): 180 s y $0,197 en total, unos $0,04 por paper.** Hay 343
+citas verificadas y 0 rechazadas en los dossiers, más 22 de 22 en el resumen de colección. Hallazgos destacados,
+todos con ubicación textual verificada:
+
+* **Strittmatter 1993:** el Z = 2,44 (P = 0,014) no es reproducible. Con las medias y errores estándar del propio
+  paper da Z ≈ 5,1, y con los conteos de la Tabla 1, Z ≈ 7,1. Se califica como crítico y el segundo árbitro lo
+  confirma.
+* **Cohen 2018 (CancerSEEK):** el texto dice que el 47 % de los 805 cánceres tenía dos mutaciones; contando la
+  Tabla S2 suministrada sale un 27 %.
+* **Mathys 2019:** se señala la corrección de los autores (columnas invertidas) y que los recuentos de genes no se
+  reproducen exactamente.
+* **Meigs 2008:** se reprodujeron desde los CSV los conteos de la Fig. 1B y los estadísticos C de la Tabla 3.
+* **Colección:** ningún archivo, cohorte ni identificador se comparte entre papers, así que no se reportan datos
+  compartidos ni conflictos falsos.
 
 ## Un fallo documentado
 
@@ -94,21 +125,22 @@ corregimos con dos reglas explícitas y con una calibración determinista de la 
 mayor obliga al menos a *Minor revision*, y un problema crítico o una afirmación principal no sostenida obliga al
 menos a *Major revision*.
 
+**Segundo fallo: un modelo barato perdió su propia evidencia.** En una corrida, Haiku entregó las evidencias de
+Parsons sin ninguna cita. El sistema hizo lo seguro: sin ubicación verificable no hay veredicto, así que las 8
+afirmaciones bajaron a *Cannot be assessed*. Pero el dossier se quedó sin verificación de evidencia. Ahora la ronda
+de reparación también pide citas para todo hallazgo que no las tenga.
+
 Hubo además un fallo operativo: la cuota gratuita de Gemini (unas 20 peticiones por modelo al día) detuvo la
-primera corrida completa. La resolvimos con una cadena de modelos de respaldo que cambia de modelo a mitad de la
-revisión.
+primera corrida completa. Lo resolvimos con una cadena de modelos de respaldo. Después pasamos a Claude Haiku, que
+no tiene ese problema.
 
 ## Modelos, proveedores y costos
 
-* Proveedor: Google Gemini API, nivel gratuito, con `google-genai` 3.7.0.
-* Modelo principal: `gemini-4-hydrogen`. Respaldos: `gemini-3.6-flash`, `3.5-flash`, `3.8-flash`, `3.7-flash` y
-  `3.1-flash-lite`.
-* Opcional: Anthropic `claude-opus-5-5`.
-* Colección inicial: 1 476 s (24,6 min) de reloj para los 5 papers en paralelo, 1,13 M tokens de entrada y
-  0,17 M de salida.
-* Costo: **$0 facturado** (nivel gratuito). Al precio de lista de `gemini-4-hydrogen` ($1,50 / $7,50 por millón
-  de tokens de entrada / salida) serían unos **$3,02 por colección, $0,60 por paper** (entre $0,30 y $0,77).
-* Tiempo por paper: entre 314 y 1 142 s, casi todo espera por los límites del nivel gratuito. Con una clave de
-  pago y todos los papers en paralelo, la colección debería tardar lo que tarde el paper más lento (estimado
-  5–10 minutos; no pudimos medirlo).
-* Sin búsqueda web ni recuperación externa.
+* Proveedor: Anthropic API, con `anthropic` 2.17.0. Variable de entorno: `ANTHROPIC_API_KEY`.
+* Modelo: **`claude-haiku-5-5`** en todas las etapas. Esfuerzo medio para la extracción y la revisión, bajo para
+  los pasos intermedios. Como máximo 8 ejecuciones de Python por paper.
+* Colección inicial: **180 s** de reloj para los 5 papers en paralelo (entre 88 y 154 s por paper), con 34
+  llamadas.
+* Costo: **$0,197 por colección, $0,039 por paper** (entre $0,021 y $0,062) a precio de lista.
+* Alternativa: Google Gemini (`gemini-4-hydrogen`, unos $0,60 por paper a precio de lista).
+* Sin búsqueda web ni recuperación externa. El sandbox no tiene red.
