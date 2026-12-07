@@ -92,6 +92,8 @@ COLLECTION = _obj({
         "description": S, "paper_ids": {"type": "array", "items": S}, "citations": COLL_CITES})},
     "shared_data": {"type": "array", "items": _obj({
         "resource": S, "paper_ids": {"type": "array", "items": S}, "evidence": S, "citations": COLL_CITES})},
-    "common_weaknesses": {"type": "array", "items": _obj({"issue": S, "paper_ids": {"type": "array", "items": S}})},
-    "further_evidence_needed": {"type": "array", "items": _obj({"need": S, "paper_ids": {"type": "array", "items": S}})},
+    "common_weaknesses": {"type": "array", "items": _obj({"issue": S, "paper_ids": {"type": "array", "items": S},
+                                                          "citations": COLL_CITES})},
+    "further_evidence_needed": {"type": "array", "items": _obj({"need": S, "paper_ids": {"type": "array", "items": S},
+                                                                "citations": COLL_CITES})},
 })

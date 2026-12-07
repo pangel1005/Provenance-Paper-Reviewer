@@ -84,6 +84,45 @@ def _postprocess(claims: list, review: dict, log_notes: list) -> dict:
     return review
 
 
+DECISION_ORDER = ["Accept", "Minor revision", "Major revision", "Reject"]
+
+
+def calibrate_recommendation(claims: list, review: dict, log_notes: list) -> dict:
+    """Deterministic floor on the recommendation so it cannot contradict the review's own findings.
+
+    critical problem, or a primary claim Not supported  -> at least Major revision
+    major problem, any claim Not supported, or a failed reproduction -> at least Minor revision
+    >= 1/3 of claims Cannot be assessed -> confidence at most Medium
+    """
+    rec = review.setdefault("recommendation", {})
+    probs = review.get("documented_problems", [])
+    ev = review.get("evidence_check", [])
+    primary = {c["id"] for c in claims if c.get("importance") == "primary"}
+    floor, why = 0, []
+    if any(p.get("severity") == "critical" for p in probs):
+        floor, why = max(floor, 2), why + ["a critical documented problem"]
+    if any(e.get("verdict") == "Not supported" and e.get("claim_id") in primary for e in ev):
+        floor, why = max(floor, 2), why + ["a primary claim is not supported"]
+    if any(p.get("severity") == "major" for p in probs):
+        floor, why = max(floor, 1), why + ["a major documented problem"]
+    if any(e.get("verdict") == "Not supported" for e in ev):
+        floor, why = max(floor, 1), why + ["a claim is not supported"]
+    if review.get("data_code_check", {}).get("failed"):
+        floor, why = max(floor, 1), why + ["a reproduction check failed"]
+    cur = rec.get("decision", "Major revision")
+    cur_i = DECISION_ORDER.index(cur) if cur in DECISION_ORDER else 2
+    if cur_i < floor:
+        rec["decision"] = DECISION_ORDER[floor]
+        rec["rationale"] = (f"[Calibrated from '{cur}' to '{rec['decision']}' because the review documents "
+                            f"{', '.join(why)}.] " + rec.get("rationale", ""))
+        log_notes.append(f"recommendation raised from {cur} to {rec['decision']} ({'; '.join(why)})")
+    n_ca = sum(1 for e in ev if e.get("verdict") == "Cannot be assessed")
+    if ev and n_ca / len(ev) >= 1 / 3 and rec.get("confidence") == "High":
+        rec["confidence"] = "Medium"
+        log_notes.append(f"recommendation confidence capped at Medium ({n_ca}/{len(ev)} claims cannot be assessed)")
+    return review
+
+
 def _limit_words(text: str, n: int = 150) -> str:
     """The dossier summary must be <=150 words: cut at the last full sentence that fits."""
     words = text.split()
@@ -160,6 +199,7 @@ def review_paper(folder: Path, out_root: Path, make_llm, cfg: dict, log=print) -
                                    max_steps=cfg.get("max_steps", 14), trace=trace)
         review, _ = _verify_with_repair(llm, review, convo2, resolver, schemas.REVIEW, "review", system, audit, tools=True)
         review = _postprocess(claims, review, notes)
+        review = calibrate_recommendation(claims, review, notes)
 
         # automated checks are traceable by construction, but verify them like everything else
         auto_verified = []
@@ -194,3 +234,25 @@ def review_paper(folder: Path, out_root: Path, make_llm, cfg: dict, log=print) -
     log(f"[{folder.name}] done in {dossier['run']['seconds']}s, ${llm.usage.cost_usd:.3f}, "
         f"citations kept {n_ok} / rejected {n_bad}")
     return dossier
+
+
+def refinalize_dossier(folder: Path, out_root: Path, log=print) -> dict | None:
+    """Re-use an existing dossier.json (from an earlier run of this pipeline) without calling the model again:
+    refresh the deterministic parts (resource signals, recommendation calibration) and re-render it.
+    Returns None if there is no usable dossier (missing, or written by the error fallback)."""
+    folder = Path(folder)
+    out = out_root / folder.name
+    path = out / "dossier.json"
+    if not path.is_file():
+        return None
+    d = json.loads(path.read_text(encoding="utf-8"))
+    if d.get("error"):
+        return None
+    d["shared_resource_signals"] = shared_resource_signals(load_paper(folder))
+    notes = d.setdefault("postprocessing_notes", [])
+    d["review"] = calibrate_recommendation(d.get("claims", []), d.get("review", {}), notes)
+    d["postprocessing_notes"] = list(dict.fromkeys(notes))
+    path.write_text(json.dumps(d, indent=2, ensure_ascii=False), encoding="utf-8")
+    (out / "dossier.md").write_text(render_dossier(d), encoding="utf-8")
+    log(f"[{folder.name}] reused existing dossier (re-finalised deterministically)")
+    return d

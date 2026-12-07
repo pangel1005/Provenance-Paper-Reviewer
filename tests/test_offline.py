@@ -59,6 +59,21 @@ def test_numeric_checks_flag_planted_errors():
         assert all(h["citation"]["page"] == 1 for h in hits)
 
 
+def test_recommendation_cannot_contradict_findings():
+    from reviewer.pipeline import calibrate_recommendation
+    claims = [{"id": "C1", "importance": "primary"}, {"id": "C2", "importance": "secondary"}]
+    review = {"evidence_check": [{"claim_id": "C1", "verdict": "Not supported"},
+                                 {"claim_id": "C2", "verdict": "Cannot be assessed"}],
+              "documented_problems": [], "data_code_check": {"failed": []},
+              "recommendation": {"decision": "Accept", "confidence": "High", "rationale": ""}}
+    notes = []
+    calibrate_recommendation(claims, review, notes)
+    assert review["recommendation"]["decision"] == "Major revision"
+    assert review["recommendation"]["confidence"] == "Medium" and len(notes) == 2
+    calibrate_recommendation(claims, review, notes)  # idempotent
+    assert len(notes) == 2
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

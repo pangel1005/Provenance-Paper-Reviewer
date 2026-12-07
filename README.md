@@ -43,9 +43,9 @@ all dossiers ──► 8. Overlap detection (hashes, cohorts, accession IDs) + c
 | 3. Claim extraction | `reviewer/pipeline.py`, `prompts.EXTRACT_TASK` | One structured-output call: ≤150-word summary, design/sample, 4–8 main claims with reported numbers, which supplied files can test each claim, what any correction/erratum changes. |
 | 4. Reproduction agent | `reviewer/gemini_llm.py` / `llm.py`, `reviewer/sandbox.py` | Tool loop with a single tool, `run_python`. The model loads the data files, recomputes counts, percentages, CIs, tests, model metrics…; prints `REPORTED x / REPRODUCED y / MATCH`. Each call is saved as `repro/step_NN.py` + `step_NN.out.txt`, runs in an isolated process (`python -I`, timeout, no network, no API keys in its environment). When no data are supplied it still recomputes what the printed numbers allow (e.g. tests from 2×2 tables). It then writes the review as JSON. |
 | 5. Citation verifier | `reviewer/locate.py` | For PDFs: normalised (ligatures, dashes, hyphenation, case, whitespace) exact search, then 12-char shingle coverage ≥ 75 % on one page; page and section are rewritten from the match; figure/table labels not present in the document are flagged. For tables: the quoted value must be in a cell, or all quoted numbers (rounded to the quoted precision) and words must be on one row → `sheet 'Table S6', cell D45`. For code/outputs: exact line → `lines 12-14`. Failures are sent back to the model once to fix; the better version is kept. |
-| 6. Calibration | `pipeline._postprocess` | A verdict left without verifiable evidence → *Cannot be assessed* (Low). Problems and data checks without a surviving citation are dropped. Every claim gets an evaluation. |
+| 6. Calibration | `pipeline._postprocess`, `pipeline.calibrate_recommendation` | A verdict left without verifiable evidence → *Cannot be assessed* (Low). Problems and data checks without a surviving citation are dropped. Every claim gets an evaluation. The recommendation cannot contradict the review's own findings: a critical problem or an unsupported primary claim → at least *Major revision*; a major problem, any unsupported claim or a failed reproduction → at least *Minor revision*; ≥ 1/3 of claims not assessable → confidence at most *Medium*. Every adjustment is written into the dossier. |
 | 7. Dossier | `reviewer/render.py` | Summary · Main claims · Evidence check (verdict + confidence + cited evidence) · Data and code check (verified / failed / not run) · Reporting gaps (documented problems **separate from** missing information) · Questions for the authors · Recommendation with confidence. Also `dossier.json`, `citation_audit.json` and `repro/`. |
-| 8. Collection | `reviewer/collection.py` | Deterministic overlaps (identical file hashes, shared cohort names, accession IDs) + one synthesis call: conflicting findings, studies sharing data, common weaknesses, further evidence needed; its citations are verified against each paper's files. |
+| 8. Collection | `reviewer/collection.py` | Deterministic overlaps (identical file hashes, shared cohort names, accession IDs — each with the page and sentence where every paper mentions it) + one synthesis call: conflicting findings, studies sharing data, common weaknesses, further evidence needed. Every item must carry citations, which are verified against each paper's own files; items left without a verified citation are dropped (and logged). |
 
 Robustness: every paper always gets a dossier — if anything fails, a fallback dossier is written with all claims
 *Cannot be assessed* and the error recorded (a missing dossier zeroes the whole collection).
@@ -77,6 +77,7 @@ Useful options:
 | `--workers` | 3 | papers reviewed in parallel |
 | `--max-steps` | 14 | Python executions per paper |
 | `--papers a b` | all | review a subset |
+| `--resume` | off | re-use dossiers already in `--out`, review only missing/failed papers, rebuild the summary |
 | `--price-in/--price-out` | | $/M tokens for the cost estimate |
 
 Outputs (`--out`):
@@ -98,15 +99,109 @@ then run the reviewer on the copy and compare with `planted_answer_key.json`.
 
 ## 4. Results on the starter collection
 
-RESULTS_PLACEHOLDER
+### Planted-error test (recall)
+
+`tools/planted_spec.json` plants five errors into copies of two papers — the kind judges plant: a changed
+number in the abstract, a data file that disagrees with a figure legend, a results-text number that disagrees
+with the figure legend, a 95% CI that contradicts its P value, and a count that contradicts the paper's own
+wording ("nearly all" with 5 of 16). PDF edits are made with redaction + re-insertion, as an editor would.
+
+| Planted error | Detected | How |
+|---|---|---|
+| E1 abstract C statistic 0.581 → 0.681 | yes | cross-check abstract vs Table 3 vs data CSV |
+| E2 Figure 1B data file 169 → 196 cases | yes | reproduction: CSV totals 282 ≠ 255 cases in the paper |
+| E3 median survival 1.1 → 2.1 years in text | yes | text vs Fig. 2 legend vs data CSV |
+| E4 HR 95% CI 2.1–6.5 → 0.8–6.5 | yes | model + deterministic check (P from CI ≈ 0.014 vs reported < 0.001) |
+| E5 "5 of 6" → "5 of 16" secondary GBMs | yes | overclaim vs own numbers; Fisher test recomputed P = 0.012 vs reported < 0.001 |
+
+**Recall 5/5, 115 citations kept, 0 rejected** (`python tools/score_planted.py --out <run> --key <answer key>`).
+
+### Starter collection
+
+Full run on the five starter papers (`python run_review.py --collection AI_Robotix_Hackathon_Papers --out outputs/run2`).
+Outputs are not committed (they quote competition data); they are reproduced by the command.
+
+| Paper | Verdicts (S / P / N / C) | Documented problems | Reproduction (verified / failed / not run) | Recommendation | Citations kept / rejected |
+|---|---|---|---|---|---|
+| 01 Meigs 2008 | 4 / 0 / 0 / 3 | 1 major, 2 minor | 2 / 0 / 2 | Minor revision (Medium) | 39 / 0 |
+| 02 Cohen 2018 | 6 / 1 / 0 / 0 | 1 minor | 1 / 1 / 0 | Minor revision (High) | 33 / 0 |
+| 03 Strittmatter 1993 | 3 / 1 / 0 / 2 | 1 major | 1 / 1 / 0 | Minor revision (Medium) | 23 / 0 |
+| 04 Parsons 2008 | 6 / 0 / 0 / 0 | none | 2 / 0 / 0 | Accept (High) | 18 / 0 |
+| 05 Mathys 2019 | 3 / 1 / 0 / 0 | 1 major | 1 / 1 / 0 | Minor revision (High) | 16 / 0 |
+
+S = Supported, P = Partially supported, N = Not supported, C = Cannot be assessed.
+**129 citations verified, 0 rejected** in the dossiers, plus 8 verified, 0 rejected in the collection summary.
+
+Findings worth noting (all with verbatim, verified locations in the dossiers):
+
+* **Strittmatter 1993:** the abstract reports Z = 2.44, P = 0.014 for the APOE-ε4 allele frequency difference
+  (0.50 ± 0.06 vs 0.16 ± 0.03). Recomputing from the reported frequencies and sample sizes gives Z ≈ 4.9,
+  P ≈ 1e-6 (`repro/step_06.out.txt`). The direction holds, but the printed statistic cannot be reproduced.
+* **Cohen 2018 (CancerSEEK):** the text says two mutations were detected in 47% of the 805 primary cancers;
+  counting the supplied Table S2 gives 27%.
+* **Mathys 2019:** the supplied author correction says the `early.pathology.mean` / `late.pathology.mean` column
+  labels in Supplementary Table 2 are swapped. The reviewer flags this as a major problem, re-counts DEGs from the
+  spreadsheet and reports that the Figure 2b counts could not be reproduced exactly.
+* **Meigs 2008:** Figure 1B counts and likelihood ratios, and the Table 3 C statistics, were reproduced from the
+  supplied CSV files; the published correction (changed P value, corrected Figure 1A curves) is flagged.
+* **Collection:** no data file, cohort name or accession ID is shared between papers, so the summary reports no
+  shared data. The two Alzheimer papers are about different questions (genetic association vs single-nucleus
+  transcriptomics) and are not reported as conflicting. Common weaknesses (published corrections, results that depend
+  on controlled-access data) are cited per paper.
+
+*Limitation of this run:* because of free-tier quotas (section 6), Parsons and Mathys were reviewed mostly by
+`gemini-3.1-flash-lite`, a much smaller model. They received fewer reproduction steps (4 and 8 versus 9–11) and
+found fewer problems. Their dossiers are still fully cited, but they are the least thorough in this run.
 
 ## 5. Documented failure
 
-FAILURE_PLACEHOLDER
+**Failure: a planted error was found but mis-weighted.** In the planted-error test (section 4) we changed the
+abstract of Meigs et al. so that the C statistic *with* the genotype score read **0.681** instead of 0.581.
+The system did find it — it quoted the abstract sentence, Table 3 and the data file side by side and asked the
+authors about it — but it rated the problem **minor** ("typographical") and still rated claim C1
+**Supported (High confidence)** and the paper **Minor revision**.
+
+*Why it happened:* the model saw that the Results text, Table 3 and the CSV all agreed on 0.581, concluded the
+abstract was a transcription slip, and our prompt had no rule tying the severity of a numeric inconsistency to
+*what the number supports*. But 0.681 would mean the genotype score raises discrimination by +0.147 instead of
++0.047, i.e. the abstract — the part most readers rely on — overstates the paper's own main result threefold.
+
+*Fix:* two explicit rules were added to the system prompt (`reviewer/prompts.py`): a claim whose supporting
+numbers are misreported anywhere (abstract included) is at most *Partially supported*; and a wrong or
+inconsistent key number, sample size, effect size, CI or P value is at least **major**. Because a prompt rule is only a request, we also
+added a deterministic check (`pipeline.calibrate_recommendation`): the final recommendation cannot be milder than
+the documented problems allow (a major problem → at least *Minor revision*). In the starter run this raised four
+*Accept* recommendations to *Minor revision*, and each change is recorded in the dossier. The rest of the pipeline
+(detection, citations) was already correct, which is why the failure was cheap to fix: it was a calibration
+rule, not a missing capability.
+
+*Second, operational failure:* the first full run stalled because the free Gemini tier allows ~20 requests per
+model per day and one paper needs 12–18. The run was rescued by adding a model fallback chain
+(`reviewer/gemini_llm.py`) that switches to the next model when a quota is exhausted, and strips
+model-specific thought signatures from the conversation so the switch can happen mid-review.
 
 ## 6. Run details
 
-RUNDETAILS_PLACEHOLDER
+| | |
+|---|---|
+| Provider | Google Gemini API (`generativelanguage.googleapis.com`), free tier, via `google-genai` 3.7.0 |
+| Primary model | `gemini-4-hydrogen`, thinking level `high` |
+| Fallback chain (used when a model's daily quota runs out) | `gemini-3.6-flash` → `gemini-3.5-flash` → `gemini-3.8-flash` → `gemini-3.7-flash` → `gemini-3.1-flash-lite` |
+| Calls actually served, starter run | hydrogen 17, 3.6-flash 18, 3.5-flash 2, 3.1-flash-lite 25 (the counts are recorded in every dossier footer and in `run_report.json`) |
+| Other dependencies | Python 3.11, PyMuPDF, pandas 3.1.2, NumPy, SciPy 1.17.1, openpyxl, xlrd, pyreadr (see `requirements.txt`) |
+| Optional provider | Anthropic API, `claude-opus-5-5` (`--provider anthropic`); implemented, not used for these results |
+| Tokens, starter collection | 1.13 M input, 0.17 M output (including thinking), 62 calls |
+| Time, starter collection | 1 476 s (24.6 min) wall-clock for all 5 papers and the summary, 3 papers in parallel; per paper 314–1 142 s |
+| Cost, starter collection | **$0** billed (free tier). At an assumed $0.50 / $3.00 per M input / output tokens the run would cost about **$1.15** ($0.11–0.29 per paper). Override with `--price-in/--price-out`. |
+
+Most of the wall-clock time is waiting: the free tier allows a few requests per minute and about 20 per model per
+day, and it often answers `503 busy`. The pipeline retries with back-off and switches model when needed. On a paid
+tier, with no rate limits, the same run would take roughly the model's generation time: about 3–6 minutes per paper.
+
+Parsons was reviewed a second time with `--resume` after the first full run (the first pass had only
+`gemini-3.1-flash-lite` available). The time above is from the first full run. Parsons' second review took 828 s.
+
+No web search, retrieval or other external tool was available to the model in any run.
 
 ## 7. Competition rules compliance
 

@@ -163,20 +163,50 @@ def _hit(check: str, src: str, page: int, quote: str, detail: str, severity: str
             "citation": {"source": src, "page": page, "quote": quote.strip()[:300]}}
 
 
+def _term_location(b: PaperBundle, rx: str) -> dict | None:
+    """Where a resource name is mentioned: prefer the body (page >= 2) over the title page/affiliations."""
+    hits = []
+    for doc in b.all_pdfs():
+        for pno, raw in enumerate(doc.pages, start=1):
+            t = _clean(raw)
+            m = re.search(rx, t, re.I)
+            if m:
+                words_before = t[:m.start()].split()[-10:]
+                words_after = t[m.end():].split()[:10]
+                quote = " ".join(words_before + [m.group(0)] + words_after)
+                hits.append((doc is not b.main_pdf, pno < 2, pno, {"source": doc.rel_path, "page": pno, "locator": "",
+                                                                     "quote": quote}))
+    if not hits:
+        return None
+    hits.sort(key=lambda h: (h[0], h[1], h[2]))
+    return hits[0][3]
+
+
+COHORTS = ["Framingham", "ROSMAP", "Religious Orders Study", "Rush Memory and Aging", "TCGA", "The Cancer Genome Atlas",
+           "UK Biobank", "ARIC", "Nurses' Health Study", "Health Professionals Follow-up", "Women's Health Initiative",
+           "NHANES", "MESA", "Rotterdam", "Botnia", "DIAGRAM", "WTCCC", "GTEx", "ENCODE", "1000 Genomes",
+           "HapMap", "ADNI", "COSMIC", "Allen Brain", "CARDIA", "Jackson Heart", "Malmö", "deCODE"]
+
+
 def shared_resource_signals(b: PaperBundle) -> dict:
-    """Cohort / repository identifiers mentioned in the paper (for the cross-paper summary)."""
+    """Cohort / repository identifiers mentioned in the paper (for the cross-paper summary), with one location each."""
     text = " ".join(_clean(p) for d in b.all_pdfs() for p in d.pages)
     pats = {
         "dbGaP": r"phs\d{6}(?:\.v\d+\.p\d+)?", "GEO": r"\bGSE\d{3,}", "Synapse": r"\bsyn\d{6,}",
         "SRA/ENA": r"\b(?:SRP|PRJNA|PRJEB|ERP)\d{4,}", "ArrayExpress": r"E-[A-Z]{4}-\d+",
         "ClinicalTrials": r"\bNCT\d{8}", "DOI": r"\b10\.\d{4,9}/[^\s\"<>]+",
     }
-    cohorts = ["Framingham", "ROSMAP", "Religious Orders Study", "Rush Memory and Aging", "TCGA", "The Cancer Genome Atlas",
-               "UK Biobank", "ARIC", "Nurses' Health Study", "Health Professionals Follow-up", "Women's Health Initiative",
-               "NHANES", "MESA", "Rotterdam", "Botnia", "DIAGRAM", "WTCCC", "GTEx", "ENCODE", "1000 Genomes",
-               "HapMap", "ADNI", "Johns Hopkins", "COSMIC", "Allen Brain", "CARDIA", "Jackson Heart", "Malmö", "deCODE"]
     found = {k: sorted(set(re.findall(v, text)))[:30] for k, v in pats.items()}
     found = {k: v for k, v in found.items() if v}
-    found["cohorts_or_resources"] = [c for c in cohorts if re.search(re.escape(c), text, re.I)]
+    found["cohorts_or_resources"] = [c for c in COHORTS if re.search(r"\b" + re.escape(c) + r"\b", text, re.I)]
+    locs = {}
+    for c in found["cohorts_or_resources"]:
+        locs[c] = _term_location(b, r"\b" + re.escape(c) + r"\b")
+    for k, vals in found.items():
+        if k in ("cohorts_or_resources", "DOI"):
+            continue
+        for v in vals:
+            locs[f"{k} {v}"] = _term_location(b, re.escape(v))
+    found["locations"] = {k: v for k, v in locs.items() if v}
     found["data_file_sha256"] = {f.rel_path: f.sha256 for f in b.data_files}
     return found

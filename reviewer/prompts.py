@@ -105,9 +105,14 @@ COLLECTION_TASK = """Summarise the collection:
 - overview;
 - conflicting_findings across papers (findings that disagree or are in tension; include methodological conflicts);
 - shared_data: studies that share the same cohort, dataset, samples or files (use the detected signals: identical
-  file hashes, the same cohort/repository names or accession IDs), with the evidence;
-- common_weaknesses across papers;
-- further_evidence_needed (concrete analyses or data that would resolve open questions).
+  file hashes, the same cohort/repository names or accession IDs), with the evidence. Using the same public
+  reference database (e.g. a mutation catalogue) is NOT shared data unless the same samples/participants are used;
+  if no papers share data, return an empty list;
+- common_weaknesses across papers (each with one citation per paper it names);
+- further_evidence_needed (concrete analyses or data that would resolve open questions; cite the location that
+  shows the gap).
+Every item in every list needs citations: copy paper_id, source, page and the VERBATIM quote from the dossier
+lines below ("cite: source=... page=... quote=...") or from the detected-signal locations.
 
 Detected shared-resource signals (deterministic):
 {signals}

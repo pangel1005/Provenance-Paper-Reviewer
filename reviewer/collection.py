@@ -54,11 +54,32 @@ def _compact_dossier(d: dict) -> str:
     return "\n".join(L)
 
 
+def overlap_citations(dossiers: list, overlaps: dict) -> dict:
+    """Deterministic citations for each detected overlap: where each paper mentions the shared resource."""
+    out = {}
+    for name, members in overlaps.items():
+        cs = []
+        for d in dossiers:
+            if d["paper_id"] not in {m.split(":")[0] for m in members}:
+                continue
+            loc = ((d.get("shared_resource_signals") or {}).get("locations") or {}).get(name)
+            if loc:
+                cs.append({"paper_id": d["paper_id"], **loc})
+            elif name.startswith("identical file"):
+                for m in members:
+                    pid, _, path = m.partition(":")
+                    if pid == d["paper_id"]:
+                        cs.append({"paper_id": pid, "source": path, "page": 0, "locator": "whole file (SHA-256 match)",
+                                   "quote": ""})
+        out[name] = cs
+    return out
+
+
 def summarise_collection(dossiers: list, collection_dir: Path, llm, log=print) -> tuple[dict, dict, list]:
     overlaps = detect_overlaps(dossiers)
+    sig_locs = {d["paper_id"]: ((d.get("shared_resource_signals") or {}).get("locations") or {}) for d in dossiers}
     signals_txt = json.dumps({"overlaps_between_papers": overlaps,
-                              "per_paper": {d["paper_id"]: {k: v for k, v in (d.get("shared_resource_signals") or {}).items()
-                                                            if k != "data_file_sha256"} for d in dossiers}}, indent=1)
+                              "per_paper_signals_with_locations": sig_locs}, indent=1, ensure_ascii=False)
     task = prompts.COLLECTION_TASK.format(signals=signals_txt, dossiers="\n\n".join(_compact_dossier(d) for d in dossiers))
     audit: list = []
     try:
@@ -67,23 +88,49 @@ def summarise_collection(dossiers: list, collection_dir: Path, llm, log=print) -
         log(f"[collection] LLM summary failed: {e}")
         summary = {"overview": f"Automatic synthesis failed ({e}); see the deterministic overlap table and per-paper dossiers.",
                    "conflicting_findings": [], "shared_data": [], "common_weaknesses": [], "further_evidence_needed": []}
-    # verify citations against each paper's own files
     resolvers = {}
-    for section in ("conflicting_findings", "shared_data"):
+
+    def verify(c, where):
+        pid = c.get("paper_id", "")
+        folder = collection_dir / pid
+        if not pid or not folder.is_dir():
+            audit.append({"where": where, "claimed": c, "ok": False, "status": "unknown paper_id"})
+            return None
+        if pid not in resolvers:
+            resolvers[pid] = CitationResolver(load_paper(folder))
+        if c.get("page") == 0 and c.get("locator", "").startswith("whole file"):
+            ok = (folder / c.get("source", "")).is_file()
+            audit.append({"where": where, "claimed": c, "ok": ok, "status": "file hash" if ok else "missing file"})
+            return dict(c, section="") if ok else None
+        r = resolvers[pid].resolve(c)
+        audit.append({"where": where, "claimed": c, "ok": r.ok, "status": r.status})
+        if not r.ok:
+            return None
+        return {"paper_id": pid, "source": r.source, "page": r.page, "section": r.section,
+                "locator": r.locator or c.get("locator", ""), "quote": c.get("quote", "")}
+
+    dropped = []
+    for section in ("conflicting_findings", "shared_data", "common_weaknesses", "further_evidence_needed"):
+        kept = []
         for item in summary.get(section, []) or []:
-            good = []
-            for c in item.get("citations", []):
-                pid = c.get("paper_id", "")
-                folder = collection_dir / pid
-                if not folder.is_dir():
-                    audit.append({"where": section, "claimed": c, "ok": False, "status": "unknown paper_id"})
-                    continue
-                if pid not in resolvers:
-                    resolvers[pid] = CitationResolver(load_paper(folder))
-                r = resolvers[pid].resolve(c)
-                audit.append({"where": section, "claimed": c, "ok": r.ok, "status": r.status})
-                if r.ok:
-                    good.append({"paper_id": pid, "source": r.source, "page": r.page, "section": r.section,
-                                 "locator": r.locator or c.get("locator", ""), "quote": c.get("quote", "")})
+            good = [g for g in (verify(c, section) for c in item.get("citations", [])) if g]
+            if section == "shared_data":  # add the deterministic locations of the resource in each paper
+                name = (item.get("resource") or "").lower()
+                for pid in item.get("paper_ids", []):
+                    for k, loc in sig_locs.get(pid, {}).items():
+                        if k.lower() in name or name in k.lower():
+                            g = verify({"paper_id": pid, **loc}, section + " (signal)")
+                            if g and all((g["paper_id"], g["page"], g["quote"]) != (x["paper_id"], x["page"], x["quote"]) for x in good):
+                                good.append(g)
             item["citations"] = good
+            if good or section == "further_evidence_needed":
+                kept.append(item)
+            else:
+                dropped.append({"section": section, "item": item})
+        summary[section] = kept
+    if dropped:
+        summary["dropped_uncited"] = dropped
+        log(f"[collection] dropped {len(dropped)} uncited item(s)")
+    oc = overlap_citations(dossiers, overlaps)
+    summary["overlap_citations"] = {k: [g for g in (verify(c, "overlap") for c in cs) if g] for k, cs in oc.items()}
     return summary, overlaps, audit

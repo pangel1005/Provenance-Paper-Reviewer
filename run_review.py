@@ -22,7 +22,7 @@ if hasattr(sys.stdout, "reconfigure"):
 from reviewer.collection import summarise_collection
 from reviewer.ingest import discover_papers
 from reviewer.llm import Usage
-from reviewer.pipeline import review_paper
+from reviewer.pipeline import refinalize_dossier, review_paper
 from reviewer.render import render_collection
 
 DEFAULT_MODELS = {"gemini": "gemini-4-hydrogen", "anthropic": "claude-opus-5-5"}
@@ -48,6 +48,8 @@ def main():
     ap.add_argument("--fallbacks", nargs="*", default=None,
                     help="Gemini models to fall back to when a model's quota is exhausted (default: built-in chain; "
                          "pass --fallbacks with no names to disable)")
+    ap.add_argument("--resume", action="store_true",
+                    help="re-use dossiers already in --out (no model calls for them); review only the missing or failed ones")
     ap.add_argument("--price-in", type=float, help="$/M input tokens override (cost estimate)")
     ap.add_argument("--price-out", type=float, help="$/M output tokens override (cost estimate)")
     args = ap.parse_args()
@@ -76,8 +78,14 @@ def main():
     log(f"Reviewing {len(folders)} paper(s) from {collection} with {args.provider}:{model}, {args.workers} in parallel")
     t0 = time.time()
     dossiers = {}
+    if args.resume:
+        for f in folders:
+            d = refinalize_dossier(f, out_root, log)
+            if d is not None:
+                dossiers[f.name] = d
+    todo = [f for f in folders if f.name not in dossiers]
     with ThreadPoolExecutor(max_workers=max(1, args.workers)) as ex:
-        futs = {ex.submit(review_paper, f, out_root, make_llm, cfg, log): f for f in folders}
+        futs = {ex.submit(review_paper, f, out_root, make_llm, cfg, log): f for f in todo}
         for fut in as_completed(futs):
             f = futs[fut]
             try:
@@ -93,8 +101,14 @@ def main():
     cl = make_llm()
     summary, overlaps, caudit = summarise_collection(ordered, collection, cl, log)
     total_cost = sum(d.get("run", {}).get("usage", {}).get("cost_usd", 0) for d in ordered) + cl.usage.cost_usd
+    models_used: dict = {}
+    for u in [d.get("run", {}).get("models_used") or {} for d in ordered] + [getattr(cl, "models_used", {}) or {}]:
+        for m, n in u.items():
+            models_used[m] = models_used.get(m, 0) + n
     run = {"seconds": round(time.time() - t0, 1), "cost_usd": round(total_cost, 4), "papers": len(ordered),
-           "model": f"{args.provider}:{model}"}
+           "model": f"{args.provider}:{model}", "models_used": models_used,
+           "paper_seconds_sum": round(sum(d.get("run", {}).get("seconds", 0) for d in ordered), 1),
+           "reused_dossiers": sorted(set(dossiers) - {f.name for f in todo})}
     (out_root / "collection_summary.json").write_text(json.dumps({"summary": summary, "overlaps": overlaps, "run": run,
                                                                    "citation_audit": caudit}, indent=2, ensure_ascii=False), encoding="utf-8")
     (out_root / "collection_summary.md").write_text(render_collection(summary, ordered, overlaps, run), encoding="utf-8")

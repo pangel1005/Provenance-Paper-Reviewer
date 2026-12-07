@@ -35,7 +35,8 @@ Resultado: una cita fabricada no puede llegar al dossier (la regla del concurso 
    datos, recalcula y compara (`REPORTADO x | REPRODUCIDO y | COINCIDE`). Cada paso queda guardado como
    `repro/step_NN.py` + salida, y se vuelve evidencia citable.
 5. **Verificador de citas** + una ronda de reparación.
-6. **Calibración**: veredictos sin evidencia → *Cannot be assessed*; problemas sin cita → eliminados.
+6. **Calibración**: veredictos sin evidencia → *Cannot be assessed*; problemas sin cita → eliminados; la
+   recomendación no puede contradecir los hallazgos (p. ej. un problema mayor → al menos *Minor revision*).
 7. **Dossier** con las 7 secciones exigidas (problemas documentados separados de información faltante).
 8. **Resumen de colección**: solapamientos deterministas (mismos archivos por hash, mismas cohortes o
    identificadores de repositorio) + síntesis de conflictos, datos compartidos y evidencia que falta.
@@ -50,12 +51,51 @@ Resultado: una cita fabricada no puede llegar al dossier (la regla del concurso 
 
 ## Resultados
 
-(ver README, secciones 4–6: resultados en la colección inicial, recall en errores plantados, tiempo y costo)
+**Prueba con errores plantados (recall).** Plantamos 5 errores en copias de 2 papers, del tipo que plantan los
+jueces: un número cambiado en el abstract, un CSV que contradice la leyenda de una figura, un número del texto
+distinto al de la leyenda, un IC 95 % incompatible con su P, y un conteo que contradice la propia redacción del
+paper. **El sistema detectó los 5**, con 115 citas verificadas y 0 rechazadas.
+
+**Colección inicial (5 papers).** 129 citas verificadas y 0 rechazadas en los dossiers, más 8 verificadas en el
+resumen de colección. Hallazgos destacados, todos con ubicación textual verificada:
+
+* **Strittmatter 1993:** el abstract reporta Z = 2,44, P = 0,014. Recalculado desde las frecuencias y tamaños
+  muestrales que el propio paper reporta, da Z ≈ 4,9, P ≈ 1e-6. La dirección se mantiene, pero el estadístico
+  impreso no es reproducible.
+* **Cohen 2018 (CancerSEEK):** el texto dice que se detectaron dos mutaciones en el 47 % de los 805 cánceres; al
+  contar la Tabla S2 suministrada sale 27 %.
+* **Mathys 2019:** la corrección de los autores indica columnas invertidas en la Tabla S2. Se marca como problema
+  mayor y los conteos de la Fig. 2b no se reproducen exactamente.
+* **Meigs 2008:** se reprodujeron los conteos de la Fig. 1B y los estadísticos C de la Tabla 3 desde los CSV.
+* **Colección:** ningún archivo, cohorte ni identificador de repositorio se comparte entre papers, así que no se
+  reportan datos compartidos. Los dos papers de Alzheimer abordan preguntas distintas y no se presentan como
+  conflictivos.
 
 ## Un fallo documentado
 
-(ver README, sección 5)
+**Un error plantado fue encontrado, pero mal ponderado.** Cambiamos en el abstract de Meigs el estadístico C de
+0,581 a 0,681. El sistema lo encontró y citó el abstract, la Tabla 3 y el CSV, pero lo calificó como problema
+*menor* y dejó la afirmación como *Supported (High)*. Ese número exagera por tres la mejora que reporta el paper.
+
+La causa: el prompt no ligaba la severidad de una inconsistencia numérica a lo que ese número sostiene. Lo
+corregimos con dos reglas explícitas y con una calibración determinista de la recomendación. Ahora un problema
+mayor obliga al menos a *Minor revision*, y un problema crítico o una afirmación principal no sostenida obliga al
+menos a *Major revision*.
+
+Hubo además un fallo operativo: la cuota gratuita de Gemini (unas 20 peticiones por modelo al día) detuvo la
+primera corrida completa. La resolvimos con una cadena de modelos de respaldo que cambia de modelo a mitad de la
+revisión.
 
 ## Modelos, proveedores y costos
 
-(ver README, sección 6)
+* Proveedor: Google Gemini API, nivel gratuito, con `google-genai` 3.7.0.
+* Modelo principal: `gemini-4-hydrogen`. Respaldos: `gemini-3.6-flash`, `3.5-flash`, `3.8-flash`, `3.7-flash` y
+  `3.1-flash-lite`.
+* Opcional: Anthropic `claude-opus-5-5`.
+* Colección inicial: 1 476 s (24,6 min) de reloj para los 5 papers en paralelo, 1,13 M tokens de entrada y
+  0,17 M de salida.
+* Costo: **$0 facturado** (nivel gratuito). Con precios supuestos de $0,50 / $3,00 por millón de tokens, unos
+  **$1,15** por colección.
+* Casi todo el tiempo es espera por los límites del nivel gratuito; en un nivel de pago serían unos 3–6 minutos
+  por paper.
+* Sin búsqueda web ni recuperación externa.

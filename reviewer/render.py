@@ -9,7 +9,8 @@ def fmt_cite(c: dict) -> str:
     if c.get("page"):
         parts.append(f"p. {c['page']}")
     sec, loc_ = (c.get("section") or ""), (c.get("locator") or "")
-    if sec and src.lower().endswith(".pdf") and sec != "Front matter" and sec.lower() not in loc_.lower():
+    if (sec and len(sec) >= 4 and src.lower().endswith(".pdf") and sec != "Front matter"
+            and sec.lower() not in loc_.lower()):
         parts.append(f"§ {sec}")
     if c.get("locator"):
         parts.append(c["locator"])
@@ -139,16 +140,25 @@ def render_collection(c: dict, dossiers: list, overlaps: dict, run: dict) -> str
         L.append(f"- **{x['resource']}** — {', '.join(x.get('paper_ids', []))}: {x.get('evidence', '')}\n{cites(x.get('citations', []), '    ')}")
     if not c.get("shared_data"):
         L.append("- none identified\n")
-    if overlaps:
-        L.append("\n*Deterministic overlap detection (file hashes, cohort names, accession IDs):*\n")
-        for k, v in overlaps.items():
-            L.append(f"- {k}: {', '.join(v)}\n")
+    L.append("\n*Deterministic overlap detection (identical file hashes, cohort names and accession IDs that appear in "
+             "more than one paper):*\n")
+    if not overlaps:
+        L.append("- no data file, cohort name or accession ID appears in more than one paper\n")
+    oc = c.get("overlap_citations") or {}
+    for k, v in overlaps.items():
+        L.append(f"- {k}: {', '.join(v)}\n{cites(oc.get(k, []), '    ')}")
     L.append("\n## Common weaknesses\n")
     for x in c.get("common_weaknesses", []) or []:
-        L.append(f"- {x['issue']} ({', '.join(x.get('paper_ids', []))})\n")
+        L.append(f"- {x['issue']} ({', '.join(x.get('paper_ids', []))})\n{cites(x.get('citations', []), '    ')}")
+    if not c.get("common_weaknesses"):
+        L.append("- none identified\n")
     L.append("\n## Further evidence needed\n")
     for x in c.get("further_evidence_needed", []) or []:
         L.append(f"- {x['need']} ({', '.join(x.get('paper_ids', []))})\n")
+        if x.get("citations"):
+            L.append(cites(x["citations"], "    "))
+    models = run.get("models_used") or {}
     L.append(f"\n---\n*Run: {run.get('seconds', '')} s total, est. cost ${run.get('cost_usd', 0):.3f}, "
-             f"{run.get('papers', 0)} papers, model {run.get('model', '')}.*\n")
+             f"{run.get('papers', 0)} papers, model(s) "
+             f"{', '.join(f'{m} ×{n}' for m, n in models.items()) or run.get('model', '')}.*\n")
     return "".join(L)
