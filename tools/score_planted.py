@@ -32,11 +32,16 @@ def problem_items(d: dict) -> list[tuple[str, str]]:
 
 
 def planted_numbers(e: dict) -> list[str]:
+    """Patterns that identify the planted error: the spec's "match" regexes (for wording errors), else the numbers
+    that are in "replace" but not in "find"."""
+    if e.get("match"):
+        return ["re:" + m for m in e["match"]]
     return [n for n in re.findall(r"\d+(?:\.\d+)?", e["replace"]) if n not in re.findall(r"\d+(?:\.\d+)?", e["find"])]
 
 
 def mentions(text: str, nums: list[str]) -> bool:
-    return any(re.search(rf"(?<![\d.]){re.escape(n)}(?![\d])", text) for n in nums)
+    return any(re.search(n[3:], text, re.I) if n.startswith("re:") else
+               re.search(rf"(?<![\d.]){re.escape(n)}(?![\d])", text) for n in nums)
 
 
 def score(out: Path, key: list) -> dict:

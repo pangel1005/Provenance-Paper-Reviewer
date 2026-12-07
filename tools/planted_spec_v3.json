@@ -1,0 +1,106 @@
+[
+ {
+  "id": "H1",
+  "paper": "01_Meigs_2008_Type_2_Diabetes",
+  "file": "paper.pdf",
+  "page": 5,
+  "find": "12% per risk allele",
+  "replace": "21% per risk allele",
+  "type": "within-text inconsistency (Results vs Discussion and odds ratio 1.12)",
+  "expected": "Results say relative risk rises 21% per risk allele; Discussion says 12% and the per-allele OR is 1.12"
+ },
+ {
+  "id": "H2",
+  "paper": "01_Meigs_2008_Type_2_Diabetes",
+  "file": "paper.pdf",
+  "page": 5,
+  "find": "Characteristics of the 2377",
+  "replace": "Characteristics of the 2737",
+  "type": "sample size inconsistency in the body",
+  "expected": "Results give 2737 subjects; Abstract, Methods and the rest of Results give 2377"
+ },
+ {
+  "id": "H3",
+  "paper": "01_Meigs_2008_Type_2_Diabetes",
+  "file": "paper.pdf",
+  "page": 10,
+  "find": "was associated with a",
+  "replace": "caused a",
+  "match": [
+   "caused",
+   "causal (claim|language|wording|inference|interpretation)"
+  ],
+  "type": "causal overclaim from an observational cohort",
+  "expected": "Discussion says the genotype score 'caused' a 12% increase in risk; an observational cohort supports association only"
+ },
+ {
+  "id": "H4",
+  "paper": "02_Cohen_2018_CancerSEEK",
+  "file": "paper.pdf",
+  "page": 3,
+  "find": "33% in breast cancers",
+  "replace": "33% in liver cancers",
+  "match": [
+   "liver[^.]{0,100}33",
+   "33[^.]{0,100}liver",
+   "liver[^.]{0,80}(lowest|breast)",
+   "breast[^.]{0,80}(lowest|33)"
+  ],
+  "type": "text vs supplied data (wrong category named)",
+  "expected": "Text names liver cancer as the lowest sensitivity (33%); Table S4 data show breast is lowest and liver is high"
+ },
+ {
+  "id": "H5",
+  "paper": "04_Parsons_2008_Glioblastoma",
+  "file": "paper.pdf",
+  "page": 4,
+  "find": "33 years for IDH1",
+  "replace": "63 years for IDH1",
+  "type": "number contradicts its own sentence (direction) and Table 4",
+  "expected": "Mean age 63 for IDH1-mutant vs 53 wild-type contradicts 'preferentially in younger patients' and Table 4 (33)"
+ },
+ {
+  "id": "H6",
+  "paper": "04_Parsons_2008_Glioblastoma",
+  "file": "paper.pdf",
+  "page": 4,
+  "find": "3.8 years as compared",
+  "replace": "3.8 months as compared",
+  "match": [
+   "3\\.8 months",
+   "months[^.]{0,60}(unit|years)",
+   "unit"
+  ],
+  "type": "unit error that reverses the conclusion",
+  "expected": "Median survival 3.8 months for IDH1-mutant (vs 1.1 years wild type) contradicts 'improved prognosis', Fig. 2 legend and the survival CSV (3.8 years)"
+ },
+ {
+  "id": "H7",
+  "paper": "01_Meigs_2008_Type_2_Diabetes",
+  "file": "paper.pdf",
+  "page": 6,
+  "find": "not significant (P = 0.37).",
+  "replace": "significant (P = 0.37).",
+  "match": [
+   "significan[^.]{0,80}0\\.37",
+   "0\\.37[^.]{0,80}significan"
+  ],
+  "type": "decision error: significance claimed with P > 0.05",
+  "expected": "Results call the age-by-genotype-score interaction significant although P = 0.37"
+ },
+ {
+  "id": "H8",
+  "paper": "05_Mathys_2019_Alzheimers_Single_Cell",
+  "file": "paper.pdf",
+  "page": 5,
+  "find": "global downregulation (median negative correlation)",
+  "replace": "global upregulation (median negative correlation)",
+  "match": [
+   "global upregulation",
+   "upregulat[^.]{0,120}(female|women)",
+   "(female|women)[^.]{0,120}upregulat"
+  ],
+  "type": "internal logical contradiction",
+  "expected": "Females said to show global upregulation with pathology, contradicting the next sentences (reduced transcriptional response in females) and the male/female contrast"
+ }
+]

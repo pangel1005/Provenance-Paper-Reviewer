@@ -149,7 +149,9 @@ def _reattach_orphans(blocks: list) -> list:
                 continue
             X0, Y0, X1, Y1 = boxes[j]
             overlap = min(x1, X1) - max(x0, X0)
-            if Y0 - 1 <= cy <= Y1 + 1 and overlap > 0.5 * (x1 - x0):
+            # an edited first/last line of a paragraph sits just outside the remaining lines' box: allow ~one line
+            lh = sorted(l[0][3] - l[0][1] for l in other)[len(other) // 2]
+            if Y0 - 0.8 * lh <= cy <= Y1 + 0.8 * lh and overlap > 0.5 * (x1 - x0):
                 best = j if best is None or (X1 - X0) * (Y1 - Y0) < (boxes[best][2] - boxes[best][0]) * (boxes[best][3] - boxes[best][1]) else best
         if best is not None:
             host_of[i] = best

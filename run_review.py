@@ -87,9 +87,9 @@ def main():
     ap.add_argument("--provider", choices=["gemini", "anthropic"], default=os.environ.get("REVIEW_PROVIDER") or _default_provider(),
                     help="default: anthropic if ANTHROPIC_API_KEY is set, else gemini if GEMINI_API_KEY (or GOOGLE_API_KEY) is set")
     ap.add_argument("--model", default=os.environ.get("REVIEW_MODEL"))
-    ap.add_argument("--effort", default="high", help="thinking effort for claim extraction and the final review: low|medium|high")
-    ap.add_argument("--step-effort", default="medium",
-                    help="thinking effort for the intermediate tool-calling steps (writing the next script); default medium")
+    ap.add_argument("--effort", default="medium", help="thinking effort for claim extraction and the final review: low|medium|high")
+    ap.add_argument("--step-effort", default="low",
+                    help="thinking effort for the intermediate tool-calling steps (writing the next script); default low")
     ap.add_argument("--extract-effort", default=None,
                     help="thinking effort for claim extraction (default: same as --effort)")
     ap.add_argument("--workers", type=int, default=int(os.environ.get("REVIEW_WORKERS", 0)),

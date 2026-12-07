@@ -22,9 +22,15 @@ def edit_pdf(path: Path, find: str, replace: str, page_no: int | None):
         todo = []
         for rect in page.search_for(find):
             spans = [s for b in page.get_text("dict", clip=rect)["blocks"] for l in b.get("lines", []) for s in l["spans"]]
+            # the clip also catches spans of the neighbouring lines: keep the one centred on the match
+            cy = (rect.y0 + rect.y1) / 2
+            spans.sort(key=lambda s: abs((s["bbox"][1] + s["bbox"][3]) / 2 - cy))
             size = spans[0]["size"] if spans else 9
-            origin = spans[0]["origin"] if spans else (rect.x0, rect.y1 - 2)
-            page.add_redact_annot(rect)
+            # start at the matched text itself (a span may begin earlier on the line), on its baseline
+            origin = (rect.x0, spans[0]["origin"][1]) if spans else (rect.x0, rect.y1 - 2)
+            # shrink vertically so tight line spacing does not erase characters of the lines above/below
+            h = rect.height
+            page.add_redact_annot(pymupdf.Rect(rect.x0, rect.y0 + 0.25 * h, rect.x1, rect.y1 - 0.25 * h))
             todo.append((origin, size))
             n += 1
         if todo:
