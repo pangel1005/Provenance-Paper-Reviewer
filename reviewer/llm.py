@@ -95,7 +95,15 @@ RUN_PYTHON_TOOL = {
 }
 
 
+LOOSE_JSON_NOTE = ("\n\nOUTPUT FORMAT: when you give your final answer (not a tool call), reply with ONE JSON object "
+                   "and nothing else - no prose, no code fences. It must conform to this JSON schema (all required "
+                   "keys present, enum values spelled exactly):\n")
+
+
 class Claude:
+    # schemas the API refused to compile for constrained decoding ("grammar too large"); shared by all instances
+    _loose_schemas: set = set()
+
     def __init__(self, model: str, effort: str = "high", usage: Usage | None = None, use_fallbacks: bool = True,
                  max_tokens: int = 64000, log=None, step_effort: str | None = None):
         self.client = anthropic.Anthropic(max_retries=4, timeout=900)
@@ -111,7 +119,11 @@ class Claude:
     def _request(self, system: str, messages: list, schema: dict | None, stage: str, tools: list | None = None,
                  tool_choice: dict | None = None, effort: str | None = None):
         output_config = {"effort": effort or self.effort}
-        if schema is not None:
+        skey = json.dumps(schema, sort_keys=True) if schema is not None else None
+        if schema is not None and skey in self._loose_schemas:
+            # schema too large for constrained decoding on this model: ask for it in the prompt and parse the text
+            system = system + LOOSE_JSON_NOTE + json.dumps(schema, separators=(",", ":"))
+        elif schema is not None:
             output_config["format"] = {"type": "json_schema", "schema": schema}
         kwargs = dict(model=self.model, max_tokens=self.max_tokens, system=system, messages=messages,
                       output_config=output_config, cache_control={"type": "ephemeral"})
@@ -133,6 +145,10 @@ class Claude:
                     self.log(f"  fallbacks not accepted ({e.message[:120]}); retrying without them")
                     self.use_fallbacks = False
                     continue
+                if schema is not None and "grammar is too large" in str(e).lower() and skey not in self._loose_schemas:
+                    self.log(f"  [{stage}] schema too large for strict output on {self.model}; using prompt-specified JSON")
+                    self._loose_schemas.add(skey)
+                    return self._request(system, messages, schema, stage, tools, tool_choice, effort)
                 raise LLMError(f"bad request: {e.message}") from e
             except (anthropic.APIConnectionError, anthropic.InternalServerError, anthropic.RateLimitError) as e:
                 if attempt == 2:
