@@ -95,15 +95,8 @@ class PdfIndex:
 
 @lru_cache(maxsize=64)
 def _load_sheets(path: str):
-    import pandas as pd
-    ext = Path(path).suffix.lower()
-    if ext in (".csv", ".tsv"):
-        return {"(csv)": pd.read_csv(path, sep="\t" if ext == ".tsv" else ",", header=None, dtype=str,
-                                     keep_default_na=False, on_bad_lines="skip", encoding_errors="replace")}
-    if ext in (".rda", ".rdata", ".rds"):
-        import pyreadr
-        return {k: v.astype(str) for k, v in pyreadr.read_r(path).items()}
-    return pd.read_excel(path, sheet_name=None, header=None, dtype=str, engine="xlrd" if ext == ".xls" else None)
+    from .formats import read_tables
+    return read_tables(path)
 
 
 NUM_RE = re.compile(r"-?\d+(?:\.\d+)?(?:[eE]-?\d+)?")

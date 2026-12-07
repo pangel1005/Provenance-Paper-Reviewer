@@ -20,3 +20,6 @@ api gemini.txt
 .venv/
 __pycache__/
 *.pyc
+
+# Local tooling
+.claude/

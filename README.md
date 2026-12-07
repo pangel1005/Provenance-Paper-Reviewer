@@ -9,6 +9,21 @@ or reproduction script + line).
 python run_review.py --collection path/to/collection --out outputs
 ```
 
+### For the judges: key, model, command
+
+| | |
+|---|---|
+| **API key variable** | `GEMINI_API_KEY` (`GOOGLE_API_KEY` also works). Alternative: `ANTHROPIC_API_KEY`. The key is read only from the environment and never written anywhere. |
+| **Model** | `gemini-4-hydrogen` on the Google Gemini API, thinking level `high`. With only `ANTHROPIC_API_KEY` set, the provider switches automatically to `claude-opus-5-5`. |
+| **Install** | `pip install -r requirements.txt` (Python ≥ 3.10) |
+| **Run** | `python run_review.py --collection <folder with one sub-folder per paper> --out <output folder>` |
+| **Results** | `<out>/<paper_id>/dossier.md` (one per paper), `<out>/collection_summary.md`, `<out>/run_report.json` (time, tokens, cost), and **`<out>/index.html`**, an offline viewer where every citation opens the cited PDF page with the passage highlighted, the cited table cell or the reproduction-script line |
+
+Papers from any field are accepted in the starter folder layout. The system reads PDF, CSV/TSV, Excel, ODS, Stata,
+SPSS, Parquet/Feather, R data, Word, JSON/text and code files, and ZIP archives (listed and opened in the sandbox).
+All papers are reviewed in parallel (up to 8; `--workers` changes it). Web search and retrieval are not available to
+the model.
+
 ---
 
 ## 1. Why this design
@@ -74,7 +89,7 @@ Useful options:
 | `--provider gemini\|anthropic` | `gemini` | `anthropic` needs `ANTHROPIC_API_KEY` |
 | `--model` | `gemini-4-hydrogen` / `claude-opus-5-5` | |
 | `--fallbacks m1 m2 …` | built-in chain | Gemini models used when a model's quota is exhausted |
-| `--workers` | 3 | papers reviewed in parallel |
+| `--workers` | all papers (max 8) | papers reviewed in parallel |
 | `--max-steps` | 14 | Python executions per paper |
 | `--papers a b` | all | review a subset |
 | `--resume` | off | re-use dossiers already in `--out`, review only missing/failed papers, rebuild the summary |
@@ -90,7 +105,10 @@ outputs/
   <paper_id>/dossier.json           same content, machine-readable
   <paper_id>/citation_audit.json    every citation the model proposed: kept/rejected and why
   <paper_id>/repro/step_NN.py/.out.txt   reproduction scripts and their outputs
+  index.html + viewer_assets/       offline viewer: click any citation to see the cited page/cell/line
 ```
+
+The viewer can be rebuilt for any finished run with `python -m reviewer.viewer --out <out> --collection <collection>`.
 
 Offline tests (no key, no data): `python tests/test_offline.py`.
 
@@ -188,15 +206,16 @@ model-specific thought signatures from the conversation so the switch can happen
 | Primary model | `gemini-4-hydrogen`, thinking level `high` |
 | Fallback chain (used when a model's daily quota runs out) | `gemini-3.6-flash` → `gemini-3.5-flash` → `gemini-3.8-flash` → `gemini-3.7-flash` → `gemini-3.1-flash-lite` |
 | Calls actually served, starter run | hydrogen 17, 3.6-flash 18, 3.5-flash 2, 3.1-flash-lite 25 (the counts are recorded in every dossier footer and in `run_report.json`) |
-| Other dependencies | Python 3.11, PyMuPDF, pandas 3.1.2, NumPy, SciPy 1.17.1, openpyxl, xlrd, pyreadr (see `requirements.txt`) |
+| Other dependencies | Python 3.11, PyMuPDF, pandas, NumPy, SciPy, statsmodels, scikit-learn, lifelines, openpyxl, xlrd, pyreadr, pyreadstat, pyarrow (exact versions in `requirements.txt`) |
 | Optional provider | Anthropic API, `claude-opus-5-5` (`--provider anthropic`); implemented, not used for these results |
 | Tokens, starter collection | 1.13 M input, 0.17 M output (including thinking), 62 calls |
-| Time, starter collection | 1 476 s (24.6 min) wall-clock for all 5 papers and the summary, 3 papers in parallel; per paper 314–1 142 s |
-| Cost, starter collection | **$0** billed (free tier). At an assumed $0.50 / $3.00 per M input / output tokens the run would cost about **$1.15** ($0.11–0.29 per paper). Override with `--price-in/--price-out`. |
+| Time, starter collection | 1 476 s (24.6 min) wall-clock for all 5 papers and the summary, 3 papers in parallel on the free tier; per paper 314–1 142 s, mostly spent waiting for rate limits |
+| Cost, starter collection | **$0** billed (free tier). At the `gemini-4-hydrogen` list price ($1.50 / $7.50 per M input / output tokens, $0.075 per M cached input) the same tokens cost about **$3.02 per collection, $0.60 per paper** (range $0.30–0.77). `run_report.json` prices each call by the model that served it; override with `--price-in/--price-out`. |
 
 Most of the wall-clock time is waiting: the free tier allows a few requests per minute and about 20 per model per
 day, and it often answers `503 busy`. The pipeline retries with back-off and switches model when needed. On a paid
-tier, with no rate limits, the same run would take roughly the model's generation time: about 3–6 minutes per paper.
+tier, with no rate limits and every paper reviewed in parallel, the collection should take about as long as its
+slowest paper: an estimated 5–10 minutes. We could not measure this on a paid key.
 
 Parsons was reviewed a second time with `--resume` after the first full run (the first pass had only
 `gemini-3.1-flash-lite` available). The time above is from the first full run. Parsons' second review took 828 s.

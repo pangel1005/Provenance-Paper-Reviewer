@@ -29,6 +29,14 @@ DEFAULT_MODELS = {"gemini": "gemini-4-hydrogen", "anthropic": "claude-opus-5-5"}
 _print_lock = threading.Lock()
 
 
+def _default_provider() -> str:
+    if os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY"):
+        return "gemini"
+    if os.environ.get("ANTHROPIC_API_KEY"):
+        return "anthropic"
+    return "gemini"
+
+
 def log(msg: str):
     with _print_lock:
         print(time.strftime("%H:%M:%S"), msg, flush=True)
@@ -38,10 +46,12 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--collection", required=True, help="Folder with one sub-folder per paper")
     ap.add_argument("--out", default="outputs", help="Output folder")
-    ap.add_argument("--provider", choices=["gemini", "anthropic"], default=os.environ.get("REVIEW_PROVIDER", "gemini"))
+    ap.add_argument("--provider", choices=["gemini", "anthropic"], default=os.environ.get("REVIEW_PROVIDER") or _default_provider(),
+                    help="default: gemini if GEMINI_API_KEY (or GOOGLE_API_KEY) is set, else anthropic if ANTHROPIC_API_KEY is set")
     ap.add_argument("--model", default=os.environ.get("REVIEW_MODEL"))
     ap.add_argument("--effort", default="high", help="thinking effort: low|medium|high")
-    ap.add_argument("--workers", type=int, default=int(os.environ.get("REVIEW_WORKERS", 3)), help="papers reviewed in parallel")
+    ap.add_argument("--workers", type=int, default=int(os.environ.get("REVIEW_WORKERS", 0)),
+                    help="papers reviewed in parallel (default: all papers, at most 8)")
     ap.add_argument("--max-steps", type=int, default=14, help="max python executions per paper")
     ap.add_argument("--step-timeout", type=int, default=180)
     ap.add_argument("--papers", nargs="*", help="only these paper folder names (default: all)")
@@ -63,6 +73,10 @@ def main():
     if not folders:
         sys.exit(f"No paper folders with a PDF found in {collection}")
     model = args.model or DEFAULT_MODELS[args.provider]
+    key_vars = {"gemini": ("GEMINI_API_KEY", "GOOGLE_API_KEY"), "anthropic": ("ANTHROPIC_API_KEY",)}[args.provider]
+    if not any(os.environ.get(k) for k in key_vars):
+        sys.exit(f"No API key: set {' or '.join(key_vars)} (provider {args.provider}, model {model}).")
+    workers = args.workers if args.workers > 0 else min(len(folders), 8)
 
     def make_llm():
         if args.provider == "gemini":
@@ -75,7 +89,7 @@ def main():
         return Claude(model=model, effort=args.effort, usage=Usage(), log=log)
 
     cfg = {"max_steps": args.max_steps, "step_timeout": args.step_timeout}
-    log(f"Reviewing {len(folders)} paper(s) from {collection} with {args.provider}:{model}, {args.workers} in parallel")
+    log(f"Reviewing {len(folders)} paper(s) from {collection} with {args.provider}:{model}, {workers} in parallel")
     t0 = time.time()
     dossiers = {}
     if args.resume:
@@ -84,7 +98,7 @@ def main():
             if d is not None:
                 dossiers[f.name] = d
     todo = [f for f in folders if f.name not in dossiers]
-    with ThreadPoolExecutor(max_workers=max(1, args.workers)) as ex:
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as ex:
         futs = {ex.submit(review_paper, f, out_root, make_llm, cfg, log): f for f in todo}
         for fut in as_completed(futs):
             f = futs[fut]
@@ -115,7 +129,13 @@ def main():
     report = {"run": run, "per_paper": {d["paper_id"]: d.get("run", {}) for d in ordered},
               "collection_usage": cl.usage.as_dict(), "settings": vars(args)}
     (out_root / "run_report.json").write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
-    log(f"Done: {len(ordered)} dossiers + collection summary in {out_root} | {run['seconds']} s | est. ${run['cost_usd']:.3f}")
+    try:  # offline HTML viewer; never fails the run
+        from reviewer.viewer import build_viewer
+        build_viewer(out_root, collection, log)
+    except Exception as e:
+        log(f"viewer not built: {type(e).__name__}: {e}")
+    log(f"Done: {len(ordered)} dossiers + collection summary in {out_root} | {run['seconds']} s | est. ${run['cost_usd']:.3f}"
+        f" | open {out_root / 'index.html'}")
 
 
 if __name__ == "__main__":

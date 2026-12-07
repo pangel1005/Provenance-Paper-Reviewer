@@ -18,8 +18,12 @@ from .llm import LLMError, Usage
 
 # $ per million tokens (input, output incl. thinking, cached input). Gemini list prices vary by model and
 # tier; the free tier is $0. Override with --price-in/--price-out when you know your tier's price.
+# gemini-4-hydrogen: published Standard-tier price (flat to 1M context; implicit-cache reads $0.075).
+# The other models are estimates (about half for Flash, a fifth for Flash-Lite) used only for the cost report.
 GEMINI_PRICES = {
-    "default": (0.50, 3.00, 0.05),
+    "gemini-4-hydrogen": (1.50, 7.50, 0.075),
+    "gemini-3.1-flash-lite": (0.30, 1.50, 0.015),
+    "default": (0.75, 3.75, 0.0375),
 }
 
 
@@ -68,7 +72,7 @@ class Gemini:
         self.usage = usage or Usage()
         self.max_tokens = max_tokens
         self.log = log or (lambda *a, **k: None)
-        self.price = price or GEMINI_PRICES.get(model, GEMINI_PRICES["default"])
+        self.price_override = price
 
     # ------------------------------------------------------------------ helpers
     def _config(self, system, schema=None, tools=None, tool_mode=None, effort=None):
@@ -93,7 +97,7 @@ class Gemini:
         cached = u.cached_content_token_count or 0
         inp = (u.prompt_token_count or 0) - cached
         out = (u.candidates_token_count or 0) + (u.thoughts_token_count or 0)
-        p = self.price
+        p = self.price_override or GEMINI_PRICES.get(self.current or self.model, GEMINI_PRICES["default"])
         cost = (inp * p[0] + out * p[1] + cached * p[2]) / 1e6
         with self.usage.lock:
             self.usage.calls += 1

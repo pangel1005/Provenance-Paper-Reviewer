@@ -14,9 +14,9 @@ from pathlib import Path
 
 import pymupdf
 
+from .formats import ARCHIVE_EXT, DOC_EXT, RDATA_EXT, TABLE_EXT, docx_text, read_tables, zip_listing
+
 PDF_EXT = {".pdf"}
-TABLE_EXT = {".csv", ".tsv", ".xlsx", ".xls", ".xlsm"}
-RDATA_EXT = {".rda", ".rdata", ".rds"}
 CODE_EXT = {".py", ".r", ".rmd", ".ipynb", ".m", ".jl", ".sh", ".do", ".sas", ".stan", ".c", ".cpp", ".java", ".js", ".ts", ".sql"}
 TEXT_EXT = {".md", ".txt", ".rd", ".json", ".yaml", ".yml", ".tex", ".bib", ".xml", ""}
 
@@ -270,15 +270,8 @@ def _excel_col(n: int) -> str:
 
 
 def profile_table(path: Path, rel: str, head_rows: int, search_cap: int) -> tuple[str, str]:
-    import pandas as pd
-    ext = path.suffix.lower()
     parts, search = [], []
-    if ext in {".csv", ".tsv"}:
-        sheets = {"(csv)": pd.read_csv(path, sep="\t" if ext == ".tsv" else ",", header=None, dtype=str,
-                                       keep_default_na=False, on_bad_lines="skip", encoding_errors="replace")}
-    else:
-        engine = "xlrd" if ext == ".xls" else None
-        sheets = pd.read_excel(path, sheet_name=None, header=None, dtype=str, engine=engine)
+    sheets = read_tables(path)
     for name, df in sheets.items():
         df = df.fillna("")
         parts.append(f"--- sheet '{name}': {df.shape[0]} rows x {df.shape[1]} cols "
@@ -345,6 +338,11 @@ def load_paper(folder: Path, head_rows: int = 12, search_cap: int = 6_000_000) -
                     nb = json.loads(txt)
                     txt = "\n".join("".join(c.get("source", [])) for c in nb.get("cells", []) if c.get("cell_type") == "code")
                 prof, search, kind = numbered(txt), txt, "code"
+            elif ext in DOC_EXT:
+                txt = docx_text(p)
+                prof, search, kind = numbered(txt, 600), txt, "text"
+            elif ext in ARCHIVE_EXT:
+                prof, search, kind = zip_listing(p), "", "other"
             elif ext in TEXT_EXT and p.stat().st_size < 2_000_000:
                 txt = p.read_text(encoding="utf-8", errors="replace")
                 prof, search, kind = numbered(txt, 400), txt, "text"

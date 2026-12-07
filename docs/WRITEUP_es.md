@@ -41,12 +41,20 @@ Resultado: una cita fabricada no puede llegar al dossier (la regla del concurso 
 8. **Resumen de colección**: solapamientos deterministas (mismos archivos por hash, mismas cohortes o
    identificadores de repositorio) + síntesis de conflictos, datos compartidos y evidencia que falta.
 
+## Visor de resultados
+
+Cada corrida genera además `index.html`, un visor que funciona sin conexión. Al hacer clic en cualquier cita se
+abre la evidencia misma: la página del PDF con el pasaje resaltado, las filas de la tabla con la celda citada, o el
+script de reproducción con la línea marcada. Así un juez puede comprobar cada hallazgo en segundos.
+
 ## Decisiones de diseño
 
 * **Python en lugar de "razonar" números**: los LLM se equivocan con la aritmética; el código no.
 * **Un solo comando** (`python run_review.py --collection ... --out ...`), sin pasos manuales.
 * **Proveedor intercambiable**: Gemini (por defecto) o Claude; cadena de modelos de respaldo cuando un modelo
   agota su cuota.
+* **Cualquier área científica**: PDF, CSV/Excel, Stata, SPSS, Parquet, datos de R, Word, código y ZIP; el
+  sandbox trae SciPy, statsmodels, scikit-learn y lifelines para rehacer regresiones, curvas ROC y supervivencia.
 * **Siempre hay dossier**: si algo falla, se escribe uno de respaldo (un dossier faltante anula la colección).
 
 ## Resultados
@@ -94,8 +102,9 @@ revisión.
 * Opcional: Anthropic `claude-opus-5-5`.
 * Colección inicial: 1 476 s (24,6 min) de reloj para los 5 papers en paralelo, 1,13 M tokens de entrada y
   0,17 M de salida.
-* Costo: **$0 facturado** (nivel gratuito). Con precios supuestos de $0,50 / $3,00 por millón de tokens, unos
-  **$1,15** por colección.
-* Casi todo el tiempo es espera por los límites del nivel gratuito; en un nivel de pago serían unos 3–6 minutos
-  por paper.
+* Costo: **$0 facturado** (nivel gratuito). Al precio de lista de `gemini-4-hydrogen` ($1,50 / $7,50 por millón
+  de tokens de entrada / salida) serían unos **$3,02 por colección, $0,60 por paper** (entre $0,30 y $0,77).
+* Tiempo por paper: entre 314 y 1 142 s, casi todo espera por los límites del nivel gratuito. Con una clave de
+  pago y todos los papers en paralelo, la colección debería tardar lo que tarde el paper más lento (estimado
+  5–10 minutos; no pudimos medirlo).
 * Sin búsqueda web ni recuperación externa.
