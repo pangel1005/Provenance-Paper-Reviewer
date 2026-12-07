@@ -110,6 +110,7 @@ class Claude:
         self.model = model
         self.effort = effort
         self.step_effort = step_effort or effort
+        self.models_used: dict = {}
         self.usage = usage or Usage()
         self.use_fallbacks = use_fallbacks
         self.max_tokens = max_tokens
@@ -154,7 +155,9 @@ class Claude:
                 if attempt == 2:
                     raise LLMError(f"API unavailable: {e}") from e
                 time.sleep(20 * (attempt + 1))
-        self.usage.add(getattr(msg, "model", self.model) or self.model, msg.usage, stage)
+        served = getattr(msg, "model", self.model) or self.model
+        self.models_used[served] = self.models_used.get(served, 0) + 1
+        self.usage.add(served, msg.usage, stage)
         if msg.stop_reason == "refusal":
             raise LLMError(f"model refused ({getattr(msg, 'stop_details', None)})")
         return msg
