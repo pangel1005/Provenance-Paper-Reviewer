@@ -32,7 +32,7 @@ def _strip_for_gemini(schema):
     return schema
 
 
-DEFAULT_FALLBACKS = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.7-flash", "gemini-3.1-flash-lite"]
+DEFAULT_FALLBACKS = ["gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.1-flash-lite"]
 _EXHAUSTED: set = set()          # models whose daily quota is used up (shared by all worker threads)
 _EXHAUSTED_LOCK = threading.Lock()
 SKIP_SIG = b"skip_thought_signature_validator"
@@ -59,7 +59,7 @@ class Gemini:
         key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
         if not key:
             raise LLMError("GEMINI_API_KEY is not set")
-        self.client = genai.Client(api_key=key)
+        self.client = genai.Client(api_key=key, http_options=types.HttpOptions(timeout=600_000))
         self.model = model
         self.chain = [model] + [m for m in (DEFAULT_FALLBACKS if fallbacks is None else fallbacks) if m != model]
         self.current = None
@@ -166,6 +166,20 @@ class Gemini:
                     contents[:] = _sanitize_for_switch(contents)
                     continue
                 raise LLMError(f"Gemini error {code}: {msg[:300]}") from e
+            except (TimeoutError, OSError) as e:  # network timeouts: treat like an overloaded model
+                last = e
+                busy[model] = busy.get(model, 0) + 2
+                if busy[model] >= 3:
+                    skip.add(model)
+                self.log(f"    [{stage}] {model}: {type(e).__name__}; retrying")
+                continue
+            except Exception as e:
+                if "timeout" in type(e).__name__.lower() or "timed out" in str(e).lower():
+                    last = e
+                    skip.add(model)
+                    self.log(f"    [{stage}] {model}: timeout; trying another model")
+                    continue
+                raise
         raise LLMError(f"Gemini kept failing: {last}")
 
     @staticmethod

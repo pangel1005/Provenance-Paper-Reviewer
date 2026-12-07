@@ -47,9 +47,9 @@ PCT_RE = re.compile(r"(?<![\d.])(\d{1,6})\s*(?:/|of|out of)\s*(\d{1,6})\s*(?:pat
 RATIO_WORDS = re.compile(r"\b(odds ratio|hazard ratio|relative risk|risk ratio|rate ratio|OR|HR|RR|IRR|aOR|aHR)\b", re.I)
 CI_RES = [
     # 2.60 (95% CI, 1.68 to 4.02)   |  2.60 [95% CI 1.68-4.02]
-    re.compile(r"(?<![\d.])" + NUM + r"\s*[(\[]\s*95\s*%\s*(?:CI|confidence interval)[,:]?\s*" + NUM + DASH + NUM + r"\s*[)\]]", re.I),
+    re.compile(r"(?<![\d.])" + NUM + r"\s*[(\[]\s*95\s*(?:%|percent|per cent)\s*(?:CI|confidence interval)[,:]?\s*" + NUM + DASH + NUM + r"\s*(?=[)\];,])", re.I),
     # OR, 2.60; 95% CI, 1.68 to 4.02  |  OR = 2.60, 95% CI: 1.68-4.02
-    re.compile(r"\b(?:OR|HR|RR|odds ratio|hazard ratio|relative risk)\s*[,=:]?\s*" + NUM + r"\s*[;,]\s*95\s*%\s*(?:CI|confidence interval)[,:]?\s*" + NUM + DASH + NUM, re.I),
+    re.compile(r"\b(?:OR|HR|RR|odds ratio|hazard ratio|relative risk)\s*[,=:]?\s*" + NUM + r"\s*[;,]\s*95\s*(?:%|percent|per cent)\s*(?:CI|confidence interval)[,:]?\s*" + NUM + DASH + NUM, re.I),
 ]
 PVAL_NEAR = re.compile(r"\bP\s*(=|<|>|≤|≥)\s*(0?\.\d+|\d(?:\.\d+)?\s*[x×]\s*10\s*[-−]\s*\d+)", re.I)
 STAT_RE = [

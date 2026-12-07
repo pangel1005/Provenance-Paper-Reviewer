@@ -84,6 +84,16 @@ def _postprocess(claims: list, review: dict, log_notes: list) -> dict:
     return review
 
 
+def _limit_words(text: str, n: int = 150) -> str:
+    """The dossier summary must be <=150 words: cut at the last full sentence that fits."""
+    words = text.split()
+    if len(words) <= n:
+        return text
+    cut = " ".join(words[:n])
+    end = max(cut.rfind(". "), cut.rfind(".\n"))
+    return cut[: end + 1] if end > len(cut) // 2 else cut + " …"
+
+
 def _fallback_dossier(paper_id, extract, error):
     claims = (extract or {}).get("claims", [])
     return {
@@ -160,7 +170,7 @@ def review_paper(folder: Path, out_root: Path, make_llm, cfg: dict, log=print) -
                                  "locator": r.locator, "quote": h["citation"]["quote"], "match": r.status}
                 auto_verified.append(h)
 
-        dossier = {"paper_id": b.paper_id, "summary": extract.get("summary", ""), "study": extract.get("study", {}),
+        dossier = {"paper_id": b.paper_id, "summary": _limit_words(extract.get("summary", "")), "study": extract.get("study", {}),
                    "claims": claims, "corrections_or_errata": extract.get("corrections_or_errata", ""),
                    "review": review, "automated_checks": auto_verified, "shared_resource_signals": signals,
                    "files": [{"path": f.rel_path, "kind": f.kind, "sha256": f.sha256, "bytes": f.size} for f in b.data_files],

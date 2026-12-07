@@ -110,7 +110,8 @@ def render_dossier(d: dict) -> str:
     run = d.get("run", {})
     L.append(f"\n---\n*Traceability: {run.get('citations_verified', 0)} citations verified verbatim against the source files; "
              f"{run.get('citations_rejected', 0)} rejected and removed (see `citation_audit.json`). Page numbers are PDF page "
-             f"indices. Run: {run.get('seconds', '')} s, model {run.get('model', '')}, "
+             f"indices. Run: {run.get('seconds', '')} s, model(s) "
+             f"{', '.join(f'{m} ×{n}' for m, n in (run.get('models_used') or {}).items()) or run.get('model', '')}, "
              f"est. cost ${run.get('usage', {}).get('cost_usd', 0):.3f}.*\n")
     if d.get("postprocessing_notes"):
         L.append("\n*Post-processing notes:* " + "; ".join(d["postprocessing_notes"]) + "\n")

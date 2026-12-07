@@ -27,6 +27,11 @@ JUDGMENT RULES:
     reproduction from supplied data fails, or the analysis cannot justify the claim.
   * Cannot be assessed: the evidence needed is not in the supplied materials (e.g. "data not shown", raw data under
     controlled access and no reported numbers to check) - say exactly what would be needed.
+- A claim whose supporting numbers are misreported anywhere (abstract, text, table, legend, data file) or cannot be
+  reproduced is at most "Partially supported", even if the rest of the evidence is sound; say which number is wrong.
+- Severity of documented problems: "critical" = invalidates or reverses a main claim; "major" = a key number,
+  sample size, effect size, CI or P value is wrong/inconsistent (including in the abstract), an analysis cannot be
+  reproduced, or a claim is clearly overstated; "minor" = presentation issues that do not change any result.
 - Distinguish DOCUMENTED PROBLEMS (something in the materials is wrong, inconsistent or unjustified; cite it) from
   MISSING INFORMATION (something needed is not reported; cite where it should be or where its absence matters).
 - Treat corrections/errata supplied with the paper as part of the record: check whether text, tables and figures
