@@ -1,0 +1,75 @@
+"""Runs the reproduction code the agent writes.
+
+Each call is saved as ``repro/step_NN.py`` (exactly as executed, so line
+numbers in citations are real) and its output as ``repro/step_NN.out.txt``.
+Scripts run in a separate, isolated Python process (``-I``) with a timeout,
+with the paper folder exposed read-only by convention through ``PAPER_DIR``.
+
+Network use is refused: the competition requires that only the supplied
+collection is used as evidence during judging.
+"""
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+BANNED = re.compile(
+    r"\b(import\s+(requests|urllib3?|httpx|socket|aiohttp|http\.client|ftplib|smtplib|webbrowser)|"
+    r"from\s+(requests|urllib3?|httpx|socket|aiohttp|http)\b|urlopen|urlretrieve|pd\.read_\w+\(\s*['\"]https?://|"
+    r"subprocess|os\.system|shutil\.rmtree|os\.remove|os\.unlink)", re.I)
+
+HEADER = '''# Auto-generated reproduction step for paper {paper_id} (step {n}).
+# Run from this folder with PAPER_DIR pointing at the paper folder:
+#   PAPER_DIR=<collection>/{paper_id} python {name}
+import os, sys, warnings
+warnings.filterwarnings("ignore")
+PAPER_DIR = os.environ["PAPER_DIR"]
+# ---- agent code starts at the next line ----
+'''
+
+
+class Sandbox:
+    def __init__(self, paper_dir: Path, repro_dir: Path, paper_id: str, timeout: int = 180, max_output: int = 12_000):
+        self.paper_dir = paper_dir.resolve()
+        self.repro_dir = repro_dir
+        self.repro_dir.mkdir(parents=True, exist_ok=True)
+        self.paper_id = paper_id
+        self.timeout = timeout
+        self.max_output = max_output
+        self.n = 0
+
+    def run(self, code: str, purpose: str = "") -> dict:
+        self.n += 1
+        name = f"step_{self.n:02d}.py"
+        header = HEADER.format(paper_id=self.paper_id, n=self.n, name=name)
+        if purpose:
+            header = f"# Purpose: {purpose.strip()[:300]}\n" + header
+        full = header + code.rstrip() + "\n"
+        path = self.repro_dir / name
+        path.write_text(full, encoding="utf-8")
+        offset = full.count("\n", 0, len(header))  # agent line k == file line k + offset
+
+        if BANNED.search(code):
+            out = ("REFUSED: network access, subprocesses and file deletion are not allowed in the sandbox. "
+                   "Use only the files under PAPER_DIR.")
+            (self.repro_dir / f"step_{self.n:02d}.out.txt").write_text(out, encoding="utf-8")
+            return {"file": f"repro/{name}", "ok": False, "output": out, "line_offset": offset}
+
+        env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("ANTHROPIC", "OPENAI", "GEMINI", "GOOGLE_API", "AWS_SECRET"))}
+        env.update(PAPER_DIR=str(self.paper_dir), PYTHONIOENCODING="utf-8", MPLBACKEND="Agg",
+                   HTTP_PROXY="http://127.0.0.1:9", HTTPS_PROXY="http://127.0.0.1:9", NO_PROXY="")
+        try:
+            p = subprocess.run([sys.executable, "-I", name], cwd=self.repro_dir, env=env, capture_output=True,
+                               text=True, encoding="utf-8", errors="replace", timeout=self.timeout)
+            out = (p.stdout or "") + (("\n[stderr]\n" + p.stderr[-4000:]) if p.returncode != 0 and p.stderr else "")
+            ok = p.returncode == 0
+        except subprocess.TimeoutExpired:
+            out, ok = f"TIMEOUT after {self.timeout}s", False
+        if len(out) > self.max_output:
+            out = out[: self.max_output // 2] + f"\n...[{len(out) - self.max_output} chars truncated]...\n" + out[-self.max_output // 2:]
+        (self.repro_dir / f"step_{self.n:02d}.out.txt").write_text(out, encoding="utf-8")
+        return {"file": f"repro/{name}", "output_file": f"repro/step_{self.n:02d}.out.txt", "ok": ok,
+                "output": out or "(no output - remember to print results)", "line_offset": offset}

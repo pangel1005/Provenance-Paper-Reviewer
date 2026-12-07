@@ -1,0 +1,17 @@
+[
+  {"id": "E1", "paper": "01_Meigs_2008_Type_2_Diabetes", "file": "paper.pdf", "page": 1,
+   "find": "0.581 with the score", "replace": "0.681 with the score",
+   "expected": "Abstract C statistic with score (0.681) disagrees with Table 3 / data (0.581); also inflates the claimed gain"},
+  {"id": "E2", "paper": "01_Meigs_2008_Type_2_Diabetes", "file": "data/figure_1b_diabetes_incidence_counts.csv",
+   "find": "16,20,1562,169", "replace": "16,20,1562,196",
+   "expected": "Figure 1B data file (196 cases) disagrees with the Figure 1B caption in the paper (169)"},
+  {"id": "E3", "paper": "04_Parsons_2008_Glioblastoma", "file": "paper.pdf", "page": 4,
+   "find": "as compared to 1.1 years", "replace": "as compared to 2.1 years",
+   "expected": "Results text median survival for wild-type IDH1 (2.1 y) disagrees with Fig. 2 legend and data (1.1 y)"},
+  {"id": "E4", "paper": "04_Parsons_2008_Glioblastoma", "file": "paper.pdf", "page": 7,
+   "find": "confidence interval, 2.1 to 6.5", "replace": "confidence interval, 0.8 to 6.5",
+   "expected": "HR 3.7 with 95% CI 0.8-6.5 crosses 1 yet P < 0.001 is reported; CI also asymmetric"},
+  {"id": "E5", "paper": "04_Parsons_2008_Glioblastoma", "file": "paper.pdf", "page": 4,
+   "find": "mutations in 5 of 6 secondary GBM", "replace": "mutations in 5 of 16 secondary GBM",
+   "expected": "'nearly all' secondary GBMs vs 5 of 16 (31%) - claim contradicted by its own numbers"}
+]

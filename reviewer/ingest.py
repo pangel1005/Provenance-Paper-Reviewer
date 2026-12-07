@@ -1,0 +1,394 @@
+"""Turn a paper folder into an addressable evidence bundle.
+
+Every piece of text the model sees is tagged with where it came from
+(file, PDF page, detected section), so that every citation the model makes
+can be checked mechanically afterwards (see ``locate.py``).
+"""
+from __future__ import annotations
+
+import hashlib
+import io
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import pymupdf
+
+PDF_EXT = {".pdf"}
+TABLE_EXT = {".csv", ".tsv", ".xlsx", ".xls", ".xlsm"}
+RDATA_EXT = {".rda", ".rdata", ".rds"}
+CODE_EXT = {".py", ".r", ".rmd", ".ipynb", ".m", ".jl", ".sh", ".do", ".sas", ".stan", ".c", ".cpp", ".java", ".js", ".ts", ".sql"}
+TEXT_EXT = {".md", ".txt", ".rd", ".json", ".yaml", ".yml", ".tex", ".bib", ".xml", ""}
+
+KNOWN_HEADINGS = re.compile(
+    r"^(abstract|summary|introduction|background|methods?|materials and methods|"
+    r"methods and materials|study design|results?|discussion|conclusions?|"
+    r"references( and notes)?|acknowledg(e)?ments?|supplementary (material|information)|"
+    r"online methods|statistical analysis|data availability|code availability|"
+    r"reporting summary|author contributions|competing interests|limitations|"
+    r"extended data|correction|erratum|retraction)\b[\s.:]*$",
+    re.I,
+)
+CAPTION_RE = re.compile(r"^\s*(Table|Fig\.?|Figure|Extended Data Fig\.?|Supplementary Table|Supplementary Fig\.?)\s*(S?\d+[A-Za-z]?)\b", re.I)
+
+
+@dataclass
+class PdfLine:
+    page: int          # 1-based PDF page
+    text: str
+    section: str
+
+
+@dataclass
+class PdfDoc:
+    rel_path: str
+    pages: list[str]                       # plain text per page
+    lines: list[PdfLine] = field(default_factory=list)
+    captions: list[dict] = field(default_factory=list)  # {label, page, text}
+
+    def section_at(self, page: int, char_hint: str | None = None) -> str:
+        """Return the detected section for a page (first line match on that page if hint given)."""
+        cands = [ln for ln in self.lines if ln.page == page]
+        if char_hint:
+            h = norm(char_hint)[:40]
+            for ln in cands:
+                if h and h[:25] in norm(ln.text):
+                    return ln.section
+        return cands[0].section if cands else ""
+
+
+@dataclass
+class DataFile:
+    rel_path: str
+    kind: str          # table | rdata | code | text | other
+    sha256: str
+    size: int
+    profile: str       # human/LLM-readable description (head rows etc.)
+    searchable: str = ""  # full text rendering used to validate data citations (may be capped)
+
+
+@dataclass
+class PaperBundle:
+    paper_id: str
+    root: Path
+    main_pdf: PdfDoc | None
+    other_pdfs: list[PdfDoc]
+    data_files: list[DataFile]
+    readme: str
+
+    def all_pdfs(self) -> list[PdfDoc]:
+        return ([self.main_pdf] if self.main_pdf else []) + self.other_pdfs
+
+    def pdf(self, rel_path: str) -> PdfDoc | None:
+        rp = rel_path.replace("\\", "/").lstrip("./")
+        for d in self.all_pdfs():
+            if d.rel_path == rp or d.rel_path.endswith("/" + rp) or Path(d.rel_path).name == Path(rp).name:
+                return d
+        return None
+
+    def data(self, rel_path: str) -> DataFile | None:
+        rp = rel_path.replace("\\", "/").lstrip("./")
+        for d in self.data_files:
+            if d.rel_path == rp or d.rel_path.endswith("/" + rp):
+                return d
+        for d in self.data_files:  # fallback on bare filename
+            if Path(d.rel_path).name == Path(rp).name:
+                return d
+        return None
+
+
+# ---------------------------------------------------------------- utilities
+
+_LIG = {"ﬁ": "fi", "ﬂ": "fl", "ﬀ": "ff", "ﬃ": "ffi", "ﬄ": "ffl",
+        "−": "-", "–": "-", "—": "-", "‐": "-", "‑": "-",
+        " ": " ", " ": " ", " ": " ", "‘": "'", "’": "'",
+        "“": '"', "”": '"', "·": ".", "•": " "}
+
+
+def norm(s: str) -> str:
+    """Normalisation used for quote matching: ligatures, dashes, de-hyphenation, whitespace, case."""
+    for k, v in _LIG.items():
+        s = s.replace(k, v)
+    s = re.sub(r"(\w)-\s*\n\s*(\w)", r"\1\2", s)   # hyphenated line breaks
+    s = re.sub(r"\s+", " ", s)
+    return s.strip().lower()
+
+
+def sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+# ---------------------------------------------------------------- PDFs
+
+def _reattach_orphans(blocks: list) -> list:
+    """Put stray one/two-line text blocks back into the paragraph they sit in geometrically.
+
+    Text edited into a PDF after typesetting (corrections, stamps - and planted errors) is often stored at the
+    end of the content stream, so plain extraction moves it out of its sentence. We find blocks of <=2 lines
+    whose box lies inside another block's box, merge their lines into that block and rebuild the reading order
+    of that block by baseline (y) then x.
+    """
+    def bbox(bl):
+        xs0, ys0, xs1, ys1 = zip(*(l[0] for l in bl))
+        return min(xs0), min(ys0), max(xs1), max(ys1)
+
+    boxes = [bbox(b) for b in blocks]
+    host_of = {}
+    for i, bl in enumerate(blocks):
+        if len(bl) > 2:
+            continue
+        x0, y0, x1, y1 = boxes[i]
+        cy = (y0 + y1) / 2
+        best = None
+        for j, other in enumerate(blocks):
+            if j == i or len(other) <= len(bl):
+                continue
+            X0, Y0, X1, Y1 = boxes[j]
+            overlap = min(x1, X1) - max(x0, X0)
+            if Y0 - 1 <= cy <= Y1 + 1 and overlap > 0.5 * (x1 - x0):
+                best = j if best is None or (X1 - X0) * (Y1 - Y0) < (boxes[best][2] - boxes[best][0]) * (boxes[best][3] - boxes[best][1]) else best
+        if best is not None:
+            host_of[i] = best
+    if not host_of:
+        return blocks
+    merged = {j: list(blocks[j]) for j in set(host_of.values())}
+    for i, j in host_of.items():
+        merged[j].extend(blocks[i])
+    out = []
+    for k, bl in enumerate(blocks):
+        if k in host_of:
+            continue
+        if k in merged:
+            lines = sorted(merged[k], key=lambda l: ((l[0][1] + l[0][3]) / 2, l[0][0]))
+            rows: list = []
+            for l in lines:
+                cy = (l[0][1] + l[0][3]) / 2
+                if rows and abs(rows[-1]["cy"] - cy) <= 0.45 * (l[0][3] - l[0][1]):
+                    rows[-1]["parts"].append(l)
+                else:
+                    rows.append({"cy": cy, "parts": [l]})
+            bl = []
+            for r in rows:
+                parts = sorted(r["parts"], key=lambda l: l[0][0])
+                text = " ".join(p[1] for p in parts)
+                bb = (min(p[0][0] for p in parts), min(p[0][1] for p in parts), max(p[0][2] for p in parts), max(p[0][3] for p in parts))
+                bl.append((bb, text, max(p[2] for p in parts), all(p[3] for p in parts)))
+        out.append(bl)
+    return out
+
+
+def read_pdf(path: Path, rel: str) -> PdfDoc:
+    doc = pymupdf.open(path)
+    pages, lines, captions = [], [], []
+    # body font size = most common size weighted by characters
+    size_hist: dict[float, int] = {}
+    raw = []
+    for pno, page in enumerate(doc, start=1):
+        d = page.get_text("dict")
+        blocks = []
+        for b in d.get("blocks", []):
+            bl = []
+            for l in b.get("lines", []):
+                spans = [s for s in l.get("spans", []) if s.get("text", "").strip()]
+                if not spans:
+                    continue
+                text = "".join(s["text"] for s in spans).strip()
+                size = max(s["size"] for s in spans)
+                bold = all((s.get("flags", 0) & 16) or "bold" in s.get("font", "").lower() for s in spans)
+                for s in spans:
+                    k = round(s["size"], 1)
+                    size_hist[k] = size_hist.get(k, 0) + len(s["text"])
+                bl.append((tuple(l["bbox"]), text, size, bold))
+            if bl:
+                blocks.append(bl)
+        blocks = _reattach_orphans(blocks)
+        page_lines = [(t, s, b) for bl in blocks for (_, t, s, b) in bl]
+        raw.append(page_lines)
+        pages.append("\n".join(t for t, _, _ in page_lines))
+    body = max(size_hist, key=size_hist.get) if size_hist else 10.0
+
+    section = "Front matter"
+    for pno, page_lines in enumerate(raw, start=1):
+        for text, size, bold in page_lines:
+            is_known = bool(KNOWN_HEADINGS.match(text))
+            words = text.split()
+            looks_heading = (len(text) <= 60 and text[:1].isupper() and not text.endswith(("-", ",", ";"))
+                             and not re.search(r"[,()\d=±%]", text) and not CAPTION_RE.match(text)
+                             and all(len(w) <= 20 for w in words) and size >= body - 0.5)
+            is_styled = looks_heading and ((size >= body + 1.5 and len(words) <= 10) or (bold and 1 <= len(words) <= 5 and len(text) <= 45))
+            if is_known or is_styled:
+                section = re.sub(r"[\s.:]+$", "", text)[:80]
+            m = CAPTION_RE.match(text)
+            if m and len(text) > 6:
+                kw = m.group(1).rstrip(".")
+                kw = {"fig": "Fig.", "figure": "Figure"}.get(kw.lower(), kw)
+                if kw.lower().endswith(" fig"):
+                    kw += "."
+                captions.append({"label": f"{kw} {m.group(2)}", "page": pno, "text": text[:160]})
+            lines.append(PdfLine(pno, text, section))
+    return PdfDoc(rel, pages, lines, captions)
+
+
+def pdf_for_prompt(d: PdfDoc, max_chars: int = 400_000) -> str:
+    """Page-tagged, section-tagged rendering of a PDF for the model."""
+    out, cur_sec, total = [], None, 0
+    for pno in range(1, len(d.pages) + 1):
+        out.append(f"\n<<< {d.rel_path} | PDF page {pno} >>>")
+        for ln in (l for l in d.lines if l.page == pno):
+            if ln.section != cur_sec:
+                cur_sec = ln.section
+                out.append(f"[section: {cur_sec}]")
+            out.append(ln.text)
+            total += len(ln.text) + 1
+            if total > max_chars:
+                out.append(f"[... truncated at {max_chars} characters; the rest of {d.rel_path} is available to the analysis sandbox ...]")
+                return "\n".join(out)
+    return "\n".join(out)
+
+
+# ---------------------------------------------------------------- data files
+
+def _df_to_text(df, max_rows: int, max_cols: int = 40, max_cell: int = 60) -> str:
+    sub = df.iloc[:max_rows, :max_cols].copy()
+    sub = sub.map(lambda v: (str(v)[:max_cell] if v == v else "") if v is not None else "")  # NaN -> ""
+    buf = io.StringIO()
+    sub.to_csv(buf, index=False, header=False)
+    return buf.getvalue()
+
+
+def _excel_col(n: int) -> str:
+    s = ""
+    n += 1
+    while n:
+        n, r = divmod(n - 1, 26)
+        s = chr(65 + r) + s
+    return s
+
+
+def profile_table(path: Path, rel: str, head_rows: int, search_cap: int) -> tuple[str, str]:
+    import pandas as pd
+    ext = path.suffix.lower()
+    parts, search = [], []
+    if ext in {".csv", ".tsv"}:
+        sheets = {"(csv)": pd.read_csv(path, sep="\t" if ext == ".tsv" else ",", header=None, dtype=str,
+                                       keep_default_na=False, on_bad_lines="skip", encoding_errors="replace")}
+    else:
+        engine = "xlrd" if ext == ".xls" else None
+        sheets = pd.read_excel(path, sheet_name=None, header=None, dtype=str, engine=engine)
+    for name, df in sheets.items():
+        df = df.fillna("")
+        parts.append(f"--- sheet '{name}': {df.shape[0]} rows x {df.shape[1]} cols "
+                     f"(spreadsheet row r = pandas header=None index r-1; columns A..{_excel_col(max(df.shape[1]-1,0))})")
+        parts.append(_df_to_text(df, head_rows))
+        if df.shape[0] > head_rows:
+            parts.append(f"... ({df.shape[0] - head_rows} more rows)")
+    return "\n".join(parts), "\n".join(search)[:search_cap]
+
+
+def profile_rdata(path: Path) -> tuple[str, str]:
+    try:
+        import pyreadr
+        res = pyreadr.read_r(str(path))
+    except Exception as e:  # pragma: no cover
+        return f"(could not be parsed in Python: {e})", ""
+    parts, search = [], []
+    for k, df in res.items():
+        parts.append(f"--- R object '{k}': {df.shape[0]} rows x {df.shape[1]} cols; columns: {list(df.columns)}")
+        parts.append(df.head(8).to_csv(index=False))
+        search.append(df.head(5000).to_csv(index=False))
+    parts.append("Load in the sandbox with: import pyreadr; objs = pyreadr.read_r(path)")
+    return "\n".join(parts), "\n".join(search)[:3_000_000]
+
+
+def numbered(text: str, max_lines: int = 1500) -> str:
+    ls = text.splitlines()
+    body = "\n".join(f"{i:>4}| {l}" for i, l in enumerate(ls[:max_lines], start=1))
+    if len(ls) > max_lines:
+        body += f"\n... ({len(ls) - max_lines} more lines)"
+    return body
+
+
+def load_paper(folder: Path, head_rows: int = 12, search_cap: int = 6_000_000) -> PaperBundle:
+    folder = folder.resolve()
+    pdfs = sorted(p for p in folder.rglob("*") if p.suffix.lower() in PDF_EXT)
+    main = None
+    for p in pdfs:
+        if p.name.lower() == "paper.pdf":
+            main = p
+    if main is None and pdfs:  # largest top-level pdf
+        top = [p for p in pdfs if p.parent == folder] or pdfs
+        main = max(top, key=lambda p: p.stat().st_size)
+    rel = lambda p: p.relative_to(folder).as_posix()
+    main_doc = read_pdf(main, rel(main)) if main else None
+    others = [read_pdf(p, rel(p)) for p in pdfs if p != main]
+
+    data_files = []
+    for p in sorted(folder.rglob("*")):
+        if not p.is_file() or p.suffix.lower() in PDF_EXT or p.name.lower() == "readme.md" and p.parent == folder:
+            continue
+        ext = p.suffix.lower()
+        try:
+            if ext in TABLE_EXT:
+                prof, search = profile_table(p, rel(p), head_rows, search_cap)
+                kind = "table"
+            elif ext in RDATA_EXT:
+                prof, search = profile_rdata(p)
+                kind = "rdata"
+            elif ext in CODE_EXT:
+                txt = p.read_text(encoding="utf-8", errors="replace")
+                if ext == ".ipynb":
+                    import json
+                    nb = json.loads(txt)
+                    txt = "\n".join("".join(c.get("source", [])) for c in nb.get("cells", []) if c.get("cell_type") == "code")
+                prof, search, kind = numbered(txt), txt, "code"
+            elif ext in TEXT_EXT and p.stat().st_size < 2_000_000:
+                txt = p.read_text(encoding="utf-8", errors="replace")
+                prof, search, kind = numbered(txt, 400), txt, "text"
+            else:
+                prof, search, kind = "(binary file; not parsed)", "", "other"
+        except Exception as e:
+            prof, search, kind = f"(failed to parse: {type(e).__name__}: {e})", "", "other"
+        data_files.append(DataFile(rel(p), kind, sha256(p), p.stat().st_size, prof, search))
+
+    readme = ""
+    for name in ("README.md", "readme.md", "README.txt"):
+        if (folder / name).exists():
+            readme = (folder / name).read_text(encoding="utf-8", errors="replace")
+            break
+    return PaperBundle(folder.name, folder, main_doc, others, data_files, readme)
+
+
+def discover_papers(collection: Path) -> list[Path]:
+    """A paper = a sub-folder that contains at least one PDF. Falls back to loose PDFs."""
+    collection = collection.resolve()
+    folders = sorted(p for p in collection.iterdir() if p.is_dir() and any(p.rglob("*.pdf")))
+    return folders
+
+
+def bundle_for_prompt(b: PaperBundle, max_profile_chars: int = 60_000) -> str:
+    parts = [f"PAPER_ID: {b.paper_id}"]
+    if b.readme:
+        parts.append("=== Folder README (provided by the organisers; describes files, not findings) ===\n" + b.readme.strip())
+    if b.main_pdf:
+        parts.append("=== MAIN PAPER (" + b.main_pdf.rel_path + ") ===" + pdf_for_prompt(b.main_pdf))
+        if b.main_pdf.captions:
+            caps = "; ".join(sorted({f"{c['label']} (p.{c['page']})" for c in b.main_pdf.captions}))
+            parts.append("Detected figure/table captions: " + caps)
+    for d in b.other_pdfs:
+        parts.append(f"=== SUPPLEMENTARY PDF ({d.rel_path}) ===" + pdf_for_prompt(d, 120_000))
+    if b.data_files:
+        parts.append("=== DATA / CODE FILES (profiles only; full files are available in the sandbox) ===")
+        used = 0
+        for f in b.data_files:
+            prof = f.profile
+            if used + len(prof) > max_profile_chars:
+                prof = prof[: max(2000, max_profile_chars - used)] + "\n...(profile truncated)"
+            used += len(prof)
+            parts.append(f"--- FILE {f.rel_path} [{f.kind}, {f.size} bytes, sha256 {f.sha256[:12]}]\n{prof}")
+    else:
+        parts.append("=== NO DATA OR CODE FILES WERE SUPPLIED FOR THIS PAPER ===")
+    return "\n\n".join(parts)

@@ -1,0 +1,186 @@
+"""Per-paper review pipeline: ingest -> automated checks -> claim extraction -> reproduction agent ->
+citation verification (+1 repair round) -> calibrated post-processing -> dossier files."""
+from __future__ import annotations
+
+import copy
+import json
+import time
+import traceback
+from pathlib import Path
+
+from . import prompts, schemas
+from .checks import run_text_checks, shared_resource_signals
+from .ingest import bundle_for_prompt, load_paper
+from .locate import CitationResolver, verify_citations
+from .render import render_dossier
+from .sandbox import Sandbox
+
+
+def _count_cites(obj) -> int:
+    if isinstance(obj, dict):
+        return sum(len(v) if k == "citations" and isinstance(v, list) else _count_cites(v) for k, v in obj.items())
+    if isinstance(obj, list):
+        return sum(_count_cites(v) for v in obj)
+    return 0
+
+
+def _verify_with_repair(llm, data, convo, resolver, schema, stage, system, audit, tools=False):
+    """Verify citations; if some fail, ask the model once to fix them; keep the better version."""
+    first = copy.deepcopy(data)
+    a1: list = []
+    kept1 = verify_citations(first, resolver, a1)
+    failures = [a for a in a1 if not a["ok"]]
+    if not failures:
+        audit.extend(a1)
+        return first, convo
+    lines = "\n".join(f"- at {f['where']}: source={f['claimed'].get('source')!r} page={f['claimed'].get('page')} "
+                      f"quote={f['claimed'].get('quote', '')[:160]!r} -> {f['status']}" for f in failures[:60])
+    try:
+        fixed, convo2 = llm.continue_structured(system, convo, prompts.REPAIR_TASK.format(failures=lines), schema,
+                                                stage + "_repair", tools=[1] if tools else None)
+    except Exception as e:  # repair is best-effort
+        audit.extend(a1)
+        audit.append({"where": stage, "repair_error": str(e)[:300]})
+        return first, convo
+    a2: list = []
+    kept2 = verify_citations(fixed, resolver, a2)
+    if kept2 >= kept1:
+        audit.extend(a2)
+        audit.append({"where": stage, "repair": f"used repaired answer ({kept1} -> {kept2} verified citations)"})
+        return fixed, convo2
+    audit.extend(a1)
+    audit.append({"where": stage, "repair": f"kept original answer ({kept1} >= {kept2})"})
+    return first, convo
+
+
+def _postprocess(claims: list, review: dict, log_notes: list) -> dict:
+    ids = [c["id"] for c in claims]
+    ev = {e.get("claim_id"): e for e in review.get("evidence_check", [])}
+    out_ev = []
+    for cid in ids:
+        e = ev.get(cid)
+        if e is None:
+            e = {"claim_id": cid, "verdict": "Cannot be assessed", "confidence": "Low",
+                 "rationale": "The review produced no evaluation for this claim.", "evidence": []}
+            log_notes.append(f"{cid}: no evaluation returned; set to Cannot be assessed")
+        e["evidence"] = [x for x in e.get("evidence", []) if x.get("citations")]
+        if not e["evidence"] and e.get("verdict") != "Cannot be assessed":
+            log_notes.append(f"{cid}: verdict '{e.get('verdict')}' had no verifiable evidence; downgraded")
+            e["rationale"] = ("[Automatically downgraded: none of the cited evidence could be located verbatim in the "
+                              "supplied materials.] " + e.get("rationale", ""))
+            e["verdict"], e["confidence"] = "Cannot be assessed", "Low"
+        out_ev.append(e)
+    review["evidence_check"] = out_ev
+    dcc = review.setdefault("data_code_check", {"verified": [], "failed": [], "not_run": []})
+    for k in ("verified", "failed"):
+        before = len(dcc.get(k, []))
+        dcc[k] = [x for x in dcc.get(k, []) if x.get("citations")]
+        if len(dcc[k]) < before:
+            log_notes.append(f"data_code_check.{k}: {before - len(dcc[k])} item(s) dropped (no verifiable citation)")
+    before = len(review.get("documented_problems", []))
+    review["documented_problems"] = [x for x in review.get("documented_problems", []) if x.get("citations")]
+    if len(review["documented_problems"]) < before:
+        log_notes.append(f"documented_problems: {before - len(review['documented_problems'])} dropped (no verifiable citation)")
+    return review
+
+
+def _fallback_dossier(paper_id, extract, error):
+    claims = (extract or {}).get("claims", [])
+    return {
+        "paper_id": paper_id,
+        "summary": (extract or {}).get("summary", "The automated review could not be completed for this paper."),
+        "study": (extract or {}).get("study", {}),
+        "claims": claims,
+        "review": {
+            "evidence_check": [{"claim_id": c["id"], "verdict": "Cannot be assessed", "confidence": "Low",
+                                "rationale": "The automated evidence check failed for this paper; no verdict is given.",
+                                "evidence": []} for c in claims],
+            "data_code_check": {"verified": [], "failed": [], "not_run": [
+                {"description": "All data and code checks", "reason": f"pipeline error: {error[:300]}", "citations": []}]},
+            "documented_problems": [], "missing_information": [], "questions_for_authors": [],
+            "recommendation": {"decision": "Major revision", "confidence": "Low",
+                               "rationale": "No reliable assessment could be produced automatically; a default, "
+                                            "low-confidence recommendation is given and should not be relied upon."},
+        },
+        "error": error,
+    }
+
+
+def review_paper(folder: Path, out_root: Path, make_llm, cfg: dict, log=print) -> dict:
+    t0 = time.time()
+    folder = Path(folder)
+    out = out_root / folder.name
+    out.mkdir(parents=True, exist_ok=True)
+    repro = out / "repro"
+    audit: list = []
+    trace: list = []
+    notes: list = []
+    extract = None
+    llm = make_llm()
+    try:
+        log(f"[{folder.name}] ingesting")
+        b = load_paper(folder)
+        bundle_text = bundle_for_prompt(b, cfg.get("max_profile_chars", 60_000))
+        auto = run_text_checks(b)
+        signals = shared_resource_signals(b)
+        resolver = CitationResolver(b, repro)
+        system = prompts.SYSTEM
+        bundle_block = {"type": "text", "text": bundle_text, "cache_control": {"type": "ephemeral"}}
+
+        # ---- stage 1: claims
+        log(f"[{b.paper_id}] stage 1: extracting claims ({len(bundle_text):,} chars of context)")
+        extract, convo = llm.structured(system, [bundle_block, {"type": "text", "text": prompts.EXTRACT_TASK.format(paper_id=b.paper_id)}],
+                                        schemas.EXTRACT, "extract")
+        extract, _ = _verify_with_repair(llm, extract, convo, resolver, schemas.EXTRACT, "extract", system, audit)
+        claims = extract.get("claims", [])
+        for i, c in enumerate(claims, start=1):  # normalise ids
+            c["id"] = c.get("id") or f"C{i}"
+
+        # ---- stage 2: reproduction agent + review
+        claims_txt = "\n".join(f"{c['id']} [{c.get('importance', '')}]: {c['statement']} | reported: {c.get('reported_numbers', '')}"
+                               f" | testable with: {c.get('testable_with_supplied_files', '')}" for c in claims)
+        auto_txt = "\n".join(f"- {h['check']} ({h['severity']}): {h['detail']} | {h['citation']['source']} p.{h['citation']['page']}: "
+                             f"\"{h['citation']['quote'][:200]}\"" for h in auto) or "- none flagged"
+        files_txt = ", ".join(f"{f.rel_path} [{f.kind}]" for f in b.data_files) or "none"
+        task = prompts.REVIEW_TASK.format(paper_id=b.paper_id, claims=claims_txt, auto_checks=auto_txt, files=files_txt,
+                                          max_steps=cfg.get("max_steps", 14))
+        log(f"[{b.paper_id}] stage 2: reproduction agent (<= {cfg.get('max_steps', 14)} python steps)")
+        sb = Sandbox(folder, repro, b.paper_id, timeout=cfg.get("step_timeout", 180))
+        review, convo2 = llm.agent(system, [bundle_block, {"type": "text", "text": task}], schemas.REVIEW, sb, "review",
+                                   max_steps=cfg.get("max_steps", 14), trace=trace)
+        review, _ = _verify_with_repair(llm, review, convo2, resolver, schemas.REVIEW, "review", system, audit, tools=True)
+        review = _postprocess(claims, review, notes)
+
+        # automated checks are traceable by construction, but verify them like everything else
+        auto_verified = []
+        for h in auto:
+            r = resolver.resolve(h["citation"])
+            if r.ok:
+                h["citation"] = {"paper_id": b.paper_id, "source": r.source, "page": r.page, "section": r.section,
+                                 "locator": r.locator, "quote": h["citation"]["quote"], "match": r.status}
+                auto_verified.append(h)
+
+        dossier = {"paper_id": b.paper_id, "summary": extract.get("summary", ""), "study": extract.get("study", {}),
+                   "claims": claims, "corrections_or_errata": extract.get("corrections_or_errata", ""),
+                   "review": review, "automated_checks": auto_verified, "shared_resource_signals": signals,
+                   "files": [{"path": f.rel_path, "kind": f.kind, "sha256": f.sha256, "bytes": f.size} for f in b.data_files],
+                   "reproduction_steps": trace, "postprocessing_notes": notes}
+    except Exception as e:
+        err = f"{type(e).__name__}: {e}"
+        log(f"[{folder.name}] ERROR: {err}")
+        (out / "error.txt").write_text(traceback.format_exc(), encoding="utf-8")
+        dossier = _fallback_dossier(folder.name, extract, err)
+        dossier["reproduction_steps"] = trace
+        dossier["shared_resource_signals"] = {}
+
+    n_ok = sum(1 for a in audit if a.get("ok"))
+    n_bad = sum(1 for a in audit if a.get("ok") is False)
+    dossier["run"] = {"seconds": round(time.time() - t0, 1), "usage": llm.usage.as_dict(),
+                      "model": getattr(llm, "model", ""), "models_used": getattr(llm, "models_used", {}),
+                      "citations_verified": n_ok, "citations_rejected": n_bad}
+    (out / "dossier.json").write_text(json.dumps(dossier, indent=2, ensure_ascii=False), encoding="utf-8")
+    (out / "citation_audit.json").write_text(json.dumps(audit, indent=2, ensure_ascii=False), encoding="utf-8")
+    (out / "dossier.md").write_text(render_dossier(dossier), encoding="utf-8")
+    log(f"[{folder.name}] done in {dossier['run']['seconds']}s, ${llm.usage.cost_usd:.3f}, "
+        f"citations kept {n_ok} / rejected {n_bad}")
+    return dossier

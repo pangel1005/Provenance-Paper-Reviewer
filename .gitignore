@@ -1,0 +1,22 @@
+# Competition data must not be redistributed (Rules B.4.c) - keep it outside the repo
+AI_Robotix_Hackathon_Papers/
+data/
+*.pdf
+*.xlsx
+*.xls
+*.rda
+
+# Run outputs (contain quotes from the competition papers)
+outputs/
+outputs_*.log
+
+# Secrets
+.env
+*.key
+*api*key*
+api gemini.txt
+
+# Python
+.venv/
+__pycache__/
+*.pyc

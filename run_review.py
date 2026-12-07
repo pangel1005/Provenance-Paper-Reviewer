@@ -1,0 +1,108 @@
+#!/usr/bin/env python
+"""Review every paper in a collection and write one dossier per paper plus a collection summary.
+
+    python run_review.py --collection path/to/collection --out outputs
+
+Provider/model: --provider gemini (default, needs GEMINI_API_KEY) or --provider anthropic (needs ANTHROPIC_API_KEY).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
+
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
+from reviewer.collection import summarise_collection
+from reviewer.ingest import discover_papers
+from reviewer.llm import Usage
+from reviewer.pipeline import review_paper
+from reviewer.render import render_collection
+
+DEFAULT_MODELS = {"gemini": "gemini-4-hydrogen", "anthropic": "claude-opus-5-5"}
+_print_lock = threading.Lock()
+
+
+def log(msg: str):
+    with _print_lock:
+        print(time.strftime("%H:%M:%S"), msg, flush=True)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--collection", required=True, help="Folder with one sub-folder per paper")
+    ap.add_argument("--out", default="outputs", help="Output folder")
+    ap.add_argument("--provider", choices=["gemini", "anthropic"], default=os.environ.get("REVIEW_PROVIDER", "gemini"))
+    ap.add_argument("--model", default=os.environ.get("REVIEW_MODEL"))
+    ap.add_argument("--effort", default="high", help="thinking effort: low|medium|high")
+    ap.add_argument("--workers", type=int, default=int(os.environ.get("REVIEW_WORKERS", 3)), help="papers reviewed in parallel")
+    ap.add_argument("--max-steps", type=int, default=14, help="max python executions per paper")
+    ap.add_argument("--step-timeout", type=int, default=180)
+    ap.add_argument("--papers", nargs="*", help="only these paper folder names (default: all)")
+    ap.add_argument("--fallbacks", nargs="*", default=None,
+                    help="Gemini models to fall back to when a model's quota is exhausted (default: built-in chain; "
+                         "pass --fallbacks with no names to disable)")
+    ap.add_argument("--price-in", type=float, help="$/M input tokens override (cost estimate)")
+    ap.add_argument("--price-out", type=float, help="$/M output tokens override (cost estimate)")
+    args = ap.parse_args()
+
+    collection = Path(args.collection).resolve()
+    out_root = Path(args.out).resolve()
+    out_root.mkdir(parents=True, exist_ok=True)
+    folders = discover_papers(collection)
+    if args.papers:
+        folders = [f for f in folders if f.name in set(args.papers)]
+    if not folders:
+        sys.exit(f"No paper folders with a PDF found in {collection}")
+    model = args.model or DEFAULT_MODELS[args.provider]
+
+    def make_llm():
+        if args.provider == "gemini":
+            from reviewer.gemini_llm import GEMINI_PRICES, Gemini
+            price = None
+            if args.price_in is not None and args.price_out is not None:
+                price = (args.price_in, args.price_out, args.price_in / 10)
+            return Gemini(model=model, effort=args.effort, usage=Usage(), log=log, price=price, fallbacks=args.fallbacks)
+        from reviewer.llm import Claude
+        return Claude(model=model, effort=args.effort, usage=Usage(), log=log)
+
+    cfg = {"max_steps": args.max_steps, "step_timeout": args.step_timeout}
+    log(f"Reviewing {len(folders)} paper(s) from {collection} with {args.provider}:{model}, {args.workers} in parallel")
+    t0 = time.time()
+    dossiers = {}
+    with ThreadPoolExecutor(max_workers=max(1, args.workers)) as ex:
+        futs = {ex.submit(review_paper, f, out_root, make_llm, cfg, log): f for f in folders}
+        for fut in as_completed(futs):
+            f = futs[fut]
+            try:
+                dossiers[f.name] = fut.result()
+            except Exception as e:  # review_paper already writes a fallback dossier; this is a last resort
+                log(f"[{f.name}] fatal: {e}")
+    ordered = [dossiers[f.name] for f in folders if f.name in dossiers]
+    missing = [f.name for f in folders if f.name not in dossiers]
+    if missing:
+        log(f"WARNING: no dossier for {missing}")
+
+    log("Collection summary")
+    cl = make_llm()
+    summary, overlaps, caudit = summarise_collection(ordered, collection, cl, log)
+    total_cost = sum(d.get("run", {}).get("usage", {}).get("cost_usd", 0) for d in ordered) + cl.usage.cost_usd
+    run = {"seconds": round(time.time() - t0, 1), "cost_usd": round(total_cost, 4), "papers": len(ordered),
+           "model": f"{args.provider}:{model}"}
+    (out_root / "collection_summary.json").write_text(json.dumps({"summary": summary, "overlaps": overlaps, "run": run,
+                                                                   "citation_audit": caudit}, indent=2, ensure_ascii=False), encoding="utf-8")
+    (out_root / "collection_summary.md").write_text(render_collection(summary, ordered, overlaps, run), encoding="utf-8")
+    report = {"run": run, "per_paper": {d["paper_id"]: d.get("run", {}) for d in ordered},
+              "collection_usage": cl.usage.as_dict(), "settings": vars(args)}
+    (out_root / "run_report.json").write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+    log(f"Done: {len(ordered)} dossiers + collection summary in {out_root} | {run['seconds']} s | est. ${run['cost_usd']:.3f}")
+
+
+if __name__ == "__main__":
+    main()
