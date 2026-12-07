@@ -131,7 +131,8 @@ def main():
             return Gemini(model=model, effort=args.effort, step_effort=args.step_effort, usage=Usage(), log=log, price=price,
                           fallbacks=args.fallbacks)
         from reviewer.llm import Claude
-        return Claude(model=model, effort=args.effort, usage=Usage(), log=log)
+        return Claude(model=model, effort=args.effort, step_effort=args.step_effort, usage=Usage(), log=log,
+                      use_fallbacks=args.fallbacks is None or bool(args.fallbacks))
 
     cfg = {"max_steps": args.max_steps, "step_timeout": args.step_timeout, "verify": not args.no_verify}
     log(f"Reviewing {len(folders)} paper(s) from {collection} with {args.provider}:{model}, {workers} in parallel")

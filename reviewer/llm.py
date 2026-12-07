@@ -97,10 +97,11 @@ RUN_PYTHON_TOOL = {
 
 class Claude:
     def __init__(self, model: str, effort: str = "high", usage: Usage | None = None, use_fallbacks: bool = True,
-                 max_tokens: int = 64000, log=None):
+                 max_tokens: int = 64000, log=None, step_effort: str | None = None):
         self.client = anthropic.Anthropic(max_retries=4, timeout=900)
         self.model = model
         self.effort = effort
+        self.step_effort = step_effort or effort
         self.usage = usage or Usage()
         self.use_fallbacks = use_fallbacks
         self.max_tokens = max_tokens
@@ -189,7 +190,9 @@ class Claude:
                 messages.append({"role": "user", "content": "The tool budget is exhausted. Do not call tools. "
                                  "Write the final JSON now, using only the evidence gathered so far; mark checks you "
                                  "could not run under not_run."})
-            msg = self._request(system, messages, schema, stage, tools=tools, tool_choice=choice)
+            # intermediate steps (writing the next script) use step_effort; the final answer uses the full effort
+            msg = self._request(system, messages, schema, stage, tools=tools, tool_choice=choice,
+                                effort=self.effort if budget_left <= 0 else self.step_effort)
             messages.append({"role": "assistant", "content": msg.content})
             calls = [b for b in msg.content if getattr(b, "type", "") == "tool_use"]
             if msg.stop_reason == "max_tokens" and calls:
