@@ -1,12 +1,16 @@
-"""Per-paper review pipeline: ingest -> automated checks -> claim extraction -> reproduction agent ->
-citation verification (+1 repair round) -> calibrated post-processing -> dossier files."""
+"""Per-paper review pipeline: ingest -> deterministic checks -> [claim extraction | two error-hunt calls |
+reproduction agent], all concurrent -> citation verification (+1 patch repair) -> second referee -> calibrated
+post-processing -> dossier files."""
 from __future__ import annotations
 
 import copy
 import json
+import re
+import threading
 import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
 
 from . import prompts, schemas
@@ -44,7 +48,8 @@ def _uncited(data: dict) -> list:
 
 
 def _verify_with_repair(llm, data, convo, resolver, schema, stage, system, audit, tools=False, effort="low"):
-    """Verify citations; if some fail or findings have none, ask the model once to fix them; keep the better version."""
+    """Verify citations; if some fail or findings have none, ask the model once for replacement citations (a small
+    patch, not the whole answer again) and add those that verify."""
     first = copy.deepcopy(data)
     a1: list = []
     kept1 = verify_citations(first, resolver, a1)
@@ -58,22 +63,37 @@ def _verify_with_repair(llm, data, convo, resolver, schema, stage, system, audit
     if missing:
         lines += ("\n" if lines else "") + "\n".join(f"- at {m}: NO citation given -> add verbatim citation(s)"
                                                      for m in missing[:40])
-    try:
-        fixed, convo2 = llm.continue_structured(system, convo, prompts.REPAIR_TASK.format(failures=lines), schema,
-                                                stage + "_repair", tools=[1] if tools else None, effort=effort)
+    audit.extend(a1)
+    try:  # patch-style repair: the model returns only the replacement citations, not the whole answer again
+        patch, _ = llm.continue_structured(system, convo, prompts.REPAIR_PATCH_TASK.format(failures=lines),
+                                           schemas.REPAIR_PATCH, stage + "_repair", tools=[1] if tools else None,
+                                           effort=effort)
     except Exception as e:  # repair is best-effort
-        audit.extend(a1)
         audit.append({"where": stage, "repair_error": str(e)[:300]})
         return first, convo
-    a2: list = []
-    kept2 = verify_citations(fixed, resolver, a2)
-    if kept2 >= kept1:
-        audit.extend(a2)
-        audit.append({"where": stage, "repair": f"used repaired answer ({kept1} -> {kept2} verified citations)"})
-        return fixed, convo2
-    audit.extend(a1)
-    audit.append({"where": stage, "repair": f"kept original answer ({kept1} >= {kept2})"})
+    added = 0
+    for fix in patch.get("fixes", []) or []:
+        target = _at_path(first, str(fix.get("where", "")))
+        if not isinstance(target, dict):
+            continue
+        new = {"citations": list(fix.get("citations") or [])}
+        added += verify_citations(new, resolver, audit, str(fix.get("where", "")))
+        old = target.get("citations") or []
+        seen = {(c.get("source"), c.get("page"), c.get("quote")) for c in old}
+        target["citations"] = old + [c for c in new["citations"]
+                                     if (c.get("source"), c.get("page"), c.get("quote")) not in seen]
+    audit.append({"where": stage, "repair": f"patch added {added} verified citation(s) ({kept1} before)"})
     return first, convo
+
+
+def _at_path(obj, path: str):
+    """Follow a path such as 'evidence_check[2].evidence[0]' into nested dicts/lists; None if it does not exist."""
+    for name, idx in re.findall(r"([A-Za-z_]\w*)|\[(\d+)\]", path.split(" (")[0]):
+        try:
+            obj = obj[name] if name else obj[int(idx)]
+        except (KeyError, IndexError, TypeError):
+            return None
+    return obj
 
 
 def _postprocess(claims: list, review: dict, log_notes: list) -> dict:
@@ -110,9 +130,12 @@ def _postprocess(claims: list, review: dict, log_notes: list) -> dict:
 DECISION_ORDER = ["Accept", "Minor revision", "Major revision", "Reject"]
 
 
-def verify_problems(llm, paper_id: str, review: dict, log_notes: list, log=print) -> dict:
+def verify_problems(llm, paper_id: str, review: dict, log_notes: list, log=print, design: str = "",
+                    claims: list | None = None) -> dict:
     """Independent second referee: sees each documented problem with only its (already verified) quotes and
-    confirms it, lowers its severity, or rejects it. One small call; cuts false alarms and fixes severities."""
+    confirms it, lowers its severity, or rejects it. One small call; cuts false alarms and fixes severities.
+    With `claims` (--link-claims) it also says which claims each kept problem bears on and whether it contradicts
+    one; the error hunt runs before the claims exist, so its problems are otherwise not tied to any claim."""
     probs = review.get("documented_problems", [])
     if not probs:
         return review
@@ -121,9 +144,13 @@ def verify_problems(llm, paper_id: str, review: dict, log_notes: list, log=print
         q = "\n".join(f"    [{c.get('source', '')} p.{c.get('page', 0)} {c.get('locator', '')}] \"{c.get('quote', '')}\""
                       for c in p.get("citations", []))
         lines.append(f"#{i} ({p.get('severity', '')}, {p.get('category', '')}) {p.get('problem', '')}\n{q}")
+    task = prompts.VERIFY_TASK.format(paper_id=paper_id, design=design or "(not available)", items="\n\n".join(lines))
+    known = {c["id"] for c in claims or []}
+    if known:
+        task += prompts.VERIFY_LINK_NOTE.format(claims="\n".join(f"{c['id']}: {c.get('statement', '')}" for c in claims))
     try:
-        out, _ = llm.structured(prompts.VERIFY_SYSTEM, [{"type": "text", "text": prompts.VERIFY_TASK.format(
-            paper_id=paper_id, items="\n\n".join(lines))}], schemas.VERIFY, "verify", effort="medium")
+        out, _ = llm.structured(prompts.VERIFY_SYSTEM, [{"type": "text", "text": task}],
+                                schemas.VERIFY_LINKED if known else schemas.VERIFY, "verify", effort="medium")
     except Exception as e:  # the review stands as it is
         log_notes.append(f"problem verification skipped ({type(e).__name__})")
         return review
@@ -143,6 +170,11 @@ def verify_problems(llm, paper_id: str, review: dict, log_notes: list, log=print
             log_notes.append(f"problem severity {p.get('severity')} -> {new} by verifier: {p.get('problem', '')[:80]}")
             p["severity"] = new
         p["verification"] = {"verdict": v.get("verdict"), "reason": v.get("reason", "")}
+        if known:
+            linked = [c for c in v.get("claim_ids") or [] if c in known]
+            p["claim_ids"] = list(dict.fromkeys((p.get("claim_ids") or []) + linked))
+            if v.get("contradicts_claim") and linked:
+                p["contradicts_claims"] = linked
         kept.append(p)
     review["documented_problems"] = kept
     log(f"[{paper_id}] verifier: {len(kept)}/{len(probs)} problems kept")
@@ -150,10 +182,14 @@ def verify_problems(llm, paper_id: str, review: dict, log_notes: list, log=print
 
 
 def calibrate_recommendation(claims: list, review: dict, log_notes: list) -> dict:
-    """Deterministic floor on the recommendation so it cannot contradict the review's own findings.
+    """Deterministic bounds on the recommendation so it follows the review's own findings.
 
-    critical problem, or a primary claim Not supported  -> at least Major revision
-    major problem, any claim Not supported, or a failed reproduction -> at least Minor revision
+    floor:   critical problem, or a primary claim Not supported  -> at least Major revision
+             major problem, any claim Not supported, or a failed reproduction -> at least Minor revision
+    ceiling: Major revision / Reject need strong evidence - a critical problem, a primary claim labelled
+             Contradicted, or a failed reproduction of a primary claim; otherwise at most Minor revision
+             (measured on 141 saved reviews: the model's own decision was Major revision for 86% of the unmodified
+             papers and 96% of the planted copies, while a Contradicted primary claim occurred in 52% vs 94%)
     >= 1/3 of claims Cannot be assessed -> confidence at most Medium
     """
     rec = review.setdefault("recommendation", {})
@@ -199,6 +235,72 @@ def calibrate_recommendation(claims: list, review: dict, log_notes: list) -> dic
     if ev and n_ca / len(ev) >= 1 / 3 and rec.get("confidence") == "High":
         rec["confidence"] = "Medium"
         log_notes.append(f"recommendation confidence capped at Medium ({n_ca}/{len(ev)} claims cannot be assessed)")
+    assign_rubric_labels(review)
+    _ceiling(claims, review, log_notes)
+    return review
+
+
+def _ceiling(claims: list, review: dict, log_notes: list) -> None:
+    """Major revision or Reject only with strong evidence (see calibrate_recommendation)."""
+    rec = review.get("recommendation", {})
+    cur = rec.get("decision")
+    if cur not in ("Major revision", "Reject"):
+        return
+    primary = {c["id"] for c in claims if c.get("importance") == "primary"} or {c["id"] for c in claims}
+    why = []
+    if any(p.get("severity") == "critical" for p in review.get("documented_problems", [])):
+        why.append("a critical documented problem")
+    if any(e.get("label") == "Contradicted" and e.get("claim_id") in primary for e in review.get("evidence_check", [])):
+        why.append("a primary claim is contradicted")
+    if any(set(x.get("claim_ids") or []) & primary for x in review.get("data_code_check", {}).get("failed", []) or []):
+        why.append("a reproduction of a primary claim failed")
+    if why:
+        return
+    rec["decision"] = "Minor revision"
+    rec["rationale"] = (f"[Calibrated from '{cur}' to 'Minor revision': no critical problem, no contradicted primary "
+                        "claim and no failed reproduction of a primary claim; the documented problems call for "
+                        "revision, not for a major one.] " + rec.get("rationale", ""))
+    log_notes.append(f"recommendation lowered from {cur} to Minor revision (no strong evidence against a primary claim)")
+
+
+RUBRIC_LABELS = ("Verified", "Contradicted", "Cannot be assessed")
+
+
+def assign_rubric_labels(review: dict) -> dict:
+    """Map each four-level verdict to the judging rubric's three labels, deterministically:
+
+    Supported -> Verified; Not supported -> Contradicted; Cannot be assessed -> Cannot be assessed;
+    Partially supported -> Contradicted only when something directly contradicts the claim: cited evidence the model
+    marked "contradicts", a failed reproduction of it, or a critical documented problem tied to it. Otherwise
+    Verified, with the caveat in `label_basis` (a major problem tied to a claim is often about a side number -
+    a table row, a denominator - not the claim itself; on the starter papers that rule over-called Contradicted).
+    The four-level verdict stays in `verdict`."""
+    probs = review.get("documented_problems", [])
+    critical = {cid for p in probs if p.get("severity") == "critical" for cid in (p.get("claim_ids") or [])}
+    # --link-claims: the second referee judged that a major/critical problem contradicts the claim as stated
+    referee = {cid for p in probs if p.get("severity") in ("major", "critical")
+               for cid in (p.get("contradicts_claims") or [])}
+    major = {cid for p in probs if p.get("severity") == "major" for cid in (p.get("claim_ids") or [])}
+    failed = {cid for x in review.get("data_code_check", {}).get("failed", []) or [] for cid in (x.get("claim_ids") or [])}
+    for e in review.get("evidence_check", []):
+        v, cid = e.get("verdict"), e.get("claim_id")
+        if v == "Supported":
+            e["label"], e["label_basis"] = "Verified", "supported by the cited evidence"
+        elif v == "Not supported":
+            e["label"], e["label_basis"] = "Contradicted", "the evidence contradicts the claim"
+        elif v == "Partially supported":
+            against = ("cited evidence contradicts it" if any(x.get("effect") == "contradicts" for x in e.get("evidence", []))
+                       else "a reproduction of it failed" if cid in failed
+                       else "a critical documented problem" if cid in critical
+                       else "the second referee found a problem that contradicts it" if cid in referee else "")
+            if against:
+                e["label"], e["label_basis"] = "Contradicted", f"partly supported, but {against}"
+            else:
+                e["label"] = "Verified"
+                e["label_basis"] = ("core supported; a major documented problem limits it" if cid in major
+                                    else "core supported; part of the claim is overstated or not checkable")
+        else:
+            e["label"], e["label_basis"] = "Cannot be assessed", "the supplied materials do not allow a check"
     return review
 
 
@@ -234,7 +336,165 @@ def _fallback_dossier(paper_id, extract, error):
     }
 
 
+@dataclass
+class _Paper:
+    """Everything derived deterministically from one paper folder before any model call."""
+    bundle: object
+    bundle_block: dict
+    auto: list
+    leads: list
+    leads_txt: str
+    signals: dict
+    resolver: CitationResolver
+
+
+def text_layer_warning(bundle) -> str:
+    """A warning when the main PDF has (almost) no text layer - a scanned paper. Its text cannot be read or quoted,
+    so citations into it cannot be verified (no OCR engine is used). Same threshold as `run_review.py --check`."""
+    doc = getattr(bundle, "main_pdf", None)
+    pages = list(getattr(doc, "pages", []) or [])
+    if not pages:
+        return ""
+    chars = sum(len(t.strip()) for t in pages)
+    empty = sum(1 for t in pages if len(t.strip()) < 50)
+    if chars / len(pages) >= 300 and empty / len(pages) < 0.5:
+        return ""
+    return (f"the main PDF has little or no text layer ({empty} of {len(pages)} pages without text, "
+            f"{chars // len(pages)} characters per page): probably a scanned document. No OCR is applied, so its "
+            "content cannot be quoted and claims that depend on it are likely 'Cannot be assessed'.")
+
+
+def _prepare(folder: Path, repro: Path, cfg: dict) -> _Paper:
+    b = load_paper(folder)
+    leads = number_audit(b) + quantifier_leads(b)
+    leads_txt = "\n".join(f"- {h['detail']} | cite: source={h['citation']['source']} page={h['citation']['page']}"
+                          f"{' locator=' + h['citation'].get('locator', '') if h['citation'].get('locator') else ''} "
+                          f"quote=\"{h['citation']['quote'][:160]}\"" for h in leads) or "- none"
+    text = bundle_for_prompt(b, cfg.get("max_profile_chars", 60_000))
+    return _Paper(bundle=b, bundle_block={"type": "text", "text": text, "cache_control": {"type": "ephemeral"}},
+                  auto=run_text_checks(b), leads=leads, leads_txt=leads_txt, signals=shared_resource_signals(b),
+                  resolver=CitationResolver(b, repro))
+
+
+def _hunt_models(cfg: dict, default: str) -> dict:
+    """--hunt-model: one model for both hunt calls, or 'numbers=m1,wording=m2' for a model per call."""
+    hm = cfg.get("hunt_model")
+    if not hm:
+        return {}
+    per = dict(x.split("=", 1) for x in hm.split(",")) if "=" in hm else {}
+    return {name: per.get(name, default) if per else hm for name in prompts.HUNT_FOCI}
+
+
+def _start_hunts(p: _Paper, cfg: dict, stage_llm, default_model: str, pool) -> list:
+    """Independent error hunt: two short focused calls (numbers, wording) that need only the bundle, so they start
+    right after ingest and run alongside everything else."""
+    futures = []
+    first: dict = {}  # model -> Event set when that model's first hunt has begun responding
+    for name, model in _hunt_models(cfg, default_model).items():
+        task = prompts.HUNT_TASK.format(paper_id=p.bundle.paper_id, focus_name=name, focus=prompts.HUNT_FOCI[name],
+                                        leads=p.leads_txt, max_items=cfg.get("hunt_items", 8))
+        x = stage_llm(model)
+        args = (prompts.SYSTEM, [p.bundle_block, {"type": "text", "text": task}], schemas.HUNT, f"hunt_{name}",
+                cfg.get("hunt_effort", "medium"))
+        if not getattr(x, "supports_started_signal", False):
+            futures.append(pool.submit(x.structured, *args))
+        elif model not in first:  # the first hunt writes the paper prefix to the prompt cache
+            first[model] = threading.Event()
+            futures.append(pool.submit(x.structured, *args, started=first[model]))
+        else:  # same model, same prefix: start once the first has begun, and read the cache instead of writing it
+            futures.append(pool.submit(_after, first[model], x.structured, *args))
+    return futures
+
+
+def _after(event, fn, *args, timeout: float = 30.0):
+    event.wait(timeout)
+    return fn(*args)
+
+
+def _extract_claims(llm, p: _Paper, cfg: dict, audit: list) -> dict:
+    extract, convo = llm.structured(prompts.SYSTEM, [p.bundle_block, {"type": "text", "text": prompts.EXTRACT_TASK.format(
+        paper_id=p.bundle.paper_id)}], schemas.EXTRACT, "extract", effort=cfg.get("extract_effort"))
+    extract, _ = _verify_with_repair(llm, extract, convo, p.resolver, schemas.EXTRACT, "extract", prompts.SYSTEM, audit)
+    for i, c in enumerate(extract.get("claims", []), start=1):  # normalise ids
+        c["id"] = c.get("id") or f"C{i}"
+    return extract
+
+
+def _claims_text(claims: list) -> str:
+    return "\n".join(f"{c['id']} [{c.get('importance', '')}]: {c.get('statement', '')} | reported: "
+                     f"{c.get('reported_numbers', '')} | testable with: {c.get('testable_with_supplied_files', '')}"
+                     for c in claims)
+
+
+def _review_with_agent(llm, p: _Paper, cfg: dict, folder: Path, repro: Path, trace: list, audit: list,
+                       extract_future) -> tuple[dict, dict]:
+    """Reproduction agent + review JSON. With a Claude client the agent starts before the claims exist: they are
+    handed over in its first tool result (the extraction runs in parallel); otherwise it waits for them."""
+    b = p.bundle
+    late = getattr(llm, "supports_late_context", False)
+    if late:
+        claims_txt = ("(being extracted by a parallel call; the list with the claim ids is added to your first tool "
+                      "result - start re-running the paper's key analyses now)")
+    else:
+        claims_txt = _claims_text(extract_future.result().get("claims", []))
+    auto_txt = "\n".join(f"- {h['check']} ({h['severity']}): {h['detail']} | {h['citation']['source']} "
+                         f"p.{h['citation']['page']}: \"{h['citation']['quote'][:200]}\"" for h in p.auto) or "- none flagged"
+    files_txt = ", ".join(f"{f.rel_path} [{f.kind}]" for f in b.data_files) or "none"
+    task = prompts.REVIEW_TASK.format(paper_id=b.paper_id, claims=claims_txt, auto_checks=auto_txt, files=files_txt,
+                                      leads=p.leads_txt, max_steps=cfg.get("max_steps", 8))
+
+    def claims_message():
+        claims = extract_future.result().get("claims", [])
+        return "Main claims (extracted in parallel; use exactly these ids in evidence_check):\n" + _claims_text(claims)
+
+    sb = Sandbox(folder, repro, b.paper_id, timeout=cfg.get("step_timeout", 180))
+    kwargs = {"late_context": claims_message} if late else {}
+    review, convo = llm.agent(prompts.SYSTEM, [p.bundle_block, {"type": "text", "text": task}], schemas.REVIEW, sb,
+                              "review", max_steps=cfg.get("max_steps", 8), trace=trace, **kwargs)
+    review, _ = _verify_with_repair(llm, review, convo, p.resolver, schemas.REVIEW, "review", prompts.SYSTEM, audit,
+                                    tools=True)
+    return review, extract_future.result()
+
+
+def _merge_hunts(review: dict, futures: list, p: _Paper, audit: list, notes: list) -> int:
+    extra = []
+    for fut in futures:
+        try:
+            hunt, _ = fut.result(timeout=1200)
+            verify_citations(hunt, p.resolver, audit)
+            extra += [x for x in hunt.get("problems", []) if x.get("citations")]
+        except Exception as e:  # the main review stands on its own
+            notes.append(f"independent error hunt part skipped ({type(e).__name__}: {str(e)[:120]})")
+    for x in extra:
+        x["found_by"] = "independent error hunt"
+    review["documented_problems"] = review.get("documented_problems", []) + extra
+    return len(extra)
+
+
+def _design_text(extract: dict) -> str:
+    study = extract.get("study", {}) or {}
+    return "; ".join(f"{k}: {v if isinstance(v, str) else ', '.join(map(str, v))}" for k, v in study.items() if v)
+
+
+def _verified_auto_checks(p: _Paper) -> list:
+    """Automated checks are traceable by construction, but verify them like everything else."""
+    out = []
+    for h in p.auto:
+        r = p.resolver.resolve(h["citation"])
+        if r.ok:
+            h["citation"] = {"paper_id": p.bundle.paper_id, "source": r.source, "page": r.page, "section": r.section,
+                             "locator": r.locator, "quote": h["citation"]["quote"], "match": r.status}
+            out.append(h)
+    return out
+
+
 def review_paper(folder: Path, out_root: Path, make_llm, cfg: dict, log=print) -> dict:
+    """Review one paper folder and write dossier.json / dossier.md / citation_audit.json / repro/.
+
+    Timeline (calls on one line run concurrently):
+      ingest -> [claim extraction | error hunt: numbers | error hunt: wording | reproduction agent]
+             -> citation verification (+ patch repair) -> merge hunt -> second referee -> calibration -> files
+    """
     t0 = time.time()
     folder = Path(folder)
     out = out_root / folder.name
@@ -246,7 +506,7 @@ def review_paper(folder: Path, out_root: Path, make_llm, cfg: dict, log=print) -
     extract = None
     llm = make_llm()
     side: list = []  # stage-specific model instances (cascade); they share llm.usage for cost accounting
-    pool = None
+    pool = ThreadPoolExecutor(max_workers=4)
 
     def stage_llm(model):
         if not model or model == getattr(llm, "model", None):
@@ -257,82 +517,33 @@ def review_paper(folder: Path, out_root: Path, make_llm, cfg: dict, log=print) -
 
     try:
         log(f"[{folder.name}] ingesting")
-        b = load_paper(folder)
-        bundle_text = bundle_for_prompt(b, cfg.get("max_profile_chars", 60_000))
-        auto = run_text_checks(b)
-        leads = number_audit(b) + quantifier_leads(b)
-        signals = shared_resource_signals(b)
-        resolver = CitationResolver(b, repro)
-        system = prompts.SYSTEM
-        bundle_block = {"type": "text", "text": bundle_text, "cache_control": {"type": "ephemeral"}}
-
-        # ---- stage 1: claims
-        log(f"[{b.paper_id}] stage 1: extracting claims ({len(bundle_text):,} chars of context)")
-        extract, convo = llm.structured(system, [bundle_block, {"type": "text", "text": prompts.EXTRACT_TASK.format(paper_id=b.paper_id)}],
-                                        schemas.EXTRACT, "extract", effort=cfg.get("extract_effort"))
-        extract, _ = _verify_with_repair(llm, extract, convo, resolver, schemas.EXTRACT, "extract", system, audit)
+        p = _prepare(folder, repro, cfg)
+        pid = p.bundle.paper_id
+        scan_warning = text_layer_warning(p.bundle)
+        if scan_warning:
+            log(f"[{pid}] WARNING: {scan_warning}")
+            notes.append(f"WARNING: {scan_warning}")
+        log(f"[{pid}] extraction, error hunt and reproduction agent start in parallel "
+            f"({len(p.bundle_block['text']):,} chars of context, <= {cfg.get('max_steps', 8)} python steps)")
+        hunts = _start_hunts(p, cfg, stage_llm, getattr(llm, "model", ""), pool)
+        extract_future = pool.submit(_extract_claims, llm, p, cfg, audit)
+        review, extract = _review_with_agent(llm, p, cfg, folder, repro, trace, audit, extract_future)
         claims = extract.get("claims", [])
-        for i, c in enumerate(claims, start=1):  # normalise ids
-            c["id"] = c.get("id") or f"C{i}"
-
-        # ---- stage 2: reproduction agent + review
-        claims_txt = "\n".join(f"{c['id']} [{c.get('importance', '')}]: {c['statement']} | reported: {c.get('reported_numbers', '')}"
-                               f" | testable with: {c.get('testable_with_supplied_files', '')}" for c in claims)
-        auto_txt = "\n".join(f"- {h['check']} ({h['severity']}): {h['detail']} | {h['citation']['source']} p.{h['citation']['page']}: "
-                             f"\"{h['citation']['quote'][:200]}\"" for h in auto) or "- none flagged"
-        files_txt = ", ".join(f"{f.rel_path} [{f.kind}]" for f in b.data_files) or "none"
-        leads_txt = "\n".join(f"- {h['detail']} | cite: source={h['citation']['source']} page={h['citation']['page']}"
-                              f"{' locator=' + h['citation'].get('locator', '') if h['citation'].get('locator') else ''} "
-                              f"quote=\"{h['citation']['quote'][:160]}\"" for h in leads) or "- none"
-        hunt_future = None
-        if cfg.get("hunt_model"):  # independent error hunt by a second model, in parallel with the reproduction agent
-            hunter = stage_llm(cfg["hunt_model"])
-            pool = ThreadPoolExecutor(max_workers=1)
-            hunt_future = pool.submit(hunter.structured, system, [
-                {"type": "text", "text": bundle_text},
-                {"type": "text", "text": prompts.HUNT_TASK.format(paper_id=b.paper_id, claims=claims_txt, leads=leads_txt,
-                                                                  max_items=12)}],
-                schemas.HUNT, "hunt", cfg.get("hunt_effort", "medium"))
-        task = prompts.REVIEW_TASK.format(paper_id=b.paper_id, claims=claims_txt, auto_checks=auto_txt, files=files_txt, leads=leads_txt,
-                                          max_steps=cfg.get("max_steps", 14))
-        log(f"[{b.paper_id}] stage 2: reproduction agent (<= {cfg.get('max_steps', 14)} python steps)")
-        sb = Sandbox(folder, repro, b.paper_id, timeout=cfg.get("step_timeout", 180))
-        review, convo2 = llm.agent(system, [bundle_block, {"type": "text", "text": task}], schemas.REVIEW, sb, "review",
-                                   max_steps=cfg.get("max_steps", 14), trace=trace)
-        review, _ = _verify_with_repair(llm, review, convo2, resolver, schemas.REVIEW, "review", system, audit, tools=True)
         review = _postprocess(claims, review, notes)
-        if hunt_future is not None:
-            try:
-                hunt, _ = hunt_future.result(timeout=1200)
-                ha: list = []
-                verify_citations(hunt, resolver, ha)
-                audit.extend(ha)
-                extra = [x for x in hunt.get("problems", []) if x.get("citations")]
-                for x in extra:
-                    x["found_by"] = "independent error hunt"
-                review["documented_problems"] = review.get("documented_problems", []) + extra
-                log(f"[{b.paper_id}] error hunt ({cfg['hunt_model']}): {len(extra)} problem(s) with verified citations")
-            except Exception as e:  # the main review stands on its own
-                notes.append(f"independent error hunt skipped ({type(e).__name__}: {str(e)[:120]})")
+        if hunts:
+            n = _merge_hunts(review, hunts, p, audit, notes)
+            log(f"[{pid}] error hunt ({cfg['hunt_model']}): {n} problem(s) with verified citations")
         if cfg.get("verify", True):
-            review = verify_problems(stage_llm(cfg.get("verify_model")), b.paper_id, review, notes, log)
+            review = verify_problems(stage_llm(cfg.get("verify_model")), pid, review, notes, log,
+                                     design=_design_text(extract), claims=claims if cfg.get("link_claims") else None)
         review = calibrate_recommendation(claims, review, notes)
-
-        # automated checks are traceable by construction, but verify them like everything else
-        auto_verified = []
-        for h in auto:
-            r = resolver.resolve(h["citation"])
-            if r.ok:
-                h["citation"] = {"paper_id": b.paper_id, "source": r.source, "page": r.page, "section": r.section,
-                                 "locator": r.locator, "quote": h["citation"]["quote"], "match": r.status}
-                auto_verified.append(h)
-
-        dossier = {"paper_id": b.paper_id, "summary": _limit_words(extract.get("summary", "")), "study": extract.get("study", {}),
+        dossier = {"paper_id": pid, "summary": _limit_words(extract.get("summary", "")), "study": extract.get("study", {}),
                    "claims": claims, "corrections_or_errata": extract.get("corrections_or_errata", ""),
-                   "review": review, "automated_checks": auto_verified, "shared_resource_signals": signals,
-                   "files": [{"path": f.rel_path, "kind": f.kind, "sha256": f.sha256, "bytes": f.size} for f in b.data_files],
-                   "reproduction_steps": trace, "postprocessing_notes": notes,
-                   "number_leads": leads}
+                   "review": review, "automated_checks": _verified_auto_checks(p), "shared_resource_signals": p.signals,
+                   "files": [{"path": f.rel_path, "kind": f.kind, "sha256": f.sha256, "bytes": f.size}
+                             for f in p.bundle.data_files],
+                   "reproduction_steps": trace, "postprocessing_notes": notes, "number_leads": p.leads,
+                   "ingest_warnings": [scan_warning] if scan_warning else []}
     except Exception as e:
         err = f"{type(e).__name__}: {e}"
         log(f"[{folder.name}] ERROR: {err}")
@@ -340,9 +551,8 @@ def review_paper(folder: Path, out_root: Path, make_llm, cfg: dict, log=print) -
         dossier = _fallback_dossier(folder.name, extract, err)
         dossier["reproduction_steps"] = trace
         dossier["shared_resource_signals"] = {}
+    pool.shutdown(wait=False, cancel_futures=True)
 
-    if pool is not None:
-        pool.shutdown(wait=False, cancel_futures=True)
     models_used: dict = {}
     for x in [llm] + side:
         for m, n in (getattr(x, "models_used", {}) or {}).items():
@@ -352,12 +562,26 @@ def review_paper(folder: Path, out_root: Path, make_llm, cfg: dict, log=print) -
     dossier["run"] = {"seconds": round(time.time() - t0, 1), "usage": llm.usage.as_dict(),
                       "model": getattr(llm, "model", ""), "models_used": models_used,
                       "citations_verified": n_ok, "citations_rejected": n_bad}
-    (out / "dossier.json").write_text(json.dumps(dossier, indent=2, ensure_ascii=False), encoding="utf-8")
-    (out / "citation_audit.json").write_text(json.dumps(audit, indent=2, ensure_ascii=False), encoding="utf-8")
-    (out / "dossier.md").write_text(render_dossier(dossier), encoding="utf-8")
+    _write_outputs(out, folder, dossier, audit, extract, trace, log)
     log(f"[{folder.name}] done in {dossier['run']['seconds']}s, ${llm.usage.cost_usd:.3f}, "
         f"citations kept {n_ok} / rejected {n_bad}")
     return dossier
+
+
+def _write_outputs(out: Path, folder: Path, dossier: dict, audit: list, extract, trace: list, log) -> None:
+    try:
+        md = render_dossier(dossier)
+    except Exception as e:  # a dossier must always be written: fall back rather than lose the paper
+        log(f"[{folder.name}] ERROR rendering the dossier: {type(e).__name__}: {e}")
+        (out / "error.txt").write_text(traceback.format_exc(), encoding="utf-8")
+        run = dossier.get("run", {})
+        dossier.clear()
+        dossier.update(_fallback_dossier(folder.name, extract, f"rendering failed: {type(e).__name__}: {e}"))
+        dossier.update({"run": run, "reproduction_steps": trace, "shared_resource_signals": {}})
+        md = render_dossier(dossier)
+    (out / "dossier.json").write_text(json.dumps(dossier, indent=2, ensure_ascii=False), encoding="utf-8")
+    (out / "citation_audit.json").write_text(json.dumps(audit, indent=2, ensure_ascii=False), encoding="utf-8")
+    (out / "dossier.md").write_text(md, encoding="utf-8")
 
 
 def refinalize_dossier(folder: Path, out_root: Path, log=print) -> dict | None:
@@ -379,4 +603,15 @@ def refinalize_dossier(folder: Path, out_root: Path, log=print) -> dict | None:
     path.write_text(json.dumps(d, indent=2, ensure_ascii=False), encoding="utf-8")
     (out / "dossier.md").write_text(render_dossier(d), encoding="utf-8")
     log(f"[{folder.name}] reused existing dossier (re-finalised deterministically)")
+    return d
+
+
+def write_fallback_dossier(folder: Path, out_root: Path, error: str) -> dict:
+    """Last resort used by the runner if review_paper itself raised: every paper must have a dossier."""
+    out = out_root / Path(folder).name
+    out.mkdir(parents=True, exist_ok=True)
+    d = _fallback_dossier(Path(folder).name, None, error)
+    d.update({"reproduction_steps": [], "shared_resource_signals": {}, "run": {"seconds": 0, "usage": {}}})
+    (out / "dossier.json").write_text(json.dumps(d, indent=2, ensure_ascii=False), encoding="utf-8")
+    (out / "dossier.md").write_text(render_dossier(d), encoding="utf-8")
     return d

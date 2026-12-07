@@ -1,3 +1,4 @@
+import json
 """Offline tests (no API key, no competition data): citation verification and numeric checks.
 
 Run:  python -m pytest -q tests   (or simply: python tests/test_offline.py)
@@ -106,6 +107,326 @@ def test_malformed_json_gets_one_repair_turn():
     out, convo = c.structured("sys", [{"type": "text", "text": "x"}], {"type": "object"}, "test")
     assert out == {"a": 1, "b": 2} and len(convo) == 4  # user, bad answer, repair request, fixed answer
 
+
+def test_patch_repair_adds_only_verified_citations():
+    from types import SimpleNamespace
+
+    from reviewer.pipeline import _verify_with_repair
+
+    class FakeResolver:
+        b = SimpleNamespace(paper_id="P1")
+
+        def resolve(self, c):
+            ok = "good" in c.get("quote", "")
+            return SimpleNamespace(ok=ok, status="exact" if ok else "not_found", source=c.get("source"),
+                                   page=c.get("page"), section="", locator="")
+
+    class FakeLLM:
+        def continue_structured(self, system, convo, text, schema, stage, tools=None, effort=None):
+            assert "documented_problems[1]" in text and "evidence_check[0].evidence[0]" in text
+            return {"fixes": [{"where": "documented_problems[1]", "citations": [
+                                   {"source": "paper.pdf", "page": 2, "locator": "", "quote": "a good quote"}]},
+                              {"where": "evidence_check[0].evidence[0]", "citations": [
+                                   {"source": "paper.pdf", "page": 3, "locator": "", "quote": "still wrong"}]},
+                              {"where": "nonexistent[7]", "citations": []}]}, convo
+
+    c = lambda q: {"source": "paper.pdf", "page": 1, "locator": "", "quote": q}  # noqa: E731
+    data = {"documented_problems": [{"problem": "x", "citations": [c("good one")]},
+                                    {"problem": "y", "citations": [c("fabricated")]}],
+            "evidence_check": [{"claim_id": "C1", "evidence": [{"finding": "z", "citations": []}]}]}
+    audit = []
+    out, _ = _verify_with_repair(FakeLLM(), data, [], FakeResolver(), {}, "review", "sys", audit)
+    assert [len(p["citations"]) for p in out["documented_problems"]] == [1, 1]
+    assert out["documented_problems"][1]["citations"][0]["quote"] == "a good quote"
+    assert out["evidence_check"][0]["evidence"][0]["citations"] == []
+
+
+def test_lenient_json_repairs_unescaped_quotes():
+    from reviewer.llm import Claude
+    bad = 'Here: {"problem": "text says "liver" (33%)", "quote": "a\%b", "n": [1, 2]}'
+    assert Claude._parse_json(bad) == {"problem": 'text says "liver" (33%)', "quote": "a\%b", "n": [1, 2]}
+
+
+def test_schema_echo_gets_a_corrected_copy_and_small_issues_are_conformed():
+    from types import SimpleNamespace
+
+    from reviewer import schemas
+    from reviewer.llm import Claude
+    from reviewer.render import render_dossier
+    echo = json.dumps({"type": "object", "properties": {}, "evidence_check": [], "recommendation": {}})
+    good = {"evidence_check": [{"claim_id": "C1", "verdict": "Supported", "confidence": "High", "rationale": "r",
+                                "evidence": [{"source": "paper.pdf", "page": 1, "quote": "q", "citations": []}]}],
+            "data_code_check": {"verified": [], "failed": [], "not_run": []}, "documented_problems": [],
+            "missing_information": [], "questions_for_authors": [],
+            "recommendation": {"decision": "Minor revision", "confidence": "Medium", "rationale": "r"}}
+    replies = iter([echo, json.dumps(good)])
+
+    def fake_request(system, messages, schema, stage, tools=None, tool_choice=None, effort=None):
+        return SimpleNamespace(content=[SimpleNamespace(type="text", text=next(replies))], stop_reason="end_turn")
+
+    c = Claude.__new__(Claude)
+    c.log = lambda *a: None
+    c._request = fake_request
+    out, convo = c.structured("sys", [{"type": "text", "text": "x"}], schemas.REVIEW, "review")
+    assert len(convo) == 4 and out["recommendation"]["decision"] == "Minor revision"
+    ev = out["evidence_check"][0]["evidence"][0]  # an evidence item shaped like a citation: conformed, not crashed
+    assert ev["finding"] == "" and "source" not in ev
+    render_dossier({"paper_id": "P1", "summary": "", "claims": [], "review": out})
+
+
+def test_concurrent_grammar_too_large_falls_back_instead_of_failing():
+    """Two threads send the same large schema strictly; the second 400 arrives after the first thread already
+    switched the schema to prompt-specified JSON. It must retry, not fail the paper."""
+    from types import SimpleNamespace
+
+    import anthropic
+    import httpx2 as httpx
+
+    from reviewer.llm import Claude, Usage
+    schema = {"type": "object", "properties": {"z_race_test": {"type": "string"}}}
+    sent = []
+
+    class Stream:
+        def __init__(self, kw):
+            self.kw = kw
+
+        def __enter__(self):
+            sent.append("format" in self.kw["output_config"])
+            if "format" in self.kw["output_config"]:
+                Claude._loose_schemas.add(json.dumps(schema, sort_keys=True))  # the other thread got there first
+                raise anthropic.BadRequestError("The compiled grammar is too large", body=None, response=httpx.Response(
+                    400, request=httpx.Request("POST", "https://api.anthropic.com/v1/messages")))
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def get_final_message(self):
+            return SimpleNamespace(content=[SimpleNamespace(type="text", text='{"z_race_test": "ok"}')],
+                                   stop_reason="end_turn", model="m", usage=SimpleNamespace())
+
+    c = Claude.__new__(Claude)
+    c.model, c.effort, c.max_tokens, c.use_fallbacks = "m", "low", 1000, False
+    c.log, c.models_used, c.usage = (lambda *a: None), {}, Usage()
+    c.client = SimpleNamespace(messages=SimpleNamespace(stream=lambda **kw: Stream(kw)))
+    try:
+        out, _ = c.structured("sys", [{"type": "text", "text": "x"}], schema, "test")
+    finally:
+        Claude._loose_schemas.discard(json.dumps(schema, sort_keys=True))
+    assert out == {"z_race_test": "ok"} and sent == [True, False]
+
+
+def test_compact_api_schema_expands_to_the_same_schema():
+    """The $defs form sent to the API (small enough for constrained decoding) must mean exactly the same schema."""
+    from reviewer import schemas
+
+    def expand(x, defs):
+        if isinstance(x, dict):
+            if "$ref" in x:
+                return expand(defs[x["$ref"].split("/")[-1]], defs)
+            return {k: expand(v, defs) for k, v in x.items() if k != "$defs"}
+        if isinstance(x, list):
+            return [expand(v, defs) for v in x]
+        return x
+
+    for name in ("REVIEW", "HUNT", "EXTRACT", "VERIFY", "VERIFY_LINKED", "REPAIR_PATCH", "COLLECTION"):
+        full = getattr(schemas, name)
+        api = schemas.for_api(full)
+        assert expand(api, api.get("$defs", {})) == full, name
+    assert len(json.dumps(schemas.for_api(schemas.REVIEW))) < len(json.dumps(schemas.REVIEW)) / 2
+
+
+def test_agent_tool_phase_then_strict_final_answer():
+    """Tool steps run with no output format; the claims arrive in the first tool result; after DONE the final JSON
+    is requested once with the schema and no tool choice."""
+    from types import SimpleNamespace
+
+    from reviewer.llm import Claude
+    B = lambda **kw: SimpleNamespace(**kw)  # noqa: E731
+    replies = iter([
+        B(content=[B(type="thinking", thinking="t"), B(type="tool_use", id="u1", input={"code": "print(1)", "purpose": "p"})],
+          stop_reason="tool_use"),
+        B(content=[B(type="thinking", thinking="t"), B(type="text", text="DONE")], stop_reason="end_turn"),
+        B(content=[B(type="text", text='{"ok": true}')], stop_reason="end_turn"),
+    ])
+    calls = []
+
+    def fake_request(system, messages, schema, stage, tools=None, tool_choice=None, effort=None):
+        calls.append({"schema": schema, "choice": tool_choice, "messages": messages})
+        return next(replies)
+
+    class SB:
+        paper_id = "P1"
+
+        def run(self, code, purpose):
+            return {"file": "repro/step_01.py", "ok": True, "output": "1", "line_offset": 0, "output_file": "x"}
+
+    c = Claude.__new__(Claude)
+    c.log, c._request, c.effort, c.step_effort = (lambda *a: None), fake_request, "medium", "low"
+    schema = {"type": "object", "properties": {"ok": {"type": "boolean"}}}
+    out, _ = c.agent("sys", [{"type": "text", "text": "task"}], schema, SB(), "review", max_steps=4,
+                     late_context=lambda: "CLAIMS C1 C2")
+    assert out == {"ok": True}
+    assert [x["schema"] is None for x in calls] == [True, True, False]
+    assert calls[2]["choice"] == {"type": "none"} and calls[0]["choice"] == {"type": "auto"}
+    tool_result_msg = calls[1]["messages"][2]["content"]
+    assert any(b.get("text") == "CLAIMS C1 C2" for b in tool_result_msg if isinstance(b, dict))
+    from reviewer.llm import FINAL_ANSWER_NOTE  # the final request follows the DONE turn
+    assert any(m["role"] == "user" and m["content"] == FINAL_ANSWER_NOTE for m in calls[2]["messages"])
+
+
+def test_rubric_labels_map_partial_by_what_contradicts_the_claim():
+    """Rubric labels: Partially supported becomes Contradicted only on direct contradiction (contradicting evidence,
+    failed reproduction, critical problem); a major side problem leaves it Verified with the caveat."""
+    from reviewer.pipeline import assign_rubric_labels
+    from reviewer.render import render_dossier
+    ev = lambda cid, v, eff="supports": {"claim_id": cid, "verdict": v, "confidence": "Medium", "rationale": "r",  # noqa: E731
+                                         "evidence": [{"finding": "f", "effect": eff, "citations": []}]}
+    review = {"evidence_check": [ev("C1", "Supported"), ev("C2", "Not supported"), ev("C3", "Cannot be assessed"),
+                                 ev("C4", "Partially supported", "contradicts"), ev("C5", "Partially supported"),
+                                 ev("C6", "Partially supported"), ev("C7", "Partially supported"),
+                                 ev("C8", "Partially supported")],
+              "documented_problems": [{"severity": "major", "claim_ids": ["C5"], "problem": "p"},
+                                      {"severity": "critical", "claim_ids": ["C6"], "problem": "p"}],
+              "data_code_check": {"failed": [{"claim_ids": ["C7"], "description": "d", "citations": []}]}}
+    got = {e["claim_id"]: e["label"] for e in assign_rubric_labels(review)["evidence_check"]}
+    assert got == {"C1": "Verified", "C2": "Contradicted", "C3": "Cannot be assessed", "C4": "Contradicted",
+                   "C5": "Verified", "C6": "Contradicted", "C7": "Contradicted", "C8": "Verified"}, got
+    md = render_dossier({"paper_id": "P", "claims": [], "review": review})
+    assert "| C4 | **Contradicted (detail: Partially supported)** |" in md and "| C1 | **Verified** |" in md
+
+def test_second_hunt_waits_for_the_first_to_warm_the_cache():
+    """Both hunts share the paper prefix: the second starts only after the first has begun responding."""
+    import threading
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    from types import SimpleNamespace
+
+    from reviewer.pipeline import _start_hunts
+    order, lock = [], threading.Lock()
+
+    class FakeLLM:
+        model, supports_started_signal = "m", True
+
+        def structured(self, system, blocks, schema, stage, effort=None, started=None):
+            with lock:
+                order.append(("start", stage))
+            if started is not None:
+                time.sleep(0.2)
+                started.set()
+            time.sleep(0.1)
+            return {"problems": []}, []
+
+    fake = FakeLLM()
+    p = SimpleNamespace(bundle=SimpleNamespace(paper_id="P"), bundle_block={"type": "text", "text": "paper"}, leads_txt="")
+    with ThreadPoolExecutor(4) as pool:
+        futs = _start_hunts(p, {"hunt_model": "same"}, lambda m: fake, "m", pool)
+        [f.result() for f in futs]
+    assert [x[1] for x in order] == ["hunt_numbers", "hunt_wording"], order
+
+def test_xlsx_cache_reads_are_identical_to_pandas():
+    """A sheet read through the cache (cold and warm) equals pandas' own read, for several read options."""
+    import tempfile
+
+    import openpyxl
+    import pandas as pd
+    from pandas.io.excel._openpyxl import OpenpyxlReader
+
+    from reviewer import xlsx_cache
+    d = tempfile.mkdtemp()
+    f = str(Path(d) / "t.xlsx")
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "A"
+    for row in (["title"], [], ["gene", "p", "FC", None, "flag"], ["X1", 0.001, -1.5, None, True], ["X2", 2, 3.0],
+                [None, None, None], ["X3", "=1/0", 7]):
+        ws.append(row)
+    wb.create_sheet("B").append([1, 2, 3])
+    wb.save(f)
+    variants = [dict(header=None), dict(header=None, dtype=str), dict(skiprows=2), dict(header=None, nrows=2),
+                dict(skiprows=2, nrows=2, usecols=[0, 2])]
+    original = OpenpyxlReader.get_sheet_data
+    try:
+        expected = [pd.read_excel(f, sheet_name=None, **v) for v in variants]
+        assert xlsx_cache.install(str(Path(d) / "cache"))
+        for _ in ("cold", "warm"):
+            for v, exp in zip(variants, expected):
+                got = pd.read_excel(f, sheet_name=None, **v)
+                assert list(got) == list(exp)
+                for k in exp:
+                    pd.testing.assert_frame_equal(got[k], exp[k])
+        assert list((Path(d) / "cache").glob("*.pkl")), "nothing was cached"
+    finally:
+        OpenpyxlReader.get_sheet_data = original
+
+def test_major_revision_needs_strong_evidence():
+    """Major revision stays only with a critical problem, a contradicted primary claim or a failed reproduction of a
+    primary claim; otherwise it is lowered to Minor revision (and a second calibration changes nothing)."""
+    import copy
+
+    from reviewer.pipeline import calibrate_recommendation
+    claims = [{"id": "C1", "importance": "primary"}, {"id": "C2", "importance": "secondary"}]
+    ev = lambda v, eff="supports": [{"claim_id": "C1", "verdict": v, "confidence": "Medium", "rationale": "",  # noqa: E731
+                                     "evidence": [{"effect": eff}]},
+                                    {"claim_id": "C2", "verdict": "Not supported", "confidence": "Medium",
+                                     "rationale": "", "evidence": []}]
+    base = {"recommendation": {"decision": "Major revision", "confidence": "Medium", "rationale": "r"},
+            "documented_problems": [{"severity": "major", "claim_ids": ["C1"], "problem": "p"}],
+            "data_code_check": {"failed": []}}
+    weak = calibrate_recommendation(claims, {**copy.deepcopy(base), "evidence_check": ev("Partially supported")}, [])
+    assert weak["recommendation"]["decision"] == "Minor revision"  # only a secondary claim is contradicted
+    again = calibrate_recommendation(claims, copy.deepcopy(weak), [])
+    assert again["recommendation"]["decision"] == "Minor revision"
+    strong = calibrate_recommendation(
+        claims, {**copy.deepcopy(base), "evidence_check": ev("Partially supported", "contradicts")}, [])
+    assert strong["recommendation"]["decision"] == "Major revision"
+    failed = copy.deepcopy(base)
+    failed["data_code_check"]["failed"] = [{"claim_ids": ["C1"], "description": "d", "citations": []}]
+    assert calibrate_recommendation(claims, {**failed, "evidence_check": ev("Supported")}, [])["recommendation"][
+        "decision"] == "Major revision"
+
+def test_second_referee_can_tie_hunt_problems_to_claims():
+    """--link-claims: a confirmed problem the referee says contradicts a claim turns that claim Contradicted; unknown
+    claim ids are ignored; without claims the plain schema is used and nothing is linked."""
+    from reviewer import schemas
+    from reviewer.pipeline import calibrate_recommendation, verify_problems
+    seen = {}
+
+    class FakeLLM:
+        def structured(self, system, blocks, schema, stage, effort=None):
+            seen["schema"], seen["task"] = schema, blocks[0]["text"]
+            return {"items": [{"index": 0, "verdict": "confirmed", "severity": "major", "claim_ids": ["C2", "C9"],
+                               "contradicts_claim": True, "reason": "r"},
+                              {"index": 1, "verdict": "confirmed", "severity": "major", "claim_ids": ["C1"],
+                               "contradicts_claim": False, "reason": "r"}]}, []
+
+    claims = [{"id": "C1", "statement": "a", "importance": "primary"},
+              {"id": "C2", "statement": "females upregulate", "importance": "primary"}]
+    probs = lambda: [{"problem": "sentence contradicts the next", "severity": "major", "citations": []},  # noqa: E731
+                     {"problem": "a side table row is off", "severity": "major", "citations": []}]
+    review = {"documented_problems": probs(), "recommendation": {"decision": "Major revision"},
+              "evidence_check": [{"claim_id": "C1", "verdict": "Supported", "evidence": []},
+                                 {"claim_id": "C2", "verdict": "Supported", "evidence": []}]}
+    out = verify_problems(FakeLLM(), "P", review, [], log=lambda *a: None, claims=claims)
+    assert seen["schema"] is schemas.VERIFY_LINKED and "females upregulate" in seen["task"]
+    assert out["documented_problems"][0]["contradicts_claims"] == ["C2"]  # C9 is not a claim of this paper
+    labels = {e["claim_id"]: e["label"] for e in calibrate_recommendation(claims, out, [])["evidence_check"]}
+    assert labels == {"C1": "Verified", "C2": "Contradicted"}, labels
+    plain = verify_problems(FakeLLM(), "P", {"documented_problems": probs()}, [], log=lambda *a: None)
+    assert seen["schema"] is schemas.VERIFY and "contradicts_claims" not in plain["documented_problems"][0]
+
+def test_scanned_pdf_is_flagged():
+    """A main PDF without a text layer gets a warning; a normal one (even with some figure-only pages) does not."""
+    from types import SimpleNamespace
+
+    from reviewer.pipeline import text_layer_warning
+    from reviewer.render import render_dossier
+    text = "word " * 200
+    assert text_layer_warning(SimpleNamespace(main_pdf=SimpleNamespace(pages=[text] * 11 + ["", ""]))) == ""
+    w = text_layer_warning(SimpleNamespace(main_pdf=SimpleNamespace(pages=["", " ", "Fig. 1", text])))
+    assert "scanned" in w
+    assert text_layer_warning(SimpleNamespace(main_pdf=None)) == ""
+    assert "> **Warning:**" in render_dossier({"paper_id": "P", "claims": [], "review": {}, "ingest_warnings": [w]})
 
 if __name__ == "__main__":
     for name, fn in list(globals().items()):

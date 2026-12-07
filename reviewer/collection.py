@@ -43,7 +43,7 @@ def _compact_dossier(d: dict) -> str:
     for c in d.get("claims", []):
         e = ev.get(c["id"], {})
         q = c.get("citations", [{}])[0] if c.get("citations") else {}
-        L.append(f"- {c['id']}: {c['statement']} -> {e.get('verdict', '?')} | cite: source={q.get('source', '')} "
+        L.append(f"- {c['id']}: {c['statement']} -> {e.get('label') or e.get('verdict', '?')} | cite: source={q.get('source', '')} "
                  f"page={q.get('page', 0)} quote=\"{q.get('quote', '')}\"")
     for p in r.get("documented_problems", [])[:8]:
         q = p["citations"][0] if p.get("citations") else {}
@@ -75,7 +75,7 @@ def overlap_citations(dossiers: list, overlaps: dict) -> dict:
     return out
 
 
-def summarise_collection(dossiers: list, collection_dir: Path, llm, log=print) -> tuple[dict, dict, list]:
+def summarise_collection(dossiers: list, collection_dir: Path, llm, log=print, effort=None) -> tuple[dict, dict, list]:
     overlaps = detect_overlaps(dossiers)
     sig_locs = {d["paper_id"]: ((d.get("shared_resource_signals") or {}).get("locations") or {}) for d in dossiers}
     signals_txt = json.dumps({"overlaps_between_papers": overlaps,
@@ -83,7 +83,7 @@ def summarise_collection(dossiers: list, collection_dir: Path, llm, log=print) -
     task = prompts.COLLECTION_TASK.format(signals=signals_txt, dossiers="\n\n".join(_compact_dossier(d) for d in dossiers))
     audit: list = []
     try:
-        summary, _ = llm.structured(prompts.COLLECTION_SYSTEM, [{"type": "text", "text": task}], schemas.COLLECTION, "collection")
+        summary, _ = llm.structured(prompts.COLLECTION_SYSTEM, [{"type": "text", "text": task}], schemas.COLLECTION, "collection", effort=effort)
     except Exception as e:
         log(f"[collection] LLM summary failed: {e}")
         summary = {"overview": f"Automatic synthesis failed ({e}); see the deterministic overlap table and per-paper dossiers.",

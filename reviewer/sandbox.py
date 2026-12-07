@@ -16,6 +16,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from . import xlsx_cache
+
 BANNED = re.compile(
     r"\b(import\s+(requests|urllib3?|httpx|socket|aiohttp|http\.client|ftplib|smtplib|webbrowser)|"
     r"from\s+(requests|urllib3?|httpx|socket|aiohttp|http)\b|urlopen|urlretrieve|pd\.read_\w+\(\s*['\"]https?://|"
@@ -27,6 +29,8 @@ HEADER = '''# Auto-generated reproduction step for paper {paper_id} (step {n}).
 import os, sys, warnings
 warnings.filterwarnings("ignore")
 PAPER_DIR = os.environ["PAPER_DIR"]
+if os.environ.get("XLSX_CACHE_DIR"):  # speed only: each Excel sheet is parsed once per run, same values (xlsx_cache.py)
+    sys.path.append(os.environ["XLSX_CACHE_LIB"]); import xlsx_cache; xlsx_cache.install(os.environ["XLSX_CACHE_DIR"]); sys.path.pop()
 # ---- agent code starts at the next line ----
 '''
 
@@ -60,6 +64,7 @@ class Sandbox:
 
         env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("ANTHROPIC", "OPENAI", "GEMINI", "GOOGLE_API", "AWS_SECRET"))}
         env.update(PAPER_DIR=str(self.paper_dir), PYTHONIOENCODING="utf-8", MPLBACKEND="Agg",
+                   XLSX_CACHE_DIR=xlsx_cache.default_dir(), XLSX_CACHE_LIB=str(Path(__file__).resolve().parent),
                    HTTP_PROXY="http://127.0.0.1:9", HTTPS_PROXY="http://127.0.0.1:9", NO_PROXY="")
         try:
             p = subprocess.run([sys.executable, "-I", name], cwd=self.repro_dir, env=env, capture_output=True,

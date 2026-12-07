@@ -27,11 +27,28 @@ def cites(cs: list, indent: str = "  ") -> str:
     return "".join(f"{indent}- {fmt_cite(c)}\n" for c in cs)
 
 
+RUBRIC_LABEL = {"Supported": "Verified", "Not supported": "Contradicted", "Cannot be assessed": "Cannot be assessed"}
+
+
+def rubric_label(e: dict) -> str:
+    """The judging rubric's label (Verified / Contradicted / Cannot be assessed), set by
+    pipeline.assign_rubric_labels; older dossiers without it fall back to the plain mapping."""
+    return e.get("label") or RUBRIC_LABEL.get(e.get("verdict", ""), e.get("verdict", ""))
+
+
+def verdict_label(e: dict) -> str:
+    """'Contradicted (detail: Partially supported)': the rubric label first, our finer verdict when it differs."""
+    lab, v = rubric_label(e), e.get("verdict", "")
+    return lab if not v or RUBRIC_LABEL.get(v) == lab else f"{lab} (detail: {v})"
+
+
 def render_dossier(d: dict) -> str:
     r = d.get("review", {})
     L = [f"# Review dossier — {d['paper_id']}\n"]
     if d.get("error"):
         L.append(f"> **Pipeline error:** {d['error']}. Parts of this dossier are defaults; see `error.txt`.\n")
+    for w in d.get("ingest_warnings") or []:
+        L.append(f"> **Warning:** {w}\n")
 
     L.append("## 1. Summary\n")
     L.append((d.get("summary") or "").strip() + "\n")
@@ -48,13 +65,20 @@ def render_dossier(d: dict) -> str:
         L.append(f"\n*Corrections/errata supplied:* {d['corrections_or_errata']}\n")
 
     L.append("\n## 3. Evidence check\n")
-    L.append("| Claim | Verdict | Confidence |\n|---|---|---|\n")
+    L.append("Labels: **Verified** = the supplied materials (text, tables, data, our re-analysis) support the claim · "
+             "**Contradicted** = they contradict it, or a documented problem or failed reproduction undermines it · "
+             "**Cannot be assessed** = the evidence needed is not in the supplied materials. The detail in brackets is "
+             "our finer four-level verdict: a *Partially supported* claim is Contradicted when the review documents "
+             "something against it, otherwise Verified with the caveat stated.\n\n")
+    L.append("| Claim | Label | Confidence | Basis |\n|---|---|---|---|\n")
     for e in r.get("evidence_check", []):
-        L.append(f"| {e['claim_id']} | **{e['verdict']}** | {e.get('confidence', '')} |\n")
+        L.append(f"| {e.get('claim_id', '')} | **{verdict_label(e)}** | {e.get('confidence', '')} | "
+                 f"{e.get('label_basis', '')} |\n")
     for e in r.get("evidence_check", []):
-        L.append(f"\n### {e['claim_id']} — {e['verdict']} ({e.get('confidence', '')} confidence)\n{e.get('rationale', '')}\n")
+        L.append(f"\n### {e.get('claim_id', '')} — {verdict_label(e)} "
+                 f"({e.get('confidence', '')} confidence)\n{e.get('rationale', '')}\n")
         for x in e.get("evidence", []):
-            L.append(f"- *{x.get('effect', '')}:* {x['finding']}\n")
+            L.append(f"- *{x.get('effect', '')}:* {x.get('finding', '')}\n")
             L.append(cites(x.get("citations", []), "    "))
 
     L.append("\n## 4. Data and code check\n")
@@ -123,13 +147,13 @@ def render_dossier(d: dict) -> str:
 
 def render_collection(c: dict, dossiers: list, overlaps: dict, run: dict) -> str:
     L = ["# Collection summary\n\n"]
-    L.append("| Paper | Recommendation | Supported | Partial | Not supported | Cannot assess | Problems |\n|---|---|---|---|---|---|---|\n")
+    L.append("| Paper | Recommendation | Verified | Contradicted | Cannot be assessed | Problems |\n|---|---|---|---|---|---|\n")
     for d in dossiers:
         ev = d.get("review", {}).get("evidence_check", [])
-        cnt = lambda v: sum(1 for e in ev if e.get("verdict") == v)
+        cnt = lambda v: sum(1 for e in ev if rubric_label(e) == v)  # noqa: E731
         rec = d.get("review", {}).get("recommendation", {})
-        L.append(f"| {d['paper_id']} | {rec.get('decision', '')} ({rec.get('confidence', '')}) | {cnt('Supported')} | "
-                 f"{cnt('Partially supported')} | {cnt('Not supported')} | {cnt('Cannot be assessed')} | "
+        L.append(f"| {d['paper_id']} | {rec.get('decision', '')} ({rec.get('confidence', '')}) | {cnt('Verified')} | "
+                 f"{cnt('Contradicted')} | {cnt('Cannot be assessed')} | "
                  f"{len(d.get('review', {}).get('documented_problems', []))} |\n")
     L.append(f"\n## Overview\n{c.get('overview', '')}\n")
     L.append("\n## Conflicting findings across papers\n")

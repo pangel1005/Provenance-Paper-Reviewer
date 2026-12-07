@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import re
 import zipfile
+from functools import lru_cache
 from pathlib import Path
 
 TABLE_EXT = {".csv", ".tsv", ".xlsx", ".xls", ".xlsm", ".ods", ".dta", ".sav", ".parquet", ".feather"}
@@ -57,7 +58,45 @@ def read_tables(path: str | Path) -> dict:
     if ext == ".json":
         return {"(json)": _with_header_row(json_table(path))}
     engine = "xlrd" if ext == ".xls" else ("odf" if ext == ".ods" else None)
+    if ext in (".xlsx", ".xlsm"):
+        from .xlsx_cache import install
+        install()  # the sheets parsed here are stored for the reproduction scripts (same values, read once)
+    if ext in (".xlsx", ".xlsm") and Path(path).stat().st_size > PARALLEL_XLSX_BYTES:
+        try:
+            return _read_xlsx_parallel(path)
+        except Exception:  # any problem: the plain sequential read below
+            pass
     return pd.read_excel(path, sheet_name=None, header=None, dtype=str, engine=engine)
+
+
+PARALLEL_XLSX_BYTES = 3_000_000
+
+
+def _read_sheet(path: str, sheet: str):
+    import pandas as pd
+
+    from .xlsx_cache import install
+    install()  # runs in a worker process: store this sheet for the reproduction scripts
+    return pd.read_excel(path, sheet_name=sheet, header=None, dtype=str)
+
+
+def _read_xlsx_parallel(path: str) -> dict:
+    """A large workbook parses sheet by sheet in separate processes (openpyxl is pure Python and CPU-bound, so
+    threads do not help): a 24 MB, 9-sheet supplement drops from ~30 s to a few seconds."""
+    import multiprocessing as mp
+    import os
+    from concurrent.futures import ProcessPoolExecutor
+
+    import openpyxl
+    wb = openpyxl.load_workbook(path, read_only=True)
+    sheets = list(wb.sheetnames)
+    wb.close()
+    if len(sheets) < 2:
+        raise ValueError("single sheet")
+    workers = min(len(sheets), os.cpu_count() or 2, 8)
+    with ProcessPoolExecutor(max_workers=workers, mp_context=mp.get_context("spawn")) as ex:
+        frames = list(ex.map(_read_sheet, [path] * len(sheets), sheets))
+    return dict(zip(sheets, frames))
 
 
 def json_table(path: str | Path):
@@ -111,7 +150,6 @@ def zip_listing(path: str | Path, max_items: int = 200) -> str:
     return "\n".join(lines)
 
 
-from functools import lru_cache  # noqa: E402
 
 
 @lru_cache(maxsize=64)

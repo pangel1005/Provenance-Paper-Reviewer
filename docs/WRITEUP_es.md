@@ -52,6 +52,11 @@ Resultado: una cita fabricada no puede llegar al dossier (la regla del concurso 
    - La recomendación no puede contradecir los hallazgos: un problema mayor obliga al menos a *Minor revision*,
      y uno crítico al menos a *Major revision*.
    - Una afirmación con un problema grave no puede quedar como *Supported*.
+   - **Etiquetas del rubro.** Cada afirmación recibe una de las tres etiquetas que pide el jurado: **Verified**,
+     **Contradicted** o **Cannot be assessed**. Se asignan de forma determinista a partir de nuestro veredicto de
+     cuatro niveles. Un *Partially supported* pasa a **Contradicted** solo si algo contradice directamente la
+     afirmación (evidencia marcada como contradictoria, una reproducción fallida o un problema crítico ligado a
+     ella); si no, queda **Verified** con la salvedad escrita. El veredicto fino se conserva en el dossier.
 8. **Dossier** con las 7 secciones exigidas, en Markdown y JSON, y **resumen de colección**: solapamientos
    deterministas (hash de archivos, cohortes, identificadores de repositorio) más una síntesis con citas
    verificadas.
@@ -98,6 +103,18 @@ La lección principal fue que **una segunda lectura independiente vale más que 
 - Usar Sonnet como cazador y verificador costó 6 veces más y detectó 7/8, porque su verificador, más estricto,
   descartó un error real.
 - El modelo local tardaba unas 2 horas por paper en una GPU de 8 GB, y los jueces necesitarían el mismo hardware.
+  Aun así quedó como proveedor de prueba (`--provider local`, vía Ollama), para correr el sistema sin clave.
+
+**Cada modelo de Claude como modelo principal** (v3, todas las etapas con ese modelo, misma versión del código):
+
+| Modelo | Detectados v3 | Tiempo total | Por paper | Costo total |
+|---|---|---|---|---|
+| Haiku 5.5 (por defecto) | **8 / 8** | 134 s | 102–126 s | **$0,22** |
+| Sonnet 5.5 | 8 / 8 | **94 s** | 42–81 s | $2,88 |
+| Opus 5.5 | 8 / 8 | 185 s | 73–166 s | $6,51 |
+
+Los tres detectan todo, así que Haiku sigue por defecto: es 13 veces más barato que Sonnet y 30 veces más barato
+que Opus. Sonnet es más rápido solo porque escribe unas 4 veces menos tokens de salida.
 
 **Colección inicial (5 papers, configuración final): 180 s y $0,197 en total, unos $0,04 por paper.** Hay 343
 citas verificadas y 0 rechazadas en los dossiers, más 22 de 22 en el resumen de colección. Hallazgos destacados,
@@ -129,6 +146,14 @@ menos a *Major revision*.
 Parsons sin ninguna cita. El sistema hizo lo seguro: sin ubicación verificable no hay veredicto, así que las 8
 afirmaciones bajaron a *Cannot be assessed*. Pero el dossier se quedó sin verificación de evidencia. Ahora la ronda
 de reparación también pide citas para todo hallazgo que no las tenga.
+
+**Tercer fallo: nuestra primera regla de etiquetas exageraba.** Al pasar a las tres etiquetas del rubro, la primera
+regla convertía en *Contradicted* toda afirmación parcialmente sostenida que tuviera un problema mayor ligado. En los
+papers originales, sin errores plantados, eso marcó como contradicha la afirmación de que las mutaciones IDH1 se
+asocian a menor edad, por un problema de denominadores del análisis de supervivencia, que no tiene que ver con la
+edad. El modelo liga problemas a afirmaciones de forma laxa. La regla final exige una contradicción directa. Con
+ella, los errores plantados ligados a una afirmación (H1, H3, H4, H5 y H6) siguen saliendo *Contradicted*, con Haiku
+y con Opus.
 
 Hubo además un fallo operativo: la cuota gratuita de Gemini (unas 20 peticiones por modelo al día) detuvo la
 primera corrida completa. Lo resolvimos con una cadena de modelos de respaldo. Después pasamos a Claude Haiku, que

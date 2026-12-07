@@ -15,7 +15,7 @@ python run_review.py --collection path/to/collection --out outputs
 |---|---|
 | **API key variable** | `ANTHROPIC_API_KEY`. The key is read only from the environment and never written anywhere. (Alternative: with only `GEMINI_API_KEY` set, the Gemini provider is used.) |
 | **Model** | `claude-haiku-5-5` on the Anthropic API for every stage, effort `medium` (`low` for intermediate tool steps). Gemini alternative: `gemini-4-hydrogen`. |
-| **Time and cost** | Starter collection (5 papers): **180 s wall-clock, $0.197 in total, about $0.04 per paper** (section 6). Planted-error recall 16/16 (section 4) |
+| **Time and cost** | Starter collection (5 papers): **180 s wall-clock, $0.197 in total, about $0.04 per paper** in the documented run (section 6); later runs with the fully parallel pipeline took 132–167 s and $0.12–0.19. Planted-error recall 16/16 with Haiku; 8/8 on the hard set also with Sonnet or Opus as the main model (section 4) |
 | **Install** | `pip install -r requirements.txt` (Python ≥ 3.10) |
 | **Run** | `python run_review.py --collection <folder with one sub-folder per paper> --out <output folder>` |
 | **Check without a key** | `python run_review.py --collection <folder> --check` reads every paper and data file, runs the numeric checks and reports anything it cannot read (about 20 s for the starter collection) |
@@ -44,14 +44,14 @@ a script plus its output, which then become citable evidence (`repro/step_03.out
 ## 2. Pipeline
 
 ```
-paper folder ──► 1. Ingest ──► 2. Deterministic checks ──► 3. Claim extraction (LLM) ──┬─► 4. Reproduction agent (LLM + Python)
-                                                                                          └─► 4b. Independent error hunt (LLM, in parallel)
-                                                                   │                               │
-                                                                   ▼                               ▼
-                                                     5. Citation verifier  ◄────────────  every citation
-                                                        (+1 repair round)                       │
-                                                                   ▼                               ▼
-                                                     6. Calibration post-processing ──► 7. dossier.md / dossier.json
+paper folder ──► 1. Ingest ──► 2. Deterministic checks ──┬─► 3. Claim extraction (LLM) ─────────────┐ claims handed to the
+                                                          ├─► 4. Reproduction agent (LLM + Python) ◄─┘ agent in its 1st tool result
+                                                          ├─► 4b. Error hunt: numbers (LLM)
+                                                          └─► 4b. Error hunt: wording (LLM)          all four start at t = 0
+                                                                       │
+              every citation ──► 5. Citation verifier (+1 patch repair) ◄┘
+                                                                       ▼
+                                 6. Second referee (LLM) + calibration ──► 7. dossier.md / dossier.json
 all dossiers ──► 8. Overlap detection (hashes, cohorts, accession IDs) + collection synthesis (LLM, verified cites)
 ```
 
@@ -59,12 +59,12 @@ all dossiers ──► 8. Overlap detection (hashes, cohorts, accession IDs) + c
 |---|---|---|
 | 1. Ingest | `reviewer/ingest.py` | PDF → text per page with detected section headings and figure/table captions (PyMuPDF). Stray text blocks are re-attached to the paragraph they sit in geometrically (text edited into a PDF is otherwise extracted out of its sentence). CSV/XLSX/XLS → per-sheet profiles with spreadsheet coordinates; `.rda` → R objects via `pyreadr`; code/text → line-numbered listings. Every file is hashed (SHA-256). |
 | 2. Deterministic checks | `reviewer/checks.py` | Model-free recomputation from the text: `a/b (p%)` percentages, ratio estimates inside their 95% CI, log-scale CI symmetry (allowing for rounding), P value recomputed from a ratio CI, and *statcheck*-style χ²/t/F/z → P. Each hit already carries page + quote. **Leads for the model:** abstract numbers found nowhere else, small-table data values missing from the paper, and quantifiers that contradict a count in the same sentence. Also extracts cohort names and accession IDs (dbGaP, GEO, Synapse, …) for cross-paper overlap. |
-| 3. Claim extraction | `reviewer/pipeline.py`, `prompts.EXTRACT_TASK` | One structured-output call: ≤150-word summary, design/sample, 4–8 main claims with reported numbers, which supplied files can test each claim, what any correction/erratum changes. |
-| 4. Reproduction agent | `reviewer/gemini_llm.py` / `llm.py`, `reviewer/sandbox.py` | Tool loop with a single tool, `run_python`. The model loads the data files, recomputes counts, percentages, CIs, tests, model metrics…; prints `REPORTED x / REPRODUCED y / MATCH`. Each call is saved as `repro/step_NN.py` + `step_NN.out.txt`, runs in an isolated process (`python -I`, timeout, no network, no API keys in its environment). When no data are supplied it still recomputes what the printed numbers allow (e.g. tests from 2×2 tables). It then writes the review as JSON. |
-| 4b. Error hunt | `prompts.HUNT_TASK`, `pipeline.review_paper` | A second, independent call (a different prompt, a different reading) runs **at the same time** as the reproduction agent, so it adds no wall-clock time. It only proof-reads the paper against an error checklist (same quantity with different values, totals, estimate/CI/P, a number contradicting its own sentence or units, data vs text, causal or "nearly all" overclaims, sentences that contradict each other). Its problems are citation-verified and merged; the second-referee step removes duplicates. This "union of two readings" is what moved hard-plant recall from 7/8 to 8/8 (section 4). |
-| 5. Citation verifier | `reviewer/locate.py` | For PDFs: normalised (ligatures, dashes, hyphenation, case, whitespace) exact search, then 12-char shingle coverage ≥ 75 % on one page; page and section are rewritten from the match; figure/table labels not present in the document are flagged. For tables: the quoted value must be in a cell, or all quoted numbers (rounded to the quoted precision) and words must be on one row → `sheet 'Table S6', cell D45`. For code/outputs: exact line → `lines 12-14`. Failures are sent back to the model once to fix; the better version is kept. |
-| 6. Verification + calibration | `pipeline.verify_problems`, `pipeline._postprocess`, `pipeline.calibrate_recommendation` | An independent second-referee call re-reads every documented problem with its cited evidence: *confirmed* (severity re-graded), *overstated* (lowered) or *not shown* (dropped). A verdict left without verifiable evidence → *Cannot be assessed* (Low). Problems and data checks without a surviving citation are dropped. Every claim gets an evaluation. The recommendation cannot contradict the review's own findings: a critical problem or an unsupported primary claim → at least *Major revision*; a major problem, any unsupported claim or a failed reproduction → at least *Minor revision*; ≥ 1/3 of claims not assessable → confidence at most *Medium*. A claim cannot stay *Supported* when the review itself documents a major/critical problem with it or a failed reproduction of it (→ *Partially supported*). Every adjustment is written into the dossier. |
-| 7. Dossier | `reviewer/render.py` | Summary · Main claims · Evidence check (verdict + confidence + cited evidence) · Data and code check (verified / failed / not run) · Reporting gaps (documented problems **separate from** missing information) · Questions for the authors · Recommendation with confidence. Also `dossier.json`, `citation_audit.json` and `repro/`. |
+| 3. Claim extraction | `reviewer/pipeline.py`, `prompts.EXTRACT_TASK` | Runs **concurrently** with the reproduction agent: the agent starts re-running the key analyses at once, and the extracted claims (with their ids) are handed to it in its first tool result (`llm.Claude.agent(late_context=…)`). One structured-output call: ≤150-word summary, design/sample, 4–8 main claims with reported numbers, which supplied files can test each claim, what any correction/erratum changes. |
+| 4. Reproduction agent | `reviewer/gemini_llm.py` / `llm.py`, `reviewer/sandbox.py` | Tool loop with a single tool, `run_python`. The model loads the data files, recomputes counts, percentages, CIs, tests, model metrics…; prints `REPORTED x / REPRODUCED y / MATCH`. Each call is saved as `repro/step_NN.py` + `step_NN.out.txt`, runs in an isolated process (`python -I`, timeout, no network, no API keys in its environment). When no data are supplied it still recomputes what the printed numbers allow (e.g. tests from 2×2 tables). When its checks are done it replies DONE; the review is then requested in one separate call with the JSON schema enforced by the API (constrained decoding), so the answer is always valid JSON. |
+| 4b. Error hunt | `prompts.HUNT_TASK`, `prompts.HUNT_FOCI`, `pipeline.review_paper` | A second, independent reading starts **as soon as the paper is ingested**, in parallel with claim extraction and the reproduction agent, so it adds no wall-clock time. It is split into two short focused calls that run concurrently (numbers: same quantity with different values, totals, estimate/CI/P, data vs text; wording: a number contradicting its own sentence or units, causal or "nearly all" overclaims, sentences that contradict each other): two short generations finish sooner than one long one. It only proof-reads the paper against an error checklist (same quantity with different values, totals, estimate/CI/P, a number contradicting its own sentence or units, data vs text, causal or "nearly all" overclaims, sentences that contradict each other). Its problems are citation-verified and merged; the second-referee step removes duplicates. This "union of two readings" is what moved hard-plant recall from 7/8 to 8/8 (section 4). |
+| 5. Citation verifier | `reviewer/locate.py` | For PDFs: normalised (ligatures, dashes, hyphenation, case, whitespace) exact search, then 12-char shingle coverage ≥ 75 % on one page; page and section are rewritten from the match; figure/table labels not present in the document are flagged. For tables: the quoted value must be in a cell, or all quoted numbers (rounded to the quoted precision) and words must be on one row → `sheet 'Table S6', cell D45`. For code/outputs: exact line → `lines 12-14`. Failures (and findings with no citation) are sent back to the model once; it returns only a small patch — replacement citations per location — instead of the whole answer again, and only the replacements that verify are added. |
+| 6. Verification + calibration | `pipeline.verify_problems`, `pipeline._postprocess`, `pipeline.calibrate_recommendation` | An independent second-referee call re-reads every documented problem with its cited evidence: *confirmed* (severity re-graded), *overstated* (lowered) or *not shown* (dropped). A verdict left without verifiable evidence → *Cannot be assessed* (Low). Problems and data checks without a surviving citation are dropped. Every claim gets an evaluation. The recommendation cannot contradict the review's own findings: a critical problem or an unsupported primary claim → at least *Major revision*; a major problem, any unsupported claim or a failed reproduction → at least *Minor revision*; ≥ 1/3 of claims not assessable → confidence at most *Medium*. A claim cannot stay *Supported* when the review itself documents a major/critical problem with it or a failed reproduction of it (→ *Partially supported*). **Rubric labels** (`pipeline.assign_rubric_labels`): every claim gets one of the three judging labels, deterministically from the four-level verdict — Supported → **Verified**, Not supported → **Contradicted**, Cannot be assessed → **Cannot be assessed**; *Partially supported* → **Contradicted** only when something directly contradicts the claim (evidence marked *contradicts*, a failed reproduction of it, or a critical problem tied to it), otherwise **Verified** with the caveat stated. Every adjustment is written into the dossier. |
+| 7. Dossier | `reviewer/render.py` | Summary · Main claims · Evidence check (rubric label, finer verdict, confidence, basis of the label, cited evidence) · Data and code check (verified / failed / not run) · Reporting gaps (documented problems **separate from** missing information) · Questions for the authors · Recommendation with confidence. Also `dossier.json`, `citation_audit.json` and `repro/`. |
 | 8. Collection | `reviewer/collection.py` | Deterministic overlaps (identical file hashes, shared cohort names, accession IDs — each with the page and sentence where every paper mentions it) + one synthesis call: conflicting findings, studies sharing data, common weaknesses, further evidence needed. Every item must carry citations, which are verified against each paper's own files; items left without a verified citation are dropped (and logged). |
 
 Robustness: every paper always gets a dossier — if anything fails, a fallback dossier is written with all claims
@@ -84,23 +84,25 @@ export ANTHROPIC_API_KEY=...         # PowerShell: $env:ANTHROPIC_API_KEY="..."
 python run_review.py --collection /path/to/collection --out outputs
 ```
 
-The collection folder contains one sub-folder per paper (any PDF named `paper.pdf`, otherwise the largest top-level
+`--collection` may also be **a single paper folder** (its PDF at the top level). The collection folder contains one sub-folder per paper (any PDF named `paper.pdf`, otherwise the largest top-level
 PDF, is the main paper; other PDFs are supplements; every other file is treated as data/code/documentation).
 
 Useful options:
 
 | Option | Default | |
 |---|---|---|
-| `--provider anthropic\|gemini` | `anthropic` if `ANTHROPIC_API_KEY` is set, else `gemini` | |
-| `--model` | `claude-haiku-5-5` / `gemini-4-hydrogen` | |
-| `--hunt-model` | `same` | model of the independent error hunt that runs in parallel with the reproduction agent; `off` disables it |
+| `--provider anthropic\|gemini\|local` | `anthropic` if `ANTHROPIC_API_KEY` is set, else `gemini` | `local`: a model served by [Ollama](https://ollama.com) on this machine through its Messages-API endpoint (`$OLLAMA_URL`, default `http://localhost:11434`), no key, one paper at a time. For offline testing only: much slower and weaker than Claude (section 4). The model needs a context of at least 32k tokens (`OLLAMA_CONTEXT_LENGTH=32768`, or a Modelfile with `PARAMETER num_ctx 32768`) |
+| `--model` | `claude-haiku-5-5` / `gemini-4-hydrogen` / `qwen3.5:4b` | |
+| `--hunt-model` | `same` | model of the independent error hunt; `off` disables it; `numbers=M1,wording=M2` sets a model per hunt call |
+| `--hunt-effort` / `--hunt-items` | `medium` / 8 | thinking level of the error hunt / max problems per hunt call |
+| `--preset max` | off | all three Claude models: Haiku for extraction, the reproduction agent and the numeric hunt; **Sonnet** for the wording hunt; **Opus** as second referee and collection editor (section 4) |
 | `--verify-model` / `--collection-model` | `--model` | stage-specific models (cascade), e.g. a larger model only for the second-referee check |
 | `--fallbacks m1 m2 …` | built-in chain | Gemini models used when a model's quota is exhausted |
 | `--workers` | all papers (max 8) | papers reviewed in parallel |
 | `--max-steps` | 8 | Python executions per paper |
 | `--papers a b` | all | review a subset |
 | `--check` | off | offline pre-flight: what can be read in each paper folder; no API key, no model calls |
-| `--effort` / `--step-effort` / `--extract-effort` | `medium` / `low` / = `--effort` | thinking level for the final review / for the intermediate script-writing steps / for claim extraction |
+| `--effort` / `--step-effort` / `--extract-effort` / `--collection-effort` | `medium` / `low` / `low` / `low` | thinking level for the final review / for the intermediate script-writing steps / for claim extraction / for the collection summary |
 | `--resume` | off | re-use dossiers already in `--out`, review only missing/failed papers, rebuild the summary |
 | `--price-in/--price-out` | | $/M tokens for the cost estimate |
 
@@ -119,7 +121,31 @@ outputs/
 
 The viewer can be rebuilt for any finished run with `python -m reviewer.viewer --out <out> --collection <collection>`.
 
-Offline tests (no key, no data): `python tests/test_offline.py`.
+Offline tests (no key, no data): `python tests/test_offline.py` (15 tests: citation resolver, numeric checks,
+calibration, second referee, JSON repair and schema conformance, patch repair, concurrent schema fallback,
+two-phase agent, rubric labels, cache warm-up order, Excel sheet cache).
+
+Code layout:
+
+```
+run_review.py            CLI: options, presets, papers in parallel, collection summary, run report, viewer
+reviewer/
+  pipeline.py            one paper end to end: _prepare -> [_extract_claims | _start_hunts | _review_with_agent]
+                         -> _merge_hunts -> verify_problems -> calibrate_recommendation -> _write_outputs
+  prompts.py, schemas.py all model instructions and JSON schemas
+  llm.py                 Claude client: structured calls, agent loop with run_python, usage/cost, JSON repair
+  gemini_llm.py          the same interface for Gemini (alternative provider)
+  jsoncheck.py           schema validation + deterministic conform for prompt-specified JSON
+  xlsx_cache.py          each Excel sheet parsed once per run, shared by ingest and the reproduction scripts
+  ingest.py, formats.py  reading PDFs, tables (parallel parsing of large workbooks), R/Stata/SPSS/…, code, docs
+  checks.py              deterministic numeric checks, cross-document leads, shared-resource signals
+  locate.py              citation resolver: finds each quote in the real file and rewrites its location
+  sandbox.py             isolated Python execution for the reproduction agent
+  render.py, viewer.py   dossier markdown, collection summary, offline HTML viewer
+  collection.py          cross-paper overlaps and the collection synthesis
+tools/                   planted-error generator and scorer (benchmarks v1–v3)
+tests/test_offline.py    tests that need no key and no data
+```
 
 To measure recall on planted errors: `python tools/plant_errors.py --src <collection> --dst <copy> --spec tools/planted_spec_v2.json`,
 run the reviewer on the copy, then `python tools/score_planted.py --out <run> --key <copy>/../planted_answer_key.json`.
@@ -172,6 +198,35 @@ hand as false-positive candidates.
 |---|---|---|---|---|
 | v2 (8 number errors) | **8 / 8** | 8 / 8 | 155 s | $0.12 |
 | v3 (8 hard errors) | **8 / 8** | 8 / 8 | 233 s | $0.12 |
+
+**Each Claude model as the main model** (v3, every stage on that model, same code: the two-phase agent with the
+strict final answer; runs one after another on Dec 7, 2026):
+
+| Main model | v3 recall | Wall-clock (4 papers + summary) | Per paper | Cost / collection | Cost / paper | Python steps (all papers) |
+|---|---|---|---|---|---|---|
+| **Haiku 5.5** (default) | **8 / 8** | 134 s | 102–126 s | **$0.22** | $0.04–0.08 | 7 |
+| Sonnet 5.5 | 8 / 8 | **94 s** | **42–81 s** | $2.88 | $0.46–1.38 | 4 |
+| Opus 5.5 | 8 / 8 | 185 s | 73–166 s | $6.51 | $1.01–3.18 | 10 |
+
+All three find every planted error, so the default stays Haiku: 13× cheaper than Sonnet and 30× cheaper than
+Opus. Sonnet is faster only because it writes about 4× fewer output tokens (11 k vs 43 k per paper, thinking
+included) and runs fewer reproduction steps. Two findings from the per-stage accounting in `run_report.json`:
+
+* On two of four papers Haiku wrote the whole review in the tool phase, where it should only reply DONE, then wrote
+  it again under the strict schema: about 10 k extra output tokens and 20–40 s. The output format is now described
+  only in the final request, not in the task the agent works from.
+* The four calls that start together cannot share one cache entry: the agent has a tool list and extraction has
+  its own output schema, both part of the cached prefix. Only the two error-hunt calls share an identical prefix;
+  the second now starts once the first has begun responding, so it reads the paper from the cache instead of
+  writing it again (`pipeline._start_hunts`). On Sonnet that is about $0.06 of the $0.07 the second hunt call
+  cost; on Haiku about $0.003 per paper. Not yet re-measured on the API.
+
+**Rubric labels on the same outputs.** Applying `pipeline.assign_rubric_labels` to the saved v3 dossiers: every
+planted error that the review ties to a claim (H1, H3 Meigs; H4 Cohen; H5, H6 Parsons) labels that claim
+**Contradicted** with both Haiku and Opus. Our first mapping (*Partially supported* → Contradicted whenever a major
+problem was tied to the claim) over-called: on the unmodified starter papers it labelled *"IDH1 mutations are
+associated with younger age"* Contradicted because of a survival-analysis denominator problem. The final rule
+requires a direct contradiction (see step 6) and removes those cases.
 
 **How we got there: model and configuration search.** One run each; v2 has 4 papers, v3 has 4 papers.
 
@@ -279,6 +334,25 @@ support a verdict, so every verdict was downgraded — but the dossier lost its 
 citation-repair round now also lists every finding that has no citation and asks the model to add verbatim
 ones (`pipeline._uncited`); in the following runs no paper lost its evidence check.
 
+*Fourth failure: speed work exposed fragile JSON handling, and one paper lost its dossier.* After we ran more
+calls in parallel to cut wall-clock time, a run of the starter collection produced **4 dossiers for 5 papers**.
+Three things had gone wrong, all in the prompt-specified-JSON mode that the large review schema forces on Haiku:
+(a) the model left out a required key (`finding`) in one evidence item, and rendering the dossier crashed after
+the review itself had succeeded; (b) in another paper the model **echoed the JSON schema** (`type`,
+`properties`, `required`…) around a nearly empty answer; (c) when two calls hit the "grammar too large" error at
+the same moment, the second one failed instead of falling back. Since a missing dossier zeroes the whole
+collection, this was the most dangerous failure we saw. *Fixes:* every answer is now validated against its
+schema (`reviewer/jsoncheck.py`). Structural damage near the top (a missing section, an echoed schema) gets one
+corrected copy from the model; small damage deep in a list is conformed deterministically (enum values matched
+across case and spacing, unknown keys
+dropped, missing ones filled with cautious values such as *Cannot be assessed*). Unescaped quotes inside verbatim
+quotations are repaired before parsing. The schema fallback is decided per request, not by shared state. And as a
+last resort the runner always writes a fallback dossier (`pipeline.write_fallback_dossier`). Finally the
+reproduction agent was split in two phases: a free tool loop that ends with DONE, then one request for the review
+with the schema enforced by the API, which compiles once the tool choice is off. In the four runs since (13 paper
+reviews on Haiku, Sonnet and Opus) none needed the
+prompt-specified mode for the review. Each fix has an offline test.
+
 *Third, operational failure:* the first full run stalled because the free Gemini tier allows ~20 requests per
 model per day and one paper needs 12–18. The run was rescued by adding a model fallback chain
 (`reviewer/gemini_llm.py`) that switches to the next model when a quota is exhausted, and strips
@@ -301,13 +375,33 @@ model-specific thought signatures from the conversation so the switch can happen
 Robustness measures that the benchmarks showed were needed for a small model:
 
 * When a JSON schema is too large for constrained decoding on a model, that stage falls back to JSON specified in
-  the prompt.
-* Malformed JSON gets one repair turn (`llm._json_or_retry`).
-* Findings returned without any citation are sent back once to be cited. Otherwise they are dropped or
-  downgraded, never kept uncited.
+  the prompt (decided per request, so concurrent calls are safe).
+* Every answer is validated against its schema; structural damage gets one corrected copy, small damage is
+  conformed deterministically (`reviewer/jsoncheck.py`). Unescaped quotes and bad escapes are repaired.
+* Findings returned without any citation, or with citations that do not verify, get one **patch** repair: the
+  model returns only replacement citations per location (about 1 k output tokens instead of re-writing an 8–10 k
+  token answer). Otherwise they are dropped or downgraded, never kept uncited.
+* A paper always gets a dossier: rendering errors and unexpected exceptions produce a fallback dossier.
 
-Speed work: parsed tables and paper bundles are cached per process, and the viewer re-uses page text layers.
-This cut the collection-summary and viewer phase from 105 s to 33 s.
+Speed work, in order of effect (none of it changes what the model is asked to do):
+
+* **Everything that can start at t = 0 does**: claim extraction, the reproduction agent and both error-hunt calls
+  start together right after ingest; the agent receives the claims in its first tool result.
+* **The error hunt is two short calls** (numbers, wording) instead of one long one: output length, not input,
+  sets the latency of a call.
+* **Low thinking effort where it does not change results**: extraction, intermediate tool steps, citation
+  repair and the collection summary.
+* **Patch-style citation repair** (above).
+* **Large workbooks are parsed sheet by sheet in parallel processes** (openpyxl is CPU-bound): Mathys
+  ingest 22–34 s → about 10 s, identical DataFrames.
+* **Each Excel sheet is parsed once per run** (`reviewer/xlsx_cache.py`): ingest stores every sheet's cell values
+  as pandas converts them, and the reproduction scripts read them back instead of re-parsing the workbook.
+  Mathys's scripts each re-read six sheets of a 24 MB workbook, about 15 s per step; read from the cache, a sheet
+  loads in milliseconds. Results are identical: the rest of pandas' reader (rows needed, trimming, header,
+  skiprows, dtypes…) still runs, and the offline test plus a check over 17 workbooks × 8 read options show the
+  same DataFrames. Untested pandas versions, in-memory files and non-default reader settings skip the cache.
+* Parsed tables and paper bundles are cached per process, and the viewer re-uses page text layers (collection
+  summary + viewer phase 105 s → about 15 s).
 
 No web search, retrieval or other external tool was available to the model in any run.
 

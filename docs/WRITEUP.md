@@ -1,0 +1,165 @@
+# Traceable Paper Reviewer — Writeup
+
+> Draft for the Kaggle *Writeups* tab. Links: GitHub repository (*Project links*) and video.
+
+## The problem
+
+Reviewers rarely have time to re-run code or check every number, and their reports seldom say *where* the
+evidence is. Our system does both: it **re-does the analyses** from the supplied data, and it **backs every
+statement with a citation that code has verified** against the actual file.
+
+## Core idea: never trust the model about *where* something is
+
+1. The model must cite with a **verbatim quote**: 8–40 words of a PDF, the exact value of a table cell, or a line
+   of a reproduction script.
+2. A deterministic resolver finds that quote in the real file (PDF, CSV/XLSX, code, reproduction outputs) and
+   **rewrites the location** (page, section, table/figure, sheet + row/cell, lines) from where it actually is.
+3. Quotes that cannot be found are removed and logged in `citation_audit.json`; the model gets one round to
+   replace them. A verdict left without verifiable evidence drops automatically to **Cannot be assessed**.
+
+A fabricated citation therefore cannot reach a dossier (the competition scores it zero).
+
+## How it works
+
+1. **Ingest.** Text per page with section headings and table/figure captions; tables with spreadsheet
+   coordinates; R objects (`.rda`); numbered code; a SHA-256 hash of every file. Text edited into a PDF —
+   including the first or last line of a paragraph — is re-attached to its sentence; otherwise extraction moves it
+   out of context, which is exactly what happens to planted errors.
+2. **Deterministic checks and leads** (no model): `a/b (p%)` percentages, an estimate inside its 95% CI, CI
+   symmetry, P recomputed from the CI, χ²/t/F/z → P (*statcheck*-style); **abstract numbers that occur nowhere
+   else**, data values missing from the paper, and **quantifiers contradicted by their own count** ("nearly all"
+   with 5 of 16). Leads reach the model with their exact location.
+3. **Claim extraction** (LLM, structured JSON): a summary of at most 150 words and 4–8 main claims with their
+   numbers and citations.
+4. **Two independent readings, in parallel:**
+   - **Reproduction agent** (LLM + Python). Its only tool, `run_python`, runs in an isolated process with no
+     network: it loads the data, recomputes, and compares (`REPORTED x | REPRODUCED y | MATCH`). Every step is saved
+     as `repro/step_NN.py` plus its output and becomes citable evidence. When its checks are done it replies DONE;
+     the review is then requested in one call whose JSON schema is enforced by the API.
+   - **Error hunt.** Two short calls with a different prompt (numbers; wording) that only proof-read the paper
+     against a checklist: the same quantity with different values, totals, estimate/CI/P, a number contradicting
+     its own sentence or units, data vs text, causal or overstated language, sentences that contradict each other.
+     They run **at the same time** as the agent, so they add no waiting time.
+5. **Citation verifier**, with one repair round that also asks for citations for findings that arrived without any.
+6. **Second referee.** Re-reads each problem using only its verified citations: confirms it, lowers its severity,
+   or drops it (not shown / duplicate). This is the main defence against false positives.
+7. **Deterministic calibration.**
+   - A verdict without evidence becomes *Cannot be assessed*.
+   - The recommendation cannot contradict the findings: a major problem forces at least *Minor revision*, a
+     critical one at least *Major revision*.
+   - A claim with a serious documented problem cannot stay *Supported*.
+   - **Rubric labels.** Every claim gets one of the three labels the judges use: **Verified**, **Contradicted** or
+     **Cannot be assessed**, derived deterministically from our four-level verdict. *Partially supported* becomes
+     **Contradicted** only when something directly contradicts the claim (evidence marked as contradicting it, a
+     failed reproduction of it, or a critical problem tied to it); otherwise **Verified**, with the caveat written
+     out. The finer verdict stays in the dossier.
+8. **Dossier** with the seven required sections, in Markdown and JSON, and a **collection summary**:
+   deterministic overlaps (file hashes, cohorts, repository accession IDs) plus a synthesis with verified citations.
+
+## Results viewer
+
+Every run also writes `index.html`, an offline viewer. Clicking any citation opens the evidence itself: the PDF
+page with the passage highlighted, the table rows with the cited cell, or the reproduction script with the line
+marked. A judge can check any finding in seconds.
+
+## Design decisions
+
+* **Python instead of "reasoning" about numbers**: LLMs make arithmetic mistakes; code does not.
+* **One command** (`python run_review.py --collection ... --out ...`), no manual steps. With `--check`, judges can
+  confirm in about 20 s, without a key, that the system reads every file of their collection.
+* **Low cost and time.** One cheap model (Claude Haiku 5.5) for every stage; medium thinking for the final review,
+  low for intermediate steps. All papers run in parallel; the paper prefix is prompt-cached, and each Excel sheet is
+  parsed once per run and shared with the reproduction scripts (identical values).
+* **Swappable provider.** Claude by default; Gemini as an alternative with a fallback chain; a local Ollama model
+  for offline testing. Each stage can use another model (`--hunt-model`, `--verify-model`).
+* **Any scientific field**: PDF, CSV/Excel, Stata, SPSS, Parquet, R data, Word, code and ZIP; the sandbox has
+  SciPy, statsmodels, scikit-learn and lifelines to redo regressions, ROC curves and survival analyses.
+* **There is always a dossier**: if anything fails, a fallback dossier is written (a missing dossier zeroes the
+  collection).
+
+## Results
+
+**Planted errors.** We built three sets by editing copies of the starter papers (redaction plus re-insertion, as
+an editor would). The final system detects:
+
+| Set | Error types | Detected |
+|---|---|---|
+| v1 (5 errors) | abstract numbers, CSV vs legend, CI vs P, "nearly all" with 5 of 16 | **5 / 5** |
+| v2 (8 errors, 4 papers) | the above plus P 0.11 → 0.011 and a denominator 812 → 182 | **8 / 8**, all graded major |
+| v3 (8 hard errors, no automatic lead) | causal language, wrong category, an age contradicting "younger", units (months for years), "significant" with P = 0.37, a sentence contradicting the next one | **8 / 8**, all major |
+
+**Each Claude model as the main model** (v3, every stage on that model, same code version):
+
+| Model | v3 detected | Wall-clock | Per paper | Cost |
+|---|---|---|---|---|
+| Haiku 5.5 (default) | **8 / 8** | 134 s | 102–126 s | **$0.22** |
+| Sonnet 5.5 | 8 / 8 | **94 s** | 42–81 s | $2.88 |
+| Opus 5.5 | 8 / 8 | 185 s | 73–166 s | $6.51 |
+
+All three detect everything, so Haiku stays the default: 13× cheaper than Sonnet and 30× cheaper than Opus.
+Sonnet is faster only because it writes about 4× fewer output tokens.
+
+**Model search.** We tried Claude Haiku, Sonnet and Opus; Gemini flash-lite, flash and hydrogen; Gemma 4; and local
+models through Ollama. The main lesson: **a second, independent reading is worth more than a bigger model.** Haiku
+alone found 7/8 on v3; Haiku plus a parallel Haiku error hunt finds 8/8 for about $0.01 more per paper; Sonnet as
+hunter and verifier cost 6× more and found 7/8, because its stricter verifier discarded a real error.
+
+**Starter collection (5 papers): 180 s and $0.197 in total, about $0.04 per paper** in the documented run; later
+runs with the fully parallel pipeline took 132–167 s and $0.12–0.19. 343 citations verified and 0 rejected in the
+dossiers. Highlights, all with verified verbatim locations:
+
+* **Strittmatter 1993:** the reported Z = 2.44 (P = 0.014) cannot be reproduced. The paper's own means and standard
+  errors give Z ≈ 5.1, and the Table 1 counts give Z ≈ 7.1. Graded critical and confirmed by the second referee.
+* **Cohen 2018 (CancerSEEK):** the text says 47% of the 805 cancers had two mutations; counting the supplied
+  Table S2 gives about 27%.
+* **Mathys 2019:** the authors' correction (swapped columns) is flagged, and the gene counts do not reproduce
+  exactly.
+* **Meigs 2008:** the Fig. 1B counts and the Table 3 C statistics were reproduced from the CSV files.
+* **Collection:** no file, cohort or accession ID is shared between papers, so no shared data or false conflicts are
+  reported.
+
+**Known limits** (measured on our saved runs):
+
+* **Labels vs detection.** Every planted error is *detected* as a documented problem, but only the errors the review
+  ties to a claim change that claim's label: 5 of 8 on v3 with Haiku (6 of 8 with Opus). The error hunt runs before
+  the claims exist, so its findings are not always linked to a claim.
+* **Recommendations discriminate weakly.** Across 43 reviews of the unmodified papers and 98 of planted copies, the
+  model recommends *Major revision* for 86% and 96% respectively, and finds about four "major" problems per paper in
+  both groups (most of them real issues of the published papers). The rubric labels separate the groups much better:
+  a primary claim is *Contradicted* in 52% of original reviews vs 94% of planted ones.
+* Our planted errors are our own design; errors of other kinds may be detected less often.
+
+## Documented failures
+
+**A planted error was found but mis-weighted.** We changed the Meigs abstract C statistic from 0.581 to 0.681. The
+system found it and cited the abstract, Table 3 and the CSV, but graded it *minor* and left the claim *Supported
+(High)*, although that number overstates the paper's reported improvement threefold. The cause: the prompt did not
+tie the severity of a numeric inconsistency to what the number supports. We fixed it with two explicit rules and a
+deterministic calibration of the recommendation: a major problem forces at least *Minor revision*, and a critical
+problem or an unsupported primary claim at least *Major revision*.
+
+**A cheap model lost its own evidence.** In one run Haiku returned Parsons's evidence with no citations at all. The
+system did the safe thing — no verifiable location, no verdict — so all 8 claims fell to *Cannot be assessed*, and
+the dossier lost its evidence check. The repair round now also asks for citations for every finding without one.
+
+**Our first label rule over-called.** When we moved to the rubric's three labels, the first rule turned every
+partially supported claim with a major problem attached into *Contradicted*. On the unmodified papers that labelled
+"IDH1 mutations are associated with younger age" *Contradicted* because of a survival-analysis denominator problem
+that has nothing to do with age: the model links problems to claims loosely. The final rule requires a direct
+contradiction; the planted errors tied to a claim (H1, H3, H4, H5, H6) still come out *Contradicted* with Haiku and
+Opus.
+
+There was also an operational failure: the free Gemini quota (about 20 requests per model per day) stopped the first
+full run. We added a fallback chain of models, then moved to Claude Haiku, which does not have that limit.
+
+## Models, providers and costs
+
+* Provider: Anthropic API via `anthropic` 2.17.0. Environment variable: `ANTHROPIC_API_KEY`.
+* Model: **`claude-haiku-5-5`** for every stage. Medium effort for the final review and the error hunt, low for
+  extraction and intermediate steps. At most 8 Python executions per paper.
+* Starter collection: **180 s** wall-clock for the 5 papers in parallel in the documented run (88–154 s per paper);
+  later runs 132–167 s.
+* Cost: **$0.197 per collection, $0.039 per paper** at list prices in the documented run; later runs $0.12–0.19.
+* Alternatives: Google Gemini (`gemini-4-hydrogen`, about $0.60 per paper at list price); a local Ollama model for
+  offline testing only.
+* No web search or external retrieval. The sandbox has no network.

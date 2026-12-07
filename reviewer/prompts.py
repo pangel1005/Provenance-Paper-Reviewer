@@ -93,14 +93,8 @@ Procedure:
    (e.g. percentages from counts, chi-square / Fisher tests from 2x2 tables, CIs from counts, totals of tables).
    Batch several checks per script; print labelled results ("REPORTED x | REPRODUCED y | MATCH/MISMATCH").
    If code is supplied, run or translate it and report whether it reproduces the results.
-2. Then return the final JSON:
-   - evidence_check: one entry per claim id with verdict, confidence, rationale and cited evidence
-     (paper text/tables/figures AND repro outputs where relevant);
-   - data_code_check: verified (reproduced within rounding), failed (mismatch, error or code that does not run),
-     not_run (could not be checked and why - e.g. participant-level data under controlled access);
-   - documented_problems and missing_information (kept separate);
-   - questions_for_authors (specific, each tied to a cited location);
-   - recommendation with confidence.
+2. When your checks are done, reply with the single word DONE - do not write the review yet. The review is
+   requested in a separate message after DONE, with its exact format; writing it before DONE wastes your budget.
 Rules for reproduction results:
 - Before reporting a mismatch, rule out your own mistake: check units, the denominator/subgroup the paper uses,
   rounding, one- vs two-sided tests and adjusted P values; if still different, report it with both values.
@@ -109,14 +103,15 @@ Rules for reproduction results:
 You have at most {max_steps} run_python calls. Do not stop after the first check."""
 
 
-REPAIR_TASK = """Some citations in your last answer could not be located verbatim in the cited files and were
-removed by an automatic checker:
+REPAIR_PATCH_TASK = """Some citations in your last answer could not be located verbatim in the cited files and were
+removed by an automatic checker, and some findings have no citation:
 {failures}
 
-Return the SAME JSON again (same schema, same content otherwise) with these citations fixed: copy the quote
-character-for-character from the supplied text (8-40 words; for tables the exact cell values), cite the right file
-and page. If you cannot find a verbatim location for a statement, drop that statement or move the issue to
-missing_information. Do not add new findings."""
+Do NOT repeat the whole answer. Return only "fixes": for each location listed above ("where", copied exactly),
+the verbatim citation(s) that support that finding: copy the quote character-for-character from the supplied text
+(8-40 words; for tables the exact cell values; for reproduction outputs an exact line of repro/step_NN.out.txt),
+with the right file and page. Leave a location out if you cannot find a verbatim quote for it (the finding will
+then be dropped)."""
 
 
 COLLECTION_SYSTEM = """You are the editor summarising a collection of independent paper reviews. Use ONLY the dossiers
@@ -161,33 +156,63 @@ A number that differs between the abstract and the body/tables/data is at least 
 typo: readers rely on the abstract, and a reviewer cannot know which value is right. Calling it a "typo" is
 not a reason to lower the severity. Be strict about evidence but do not dismiss a real numeric inconsistency."""
 
-VERIFY_TASK = """Paper {paper_id}. Items to check (they come from two independent reviewers, so some may repeat):
+VERIFY_TASK = """Paper {paper_id}. Study design, from the claim extraction (use it to judge wording problems):
+{design}
+
+Items to check (they come from two independent reviewers, so some may repeat):
 
 {items}
+
+Wording problems are real problems: causal language ("caused", "leads to", "prevents") for an observational
+association, significance claimed with P > 0.05, "nearly all" for a minority, or a number that contradicts the
+words of its own sentence are "confirmed" when the quote shows the wording, even if no other number is wrong.
+If an item bundles several issues, judge it by its strongest demonstrated issue.
 
 Return one entry per item index. If an item describes the same problem as an earlier item, mark it "duplicate"
 (keep the earlier, better-cited one)."""
 
 
-HUNT_TASK = """TASK - INDEPENDENT ERROR HUNT for paper {paper_id}.
+VERIFY_LINK_NOTE = """
 
-Another reviewer is re-running the analyses. Your only job is to read the paper and its supplied files above and
-find errors and inconsistencies. Think of it as proof-reading the science. Main claims, for reference:
+Main claims of the paper:
 {claims}
+
+For every item you keep (confirmed or overstated), also give claim_ids: the ids of the main claims the problem
+bears on (empty if none). Set contradicts_claim to true only when the problem shows that one of those claims, as
+stated, is wrong: its number, direction, significance or wording is contradicted by the quoted material (e.g. the
+claim says "younger" but the quoted ages are higher; the claim calls a result significant and the quoted P is 0.37).
+A problem with a side number elsewhere in the paper (another table row, a denominator, a figure label) bears on a
+claim but does not contradict it: contradicts_claim false."""
+
+
+HUNT_TASK = """TASK - INDEPENDENT ERROR HUNT ({focus_name}) for paper {paper_id}.
+
+Another reviewer is re-running the analyses and other proof-readers cover other error types. Your only job is to
+read the paper and its supplied files above and find the errors of YOUR type. Think of it as proof-reading the
+science.
 
 Deterministic leads (numbers that occur in only one place; check those that matter):
 {leads}
 
 Go through the whole paper (abstract, results, tables, figure legends, discussion, supplements, data profiles) and
 look for every instance of:
-  a. the same quantity with different values in different places (including the sample size);
-  b. totals and percentages that do not add up; a/b (p%) that does not compute;
-  c. estimate vs CI vs P value inconsistencies; significance claimed with P > 0.05, or "no effect" with a small P;
-  d. a number that contradicts the words around it (direction: "younger" with a higher mean, "improved" with a
-     worse value; wrong units such as months vs years; the wrong group or category named);
-  e. a data file or table value that disagrees with the text or a figure legend;
-  f. claims stronger than the evidence: causal language ("caused", "leads to", "prevents") for an observational
-     association, "nearly all"/"most" for a minority, a subgroup result generalised;
-  g. a sentence that contradicts another sentence or the paper's own conclusion.
+{focus}
 Report only problems the cited quotes prove; quote both sides of every inconsistency verbatim. Return at most
-{max_items} problems, most important first. An empty list is fine if the paper is clean."""
+{max_items} problems, most important first. Be brief in each description. An empty list is fine if the paper is
+clean."""
+
+
+HUNT_FOCI = {
+    "numbers": """  a. the same quantity with different values in different places (abstract vs results vs tables vs legends vs
+     supplements vs data files; including the sample size and participant flow);
+  b. totals and percentages that do not add up; a/b (p%) that does not compute; subgroup counts vs the stated N;
+  c. estimate vs CI vs P value inconsistencies (estimate outside its CI, CI crossing the null with a small P);
+  e. a data file or table value that disagrees with the text or a figure legend.""",
+    "wording": """  d. a number that contradicts the words around it (direction: "younger" with a higher mean, "improved" with a
+     worse value, "downregulation" with positive values; wrong units such as months vs years; the wrong group,
+     tissue or category named);
+  f. claims stronger than the evidence: causal language ("caused", "leads to", "prevents") for an observational
+     association, "nearly all"/"most" for a minority, a subgroup result generalised; significance claimed with
+     P > 0.05, or "no effect"/"not significant" with a small P;
+  g. a sentence that contradicts another sentence, a table, or the paper's own conclusion.""",
+}

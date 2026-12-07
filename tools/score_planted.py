@@ -65,9 +65,10 @@ def score(out: Path, key: list) -> dict:
                      if not mentions(x["problem"] + " " + " ".join(c.get("quote", "") for c in x.get("citations", [])), nums)]
         run = d.get("run", {})
         u = run.get("usage", {})
-        verdicts = {}
+        verdicts = {}  # rubric label (finer verdict)
         for ev in d.get("review", {}).get("evidence_check", []):
-            verdicts[ev.get("verdict")] = verdicts.get(ev.get("verdict"), 0) + 1
+            k = f"{ev.get('label', '?')} ({ev.get('verdict')})"
+            verdicts[k] = verdicts.get(k, 0) + 1
         res["papers"][p] = {"problems": len(probs), "major_or_critical": len(serious), "unmatched_major": unmatched,
                             "citations_kept": run.get("citations_verified", 0), "citations_rejected": run.get("citations_rejected", 0),
                             "seconds": run.get("seconds"), "calls": u.get("calls"), "input_tokens": u.get("input_tokens"),

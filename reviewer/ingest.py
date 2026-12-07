@@ -46,16 +46,6 @@ class PdfDoc:
     lines: list[PdfLine] = field(default_factory=list)
     captions: list[dict] = field(default_factory=list)  # {label, page, text}
 
-    def section_at(self, page: int, char_hint: str | None = None) -> str:
-        """Return the detected section for a page (first line match on that page if hint given)."""
-        cands = [ln for ln in self.lines if ln.page == page]
-        if char_hint:
-            h = norm(char_hint)[:40]
-            for ln in cands:
-                if h and h[:25] in norm(ln.text):
-                    return ln.section
-        return cands[0].section if cands else ""
-
 
 @dataclass
 class DataFile:
@@ -375,8 +365,10 @@ def _load_paper(folder: Path, head_rows: int = 12, search_cap: int = 6_000_000) 
 
 
 def discover_papers(collection: Path) -> list[Path]:
-    """A paper = a sub-folder that contains at least one PDF. Falls back to loose PDFs."""
+    """A paper = a sub-folder that contains at least one PDF; a folder with a PDF at its top level is itself one paper."""
     collection = collection.resolve()
+    if any(p.is_file() and p.suffix.lower() == ".pdf" for p in collection.iterdir()):
+        return [collection]  # a single paper folder was given (its PDF is at the top level)
     folders = sorted(p for p in collection.iterdir() if p.is_dir() and any(p.rglob("*.pdf")))
     return folders
 

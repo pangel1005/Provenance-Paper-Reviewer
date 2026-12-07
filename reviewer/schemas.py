@@ -108,3 +108,51 @@ VERIFY = _obj({"items": {"type": "array", "items": _obj({
     "verdict": {"type": "string", "enum": ["confirmed", "overstated", "not_shown", "duplicate"]},
     "severity": {"type": "string", "enum": ["critical", "major", "minor"]},
     "reason": S})}})
+
+# the same, also linking each problem to the claims it bears on (--link-claims)
+VERIFY_LINKED = _obj({"items": {"type": "array", "items": _obj({
+    "index": I,
+    "verdict": {"type": "string", "enum": ["confirmed", "overstated", "not_shown", "duplicate"]},
+    "severity": {"type": "string", "enum": ["critical", "major", "minor"]},
+    "claim_ids": {"type": "array", "items": S, "description": "ids of the main claims this problem bears on"},
+    "contradicts_claim": {"type": "boolean", "description": "true only if the problem shows that a listed claim, "
+                          "as stated, is wrong"},
+    "reason": S})}})
+
+
+REPAIR_PATCH = _obj({"fixes": {"type": "array", "items": _obj({
+    "where": {"type": "string", "description": "The location exactly as listed in the request, e.g. 'documented_problems[3]'."},
+    "citations": CITES})}})
+
+
+# ---------------------------------------------------------------- compact form for the API
+# The expanded REVIEW schema compiles to a grammar that is "too large" for constrained decoding on Haiku; with the
+# repeated sub-objects defined once and referenced, it compiles, so the API guarantees valid JSON.
+_SHARED = {"Citation": CITATION, "CheckItem": CHECK_ITEM, "Problem": PROBLEM}
+
+
+def for_api(schema: dict) -> dict:
+    """The same schema with repeated sub-objects moved to $defs and referenced with $ref."""
+    import json
+    canon = {json.dumps(v, sort_keys=True): k for k, v in _SHARED.items()}
+
+    def rep(x, top=False):
+        if isinstance(x, dict):
+            if not top and json.dumps(x, sort_keys=True) in canon:
+                return {"$ref": f"#/$defs/{canon[json.dumps(x, sort_keys=True)]}"}
+            return {k: rep(v) for k, v in x.items()}
+        if isinstance(x, list):
+            return [rep(v) for v in x]
+        return x
+
+    out = rep(schema, top=True)
+    used = {k for k in _SHARED if f'"#/$defs/{k}"' in json.dumps(out)}
+    if not used:
+        return schema
+    defs = {k: rep(v, top=True) for k, v in _SHARED.items()}
+    # a definition may itself reference another (Problem -> Citation)
+    need = set(used)
+    for k in list(used):
+        need |= {d for d in _SHARED if f'"#/$defs/{d}"' in json.dumps(defs[k])}
+    out["$defs"] = {k: defs[k] for k in sorted(need)}
+    return out

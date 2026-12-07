@@ -249,9 +249,8 @@ main h4{font-size:14px;margin:16px 0 6px}
 .meta{color:var(--muted);font-size:13px}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin:10px 0}
 .badge{display:inline-block;font-size:12px;font-weight:600;padding:1px 8px;border-radius:999px;white-space:nowrap}
-.v-Supported{color:var(--sup);background:var(--sup-bg)}
-.v-Partially{color:var(--par);background:var(--par-bg)}
-.v-Not{color:var(--not);background:var(--not-bg)}
+.v-Verified{color:var(--sup);background:var(--sup-bg)}
+.v-Contradicted{color:var(--not);background:var(--not-bg)}
 .v-Cannot{color:var(--na);background:var(--na-bg)}
 .sev-critical{color:#fff;background:var(--not)}
 .sev-major{color:var(--not);background:var(--not-bg)}
@@ -312,7 +311,11 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const CITES = [];  // index -> citation object
 const vclass = v => "v-" + String(v || "").split(" ")[0];
-const badge = v => `<span class="badge ${vclass(v)}">${esc(v)}</span>`;
+const RUBRIC = {"Supported": "Verified", "Not supported": "Contradicted", "Cannot be assessed": "Cannot be assessed"};
+const label = e => (e && (e.label || RUBRIC[e.verdict] || e.verdict)) || "";  // rubric label (pipeline.assign_rubric_labels)
+const badge = e => { const l = label(e) || "—", v = (e && e.verdict) || "";
+  return `<span class="badge ${vclass(l)}" title="${esc(e && e.label_basis || "")}">${esc(l)}</span>` +
+         (v && RUBRIC[v] !== l ? ` <span class="meta">(detail: ${esc(v)})</span>` : ""); };
 const sev = s => `<span class="badge sev-${esc(s)}">${esc(s)}</span>`;
 
 function key(c){ return `${c.paper_id||""}|${c.source||""}|${c.page||0}|${c.quote||""}`; }
@@ -333,14 +336,14 @@ function citeList(cs, showPid){
 }
 function counts(d){
   const ev = (d.review || {}).evidence_check || [];
-  const n = v => ev.filter(e => e.verdict === v).length;
-  return {S:n("Supported"), P:n("Partially supported"), N:n("Not supported"), C:n("Cannot be assessed"), T:ev.length};
+  const n = v => ev.filter(e => label(e) === v).length;
+  return {V:n("Verified"), X:n("Contradicted"), C:n("Cannot be assessed"), T:ev.length};
 }
 function verdictBar(d){
   const c = counts(d); if (!c.T) return "";
   const seg = (n, col) => n ? `<span style="width:${100*n/c.T}%;background:${col}"></span>` : "";
-  return `<div class="bar" title="Supported ${c.S} · Partial ${c.P} · Not supported ${c.N} · Cannot assess ${c.C}">` +
-    seg(c.S,"var(--sup)") + seg(c.P,"#e0a100") + seg(c.N,"var(--not)") + seg(c.C,"#b8bec8") + `</div>`;
+  return `<div class="bar" title="Verified ${c.V} · Contradicted ${c.X} · Cannot be assessed ${c.C}">` +
+    seg(c.V,"var(--sup)") + seg(c.X,"var(--not)") + seg(c.C,"#b8bec8") + `</div>`;
 }
 
 function renderNav(active){
@@ -358,11 +361,11 @@ function renderNav(active){
 function renderSummary(){
   const S = (D.collection || {}).summary || {};
   let h = `<h2>Collection summary</h2><div class="meta">${esc(D.collection_name)}</div>`;
-  h += `<h3>Papers</h3><table class="grid"><tr><th>Paper</th><th>Recommendation</th><th>Verdicts</th><th class="num">S / P / N / C</th><th class="num">Problems</th><th class="num">Citations</th></tr>`;
+  h += `<h3>Papers</h3><table class="grid"><tr><th>Paper</th><th>Recommendation</th><th>Labels</th><th class="num">Verified / Contradicted / Cannot</th><th class="num">Problems</th><th class="num">Citations</th></tr>`;
   for (const d of D.dossiers){
     const r = (d.review||{}).recommendation || {}, c = counts(d), run = d.run || {};
     h += `<tr><td><a href="#" data-go="${esc(d.paper_id)}">${esc(d.paper_id)}</a></td><td><span class="rec" style="font-size:13px">${esc(r.decision||"")}</span> <span class="meta">(${esc(r.confidence||"")})</span></td>` +
-         `<td>${verdictBar(d)}</td><td class="num">${c.S} / ${c.P} / ${c.N} / ${c.C}</td><td class="num">${((d.review||{}).documented_problems||[]).length}</td>` +
+         `<td>${verdictBar(d)}</td><td class="num">${c.V} / ${c.X} / ${c.C}</td><td class="num">${((d.review||{}).documented_problems||[]).length}</td>` +
          `<td class="num">${run.citations_verified ?? ""} ✓ ${run.citations_rejected ? "/ " + run.citations_rejected + " ✗" : ""}</td></tr>`;
   }
   h += `</table>`;
@@ -396,7 +399,7 @@ function renderPaper(d){
   h += `<h3>2. Main claims and 3. Evidence check</h3>`;
   for (const c of (d.claims||[])){
     const e = ev[c.id] || {};
-    h += `<div class="card"><div><b>${esc(c.id)}</b> <span class="pill">${esc(c.importance)}</span> ${badge(e.verdict||"—")} <span class="meta">${esc(e.confidence||"")} confidence</span></div>` +
+    h += `<div class="card"><div><b>${esc(c.id)}</b> <span class="pill">${esc(c.importance)}</span> ${badge(e)} <span class="meta">${esc(e.confidence||"")} confidence</span></div>` +
          `<div style="margin:6px 0">${esc(c.statement)}</div><div class="meta">Reported: ${esc(c.reported_numbers)}</div>${citeList(c.citations)}`;
     if (e.rationale) h += `<h4>Assessment</h4><div>${esc(e.rationale)}</div>`;
     for (const x of (e.evidence||[])) h += `<div style="margin-top:8px"><span class="pill">${esc(x.effect)}</span> ${esc(x.finding)}</div>${citeList(x.citations)}`;

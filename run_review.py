@@ -3,8 +3,9 @@
 
     python run_review.py --collection path/to/collection --out outputs
 
-Provider/model: --provider anthropic (default, needs ANTHROPIC_API_KEY; model claude-haiku-5-5) or
---provider gemini (needs GEMINI_API_KEY; model gemini-4-hydrogen). With only one key set, that provider is used.
+Provider/model: --provider anthropic (default, needs ANTHROPIC_API_KEY; model claude-haiku-5-5),
+--provider gemini (needs GEMINI_API_KEY; model gemini-4-hydrogen) or --provider local (a model served by Ollama
+on this machine, no key; for offline testing - much slower and weaker). With only one key set, that provider is used.
 """
 from __future__ import annotations
 
@@ -23,10 +24,11 @@ if hasattr(sys.stdout, "reconfigure"):
 from reviewer.collection import summarise_collection
 from reviewer.ingest import discover_papers
 from reviewer.llm import Usage
-from reviewer.pipeline import refinalize_dossier, review_paper
+from reviewer.pipeline import refinalize_dossier, review_paper, write_fallback_dossier
 from reviewer.render import render_collection
 
-DEFAULT_MODELS = {"anthropic": "claude-haiku-5-5", "gemini": "gemini-4-hydrogen"}
+DEFAULT_MODELS = {"anthropic": "claude-haiku-5-5", "gemini": "gemini-4-hydrogen", "local": "qwen3.5:4b"}
+LOCAL_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434")  # Ollama speaks the Messages API
 _print_lock = threading.Lock()
 
 
@@ -80,43 +82,76 @@ def log(msg: str):
         print(time.strftime("%H:%M:%S"), msg, flush=True)
 
 
-def main():
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--collection", required=True, help="Folder with one sub-folder per paper")
-    ap.add_argument("--out", default="outputs", help="Output folder")
-    ap.add_argument("--provider", choices=["gemini", "anthropic"], default=os.environ.get("REVIEW_PROVIDER") or _default_provider(),
-                    help="default: anthropic if ANTHROPIC_API_KEY is set, else gemini if GEMINI_API_KEY (or GOOGLE_API_KEY) is set")
-    ap.add_argument("--model", default=os.environ.get("REVIEW_MODEL"))
-    ap.add_argument("--effort", default="medium", help="thinking effort for claim extraction and the final review: low|medium|high")
-    ap.add_argument("--step-effort", default="low",
-                    help="thinking effort for the intermediate tool-calling steps (writing the next script); default low")
-    ap.add_argument("--extract-effort", default=None,
-                    help="thinking effort for claim extraction (default: same as --effort)")
-    ap.add_argument("--hunt-model", default="same",
-                    help="model for the independent error hunt that runs in parallel with the reproduction agent; its "
-                         "findings are merged, de-duplicated and verified. 'same' (default) = --model, 'off' = disabled")
-    ap.add_argument("--hunt-effort", default="medium", help="thinking effort of the error hunt")
-    ap.add_argument("--verify-model", default=None,
-                    help="model for the independent second-referee check of documented problems (default: --model)")
-    ap.add_argument("--collection-model", default=None, help="model for the collection summary (default: --model)")
-    ap.add_argument("--workers", type=int, default=int(os.environ.get("REVIEW_WORKERS", 0)),
-                    help="papers reviewed in parallel (default: all papers, at most 8)")
-    ap.add_argument("--max-steps", type=int, default=8, help="max python executions per paper")
-    ap.add_argument("--step-timeout", type=int, default=180)
-    ap.add_argument("--papers", nargs="*", help="only these paper folder names (default: all)")
-    ap.add_argument("--fallbacks", nargs="*", default=None,
-                    help="Gemini models to fall back to when a model's quota is exhausted (default: built-in chain; "
-                         "pass --fallbacks with no names to disable)")
-    ap.add_argument("--resume", action="store_true",
-                    help="re-use dossiers already in --out (no model calls for them); review only the missing or failed ones")
-    ap.add_argument("--no-verify", action="store_true",
-                    help="skip the independent second-referee pass over documented problems (saves one call per paper)")
-    ap.add_argument("--check", action="store_true",
-                    help="no API key needed: read every paper and data file, run the numeric checks, report problems, exit")
-    ap.add_argument("--price-in", type=float, help="$/M input tokens override (cost estimate)")
-    ap.add_argument("--price-out", type=float, help="$/M output tokens override (cost estimate)")
-    args = ap.parse_args()
+PRESETS = {
+    # all three Claude models: Haiku does the heavy lifting (extraction, reproduction agent, numeric error hunt),
+    # Sonnet reads for wording problems, Opus is the second referee and writes the collection summary
+    "max": {"hunt_model": "numbers=claude-haiku-5-5,wording=claude-sonnet-5-5", "verify_model": "claude-opus-5-5",
+            "collection_model": "claude-opus-5-5"},
+}
 
+
+def build_parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    io = ap.add_argument_group("input / output")
+    io.add_argument("--collection", required=True,
+                    help="folder with one sub-folder per paper, or a single paper folder (with its PDF at the top level)")
+    io.add_argument("--out", default="outputs", help="output folder")
+    io.add_argument("--papers", nargs="*", help="only these paper folder names (default: all)")
+    io.add_argument("--resume", action="store_true",
+                    help="re-use dossiers already in --out (no model calls for them); review only the missing or failed ones")
+    io.add_argument("--check", action="store_true",
+                    help="no API key needed: read every paper and data file, run the numeric checks, report problems, exit")
+
+    m = ap.add_argument_group("models")
+    m.add_argument("--provider", choices=["anthropic", "gemini", "local"], default=os.environ.get("REVIEW_PROVIDER") or _default_provider(),
+                   help="default: anthropic if ANTHROPIC_API_KEY is set, else gemini if GEMINI_API_KEY (or GOOGLE_API_KEY) "
+                        "is set. 'local': an Ollama model at $OLLAMA_URL (default http://localhost:11434), no key; "
+                        "give it a context of at least 32k tokens (OLLAMA_CONTEXT_LENGTH=32768 on the server)")
+    m.add_argument("--model", default=os.environ.get("REVIEW_MODEL"), help="main model (default: claude-haiku-5-5)")
+    m.add_argument("--preset", choices=sorted(PRESETS), help="'max': Haiku + Sonnet (wording hunt) + Opus (second "
+                   "referee, collection summary); about 5x the cost of the default")
+    m.add_argument("--hunt-model", default="same",
+                   help="model of the independent error hunt: 'same' (default) = --model, 'off' = disabled, "
+                        "'numbers=MODEL,wording=MODEL' = a model per hunt call")
+    m.add_argument("--verify-model", default=None, help="model of the second-referee check (default: --model)")
+    m.add_argument("--collection-model", default=None, help="model of the collection summary (default: --model)")
+    m.add_argument("--fallbacks", nargs="*", default=None,
+                   help="fallback models when a model is unavailable (default: built-in; no names = disabled)")
+
+    e = ap.add_argument_group("thinking effort (low | medium | high)")
+    e.add_argument("--effort", default="medium", help="final review answer")
+    e.add_argument("--step-effort", default="low", help="intermediate tool steps (writing the next script)")
+    e.add_argument("--extract-effort", default="low", help="claim extraction")
+    e.add_argument("--hunt-effort", default="medium", help="error hunt")
+    e.add_argument("--collection-effort", default="low", help="collection summary")
+
+    lim = ap.add_argument_group("limits")
+    lim.add_argument("--workers", type=int, default=int(os.environ.get("REVIEW_WORKERS", 0)),
+                     help="papers reviewed in parallel (default: all papers, at most 8)")
+    lim.add_argument("--max-steps", type=int, default=8, help="max python executions per paper")
+    lim.add_argument("--step-timeout", type=int, default=180, help="seconds per python execution")
+    lim.add_argument("--hunt-items", type=int, default=8, help="max problems per error-hunt call")
+    lim.add_argument("--no-verify", action="store_true", help="skip the second-referee pass (one call per paper)")
+    lim.add_argument("--link-claims", action="store_true",
+                     help="the second referee also ties each problem to the claims it bears on, so error-hunt findings "
+                          "can change a claim's label (not yet benchmarked; off by default)")
+    lim.add_argument("--price-in", type=float, help="$/M input tokens override (cost estimate)")
+    lim.add_argument("--price-out", type=float, help="$/M output tokens override (cost estimate)")
+    return ap
+
+
+def stage_config(args, model: str) -> dict:
+    """Per-paper settings for reviewer.pipeline.review_paper."""
+    hunt = None if args.hunt_model == "off" else (model if args.hunt_model == "same" else args.hunt_model)
+    return {"max_steps": args.max_steps, "step_timeout": args.step_timeout, "verify": not args.no_verify,
+            "extract_effort": args.extract_effort, "hunt_model": hunt, "hunt_effort": args.hunt_effort,
+            "hunt_items": args.hunt_items, "verify_model": args.verify_model, "link_claims": args.link_claims}
+
+
+def main():
+    args = build_parser().parse_args()
+    for k, v in PRESETS.get(args.preset, {}).items():
+        setattr(args, k, v)
     collection = Path(args.collection).resolve()
     out_root = Path(args.out).resolve()
     out_root.mkdir(parents=True, exist_ok=True)
@@ -128,10 +163,12 @@ def main():
     if args.check:
         sys.exit(preflight(folders))
     model = args.model or DEFAULT_MODELS[args.provider]
-    key_vars = {"gemini": ("GEMINI_API_KEY", "GOOGLE_API_KEY"), "anthropic": ("ANTHROPIC_API_KEY",)}[args.provider]
-    if not any(os.environ.get(k) for k in key_vars):
+    key_vars = {"gemini": ("GEMINI_API_KEY", "GOOGLE_API_KEY"), "anthropic": ("ANTHROPIC_API_KEY",),
+                "local": ()}[args.provider]
+    if key_vars and not any(os.environ.get(k) for k in key_vars):
         sys.exit(f"No API key: set {' or '.join(key_vars)} (provider {args.provider}, model {model}).")
-    workers = args.workers if args.workers > 0 else min(len(folders), 8)
+    # one local GPU serves one paper at a time; the API serves all papers at once
+    workers = args.workers if args.workers > 0 else (1 if args.provider == "local" else min(len(folders), 8))
 
     def make_llm(model_override=None, usage=None):
         """One client per paper/stage. model_override selects a stage-specific model (cascade); usage is shared so
@@ -146,12 +183,14 @@ def main():
             return Gemini(model=m, effort=args.effort, step_effort=args.step_effort, usage=usage, log=log, price=price,
                           fallbacks=args.fallbacks)
         from reviewer.llm import Claude
+        if args.provider == "local":
+            return Claude(model=m, effort=args.effort, step_effort=args.step_effort, usage=usage, log=log,
+                          use_fallbacks=False, base_url=LOCAL_URL, api_key="ollama", strict_output=False,
+                          max_tokens=16000, timeout=3600)
         return Claude(model=m, effort=args.effort, step_effort=args.step_effort, usage=usage, log=log,
                       use_fallbacks=args.fallbacks is None or bool(args.fallbacks))
 
-    cfg = {"max_steps": args.max_steps, "step_timeout": args.step_timeout, "verify": not args.no_verify,
-           "extract_effort": args.extract_effort,
-           "hunt_model": None if args.hunt_model == "off" else (model if args.hunt_model == "same" else args.hunt_model), "hunt_effort": args.hunt_effort, "verify_model": args.verify_model}
+    cfg = stage_config(args, model)
     log(f"Reviewing {len(folders)} paper(s) from {collection} with {args.provider}:{model}, {workers} in parallel")
     t0 = time.time()
     dossiers = {}
@@ -168,7 +207,8 @@ def main():
             try:
                 dossiers[f.name] = fut.result()
             except Exception as e:  # review_paper already writes a fallback dossier; this is a last resort
-                log(f"[{f.name}] fatal: {e}")
+                log(f"[{f.name}] fatal: {type(e).__name__}: {e}; writing a fallback dossier")
+                dossiers[f.name] = write_fallback_dossier(f, out_root, f"{type(e).__name__}: {e}")
     ordered = [dossiers[f.name] for f in folders if f.name in dossiers]
     missing = [f.name for f in folders if f.name not in dossiers]
     if missing:
@@ -176,7 +216,7 @@ def main():
 
     log("Collection summary")
     cl = make_llm(args.collection_model)
-    summary, overlaps, caudit = summarise_collection(ordered, collection, cl, log)
+    summary, overlaps, caudit = summarise_collection(ordered, collection, cl, log, effort=args.collection_effort)
     total_cost = sum(d.get("run", {}).get("usage", {}).get("cost_usd", 0) for d in ordered) + cl.usage.cost_usd
     models_used: dict = {}
     for u in [d.get("run", {}).get("models_used") or {} for d in ordered] + [getattr(cl, "models_used", {}) or {}]:
