@@ -37,6 +37,42 @@ def _default_provider() -> str:
     return "gemini"
 
 
+def preflight(folders) -> int:
+    """Offline check of a collection: what the reviewer can read in each paper folder. Returns an exit code."""
+    from reviewer.checks import run_text_checks
+    from reviewer.ingest import load_paper
+    bad = 0
+    t0 = time.time()
+    for f in folders:
+        try:
+            b = load_paper(f)
+        except Exception as e:
+            bad += 1
+            log(f"[{f.name}] CANNOT READ: {type(e).__name__}: {e}")
+            continue
+        pdfs = b.all_pdfs()
+        pages = sum(len(d.pages) for d in pdfs)
+        chars = sum(len(p) for d in pdfs for p in d.pages)
+        kinds: dict = {}
+        for x in b.data_files:
+            kinds[x.kind] = kinds.get(x.kind, 0) + 1
+        warn = []
+        if not b.main_pdf:
+            warn.append("no main PDF")
+        elif pages and chars / pages < 300:
+            warn.append(f"very little text per page ({chars // max(pages, 1)} chars): scanned PDF? citations will be hard to verify")
+        unparsed = [x.rel_path for x in b.data_files if x.kind == "other" and not x.rel_path.lower().endswith(".zip")]
+        if unparsed:
+            warn.append(f"not parsed (still available to the sandbox): {', '.join(unparsed[:5])}")
+        hits = run_text_checks(b)
+        log(f"[{b.paper_id}] main={b.main_pdf.rel_path if b.main_pdf else '-'} | {len(pdfs)} PDF(s), {pages} pages, "
+            f"{chars:,} chars | files {kinds or 'none'} | numeric-check flags {len(hits)}"
+            + (f" | WARNING: {'; '.join(warn)}" if warn else ""))
+        bad += bool(not b.main_pdf)
+    log(f"Checked {len(folders)} paper folder(s) in {time.time() - t0:.1f} s: {'OK' if not bad else f'{bad} problem(s)'}")
+    return 1 if bad else 0
+
+
 def log(msg: str):
     with _print_lock:
         print(time.strftime("%H:%M:%S"), msg, flush=True)
@@ -49,10 +85,12 @@ def main():
     ap.add_argument("--provider", choices=["gemini", "anthropic"], default=os.environ.get("REVIEW_PROVIDER") or _default_provider(),
                     help="default: gemini if GEMINI_API_KEY (or GOOGLE_API_KEY) is set, else anthropic if ANTHROPIC_API_KEY is set")
     ap.add_argument("--model", default=os.environ.get("REVIEW_MODEL"))
-    ap.add_argument("--effort", default="high", help="thinking effort: low|medium|high")
+    ap.add_argument("--effort", default="high", help="thinking effort for claim extraction and the final review: low|medium|high")
+    ap.add_argument("--step-effort", default="medium",
+                    help="thinking effort for the intermediate tool-calling steps (writing the next script); default medium")
     ap.add_argument("--workers", type=int, default=int(os.environ.get("REVIEW_WORKERS", 0)),
                     help="papers reviewed in parallel (default: all papers, at most 8)")
-    ap.add_argument("--max-steps", type=int, default=14, help="max python executions per paper")
+    ap.add_argument("--max-steps", type=int, default=12, help="max python executions per paper")
     ap.add_argument("--step-timeout", type=int, default=180)
     ap.add_argument("--papers", nargs="*", help="only these paper folder names (default: all)")
     ap.add_argument("--fallbacks", nargs="*", default=None,
@@ -60,6 +98,8 @@ def main():
                          "pass --fallbacks with no names to disable)")
     ap.add_argument("--resume", action="store_true",
                     help="re-use dossiers already in --out (no model calls for them); review only the missing or failed ones")
+    ap.add_argument("--check", action="store_true",
+                    help="no API key needed: read every paper and data file, run the numeric checks, report problems, exit")
     ap.add_argument("--price-in", type=float, help="$/M input tokens override (cost estimate)")
     ap.add_argument("--price-out", type=float, help="$/M output tokens override (cost estimate)")
     args = ap.parse_args()
@@ -72,6 +112,8 @@ def main():
         folders = [f for f in folders if f.name in set(args.papers)]
     if not folders:
         sys.exit(f"No paper folders with a PDF found in {collection}")
+    if args.check:
+        sys.exit(preflight(folders))
     model = args.model or DEFAULT_MODELS[args.provider]
     key_vars = {"gemini": ("GEMINI_API_KEY", "GOOGLE_API_KEY"), "anthropic": ("ANTHROPIC_API_KEY",)}[args.provider]
     if not any(os.environ.get(k) for k in key_vars):
@@ -84,7 +126,8 @@ def main():
             price = None
             if args.price_in is not None and args.price_out is not None:
                 price = (args.price_in, args.price_out, args.price_in / 10)
-            return Gemini(model=model, effort=args.effort, usage=Usage(), log=log, price=price, fallbacks=args.fallbacks)
+            return Gemini(model=model, effort=args.effort, step_effort=args.step_effort, usage=Usage(), log=log, price=price,
+                          fallbacks=args.fallbacks)
         from reviewer.llm import Claude
         return Claude(model=model, effort=args.effort, usage=Usage(), log=log)
 

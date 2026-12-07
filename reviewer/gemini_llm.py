@@ -59,7 +59,8 @@ def _sanitize_for_switch(contents: list) -> list:
 
 class Gemini:
     def __init__(self, model: str = "gemini-4-hydrogen", effort: str = "high", usage: Usage | None = None,
-                 max_tokens: int = 65536, log=None, price=None, fallbacks: list | None = None, **_):
+                 max_tokens: int = 65536, log=None, price=None, fallbacks: list | None = None,
+                 step_effort: str | None = None, **_):
         key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
         if not key:
             raise LLMError("GEMINI_API_KEY is not set")
@@ -69,6 +70,7 @@ class Gemini:
         self.current = None
         self.models_used: dict = {}
         self.effort = effort
+        self.step_effort = step_effort or effort
         self.usage = usage or Usage()
         self.max_tokens = max_tokens
         self.log = log or (lambda *a, **k: None)
@@ -237,7 +239,8 @@ class Gemini:
         while True:
             if steps >= max_steps:
                 break
-            resp = self._generate(contents, self._config(system, None, tools=tools, tool_mode="AUTO"), stage)
+            # tool-calling steps (write the next script) use step_effort; the final review uses the full effort
+            resp = self._generate(contents, self._config(system, None, tools=tools, tool_mode="AUTO", effort=self.step_effort), stage)
             content = resp.candidates[0].content
             if content is None or not content.parts:
                 nudges += 1

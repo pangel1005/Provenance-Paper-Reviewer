@@ -17,6 +17,8 @@ python run_review.py --collection path/to/collection --out outputs
 | **Model** | `gemini-4-hydrogen` on the Google Gemini API, thinking level `high`. With only `ANTHROPIC_API_KEY` set, the provider switches automatically to `claude-opus-5-5`. |
 | **Install** | `pip install -r requirements.txt` (Python ≥ 3.10) |
 | **Run** | `python run_review.py --collection <folder with one sub-folder per paper> --out <output folder>` |
+| **Check without a key** | `python run_review.py --collection <folder> --check` reads every paper and data file, runs the numeric checks and reports anything it cannot read (about 20 s for the starter collection) |
+| **Docker (optional)** | `docker build -t paper-reviewer .` then `docker run --rm -e GEMINI_API_KEY -v <collection>:/data:ro -v <out>:/out paper-reviewer` |
 | **Results** | `<out>/<paper_id>/dossier.md` (one per paper), `<out>/collection_summary.md`, `<out>/run_report.json` (time, tokens, cost), and **`<out>/index.html`**, an offline viewer where every citation opens the cited PDF page with the passage highlighted, the cited table cell or the reproduction-script line |
 
 Papers from any field are accepted in the starter folder layout. The system reads PDF, CSV/TSV, Excel, ODS, Stata,
@@ -58,7 +60,7 @@ all dossiers ──► 8. Overlap detection (hashes, cohorts, accession IDs) + c
 | 3. Claim extraction | `reviewer/pipeline.py`, `prompts.EXTRACT_TASK` | One structured-output call: ≤150-word summary, design/sample, 4–8 main claims with reported numbers, which supplied files can test each claim, what any correction/erratum changes. |
 | 4. Reproduction agent | `reviewer/gemini_llm.py` / `llm.py`, `reviewer/sandbox.py` | Tool loop with a single tool, `run_python`. The model loads the data files, recomputes counts, percentages, CIs, tests, model metrics…; prints `REPORTED x / REPRODUCED y / MATCH`. Each call is saved as `repro/step_NN.py` + `step_NN.out.txt`, runs in an isolated process (`python -I`, timeout, no network, no API keys in its environment). When no data are supplied it still recomputes what the printed numbers allow (e.g. tests from 2×2 tables). It then writes the review as JSON. |
 | 5. Citation verifier | `reviewer/locate.py` | For PDFs: normalised (ligatures, dashes, hyphenation, case, whitespace) exact search, then 12-char shingle coverage ≥ 75 % on one page; page and section are rewritten from the match; figure/table labels not present in the document are flagged. For tables: the quoted value must be in a cell, or all quoted numbers (rounded to the quoted precision) and words must be on one row → `sheet 'Table S6', cell D45`. For code/outputs: exact line → `lines 12-14`. Failures are sent back to the model once to fix; the better version is kept. |
-| 6. Calibration | `pipeline._postprocess`, `pipeline.calibrate_recommendation` | A verdict left without verifiable evidence → *Cannot be assessed* (Low). Problems and data checks without a surviving citation are dropped. Every claim gets an evaluation. The recommendation cannot contradict the review's own findings: a critical problem or an unsupported primary claim → at least *Major revision*; a major problem, any unsupported claim or a failed reproduction → at least *Minor revision*; ≥ 1/3 of claims not assessable → confidence at most *Medium*. Every adjustment is written into the dossier. |
+| 6. Calibration | `pipeline._postprocess`, `pipeline.calibrate_recommendation` | A verdict left without verifiable evidence → *Cannot be assessed* (Low). Problems and data checks without a surviving citation are dropped. Every claim gets an evaluation. The recommendation cannot contradict the review's own findings: a critical problem or an unsupported primary claim → at least *Major revision*; a major problem, any unsupported claim or a failed reproduction → at least *Minor revision*; ≥ 1/3 of claims not assessable → confidence at most *Medium*. A claim cannot stay *Supported* when the review itself documents a major/critical problem with it or a failed reproduction of it (→ *Partially supported*). Every adjustment is written into the dossier. |
 | 7. Dossier | `reviewer/render.py` | Summary · Main claims · Evidence check (verdict + confidence + cited evidence) · Data and code check (verified / failed / not run) · Reporting gaps (documented problems **separate from** missing information) · Questions for the authors · Recommendation with confidence. Also `dossier.json`, `citation_audit.json` and `repro/`. |
 | 8. Collection | `reviewer/collection.py` | Deterministic overlaps (identical file hashes, shared cohort names, accession IDs — each with the page and sentence where every paper mentions it) + one synthesis call: conflicting findings, studies sharing data, common weaknesses, further evidence needed. Every item must carry citations, which are verified against each paper's own files; items left without a verified citation are dropped (and logged). |
 
@@ -90,8 +92,10 @@ Useful options:
 | `--model` | `gemini-4-hydrogen` / `claude-opus-5-5` | |
 | `--fallbacks m1 m2 …` | built-in chain | Gemini models used when a model's quota is exhausted |
 | `--workers` | all papers (max 8) | papers reviewed in parallel |
-| `--max-steps` | 14 | Python executions per paper |
+| `--max-steps` | 12 | Python executions per paper |
 | `--papers a b` | all | review a subset |
+| `--check` | off | offline pre-flight: what can be read in each paper folder; no API key, no model calls |
+| `--effort` / `--step-effort` | `high` / `medium` | thinking level for extraction + final review / for the intermediate script-writing steps |
 | `--resume` | off | re-use dossiers already in `--out`, review only missing/failed papers, rebuild the summary |
 | `--price-in/--price-out` | | $/M tokens for the cost estimate |
 
@@ -141,14 +145,14 @@ Outputs are not committed (they quote competition data); they are reproduced by 
 
 | Paper | Verdicts (S / P / N / C) | Documented problems | Reproduction (verified / failed / not run) | Recommendation | Citations kept / rejected |
 |---|---|---|---|---|---|
-| 01 Meigs 2008 | 4 / 0 / 0 / 3 | 1 major, 2 minor | 2 / 0 / 2 | Minor revision (Medium) | 39 / 0 |
+| 01 Meigs 2008 | 3 / 1 / 0 / 3 | 1 major, 2 minor | 2 / 0 / 2 | Minor revision (Medium) | 39 / 0 |
 | 02 Cohen 2018 | 6 / 1 / 0 / 0 | 1 minor | 1 / 1 / 0 | Minor revision (High) | 33 / 0 |
 | 03 Strittmatter 1993 | 3 / 1 / 0 / 2 | 1 major | 1 / 1 / 0 | Minor revision (Medium) | 23 / 0 |
 | 04 Parsons 2008 | 6 / 0 / 0 / 0 | none | 2 / 0 / 0 | Accept (High) | 18 / 0 |
 | 05 Mathys 2019 | 3 / 1 / 0 / 0 | 1 major | 1 / 1 / 0 | Minor revision (High) | 16 / 0 |
 
 S = Supported, P = Partially supported, N = Not supported, C = Cannot be assessed.
-**129 citations verified, 0 rejected** in the dossiers, plus 8 verified, 0 rejected in the collection summary.
+**129 citations verified, 0 rejected** in the dossiers, plus 6 verified, 0 rejected in the collection summary.
 
 Findings worth noting (all with verbatim, verified locations in the dossiers):
 
@@ -234,6 +238,9 @@ No web search, retrieval or other external tool was available to the model in an
 
 ## 8. Dependencies and credits
 
-PyMuPDF (AGPL-3.0 / commercial), pandas, NumPy, SciPy (BSD), openpyxl (MIT), xlrd (BSD), pyreadr (AGPL-3.0),
-google-genai (Apache-2.0), anthropic (MIT). No code or data was reused from other projects. The idea of
+This project is released under the MIT License (`LICENSE`).
+
+PyMuPDF (AGPL-3.0 / commercial), pandas, NumPy, SciPy, statsmodels, scikit-learn (BSD), lifelines (MIT),
+openpyxl (MIT), xlrd (BSD), pyreadr (AGPL-3.0), pyreadstat, pyarrow, google-genai (Apache-2.0), anthropic (MIT).
+All are OSI-approved licenses that allow commercial use. No code or data was reused from other projects. The idea of
 recomputing P values from reported test statistics follows *statcheck* (Nuijten et al.).

@@ -1,0 +1,14 @@
+.venv
+.git
+.claude
+outputs
+outputs_*.log
+__pycache__
+*.pdf
+*.xlsx
+*.xls
+*.rda
+data
+*api*key*
+api gemini.txt
+.env

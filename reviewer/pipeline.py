@@ -98,6 +98,23 @@ def calibrate_recommendation(claims: list, review: dict, log_notes: list) -> dic
     probs = review.get("documented_problems", [])
     ev = review.get("evidence_check", [])
     primary = {c["id"] for c in claims if c.get("importance") == "primary"}
+    # claim level: a claim cannot stay "Supported" when the review itself documents a major/critical problem with it
+    # or a failed reproduction of it (the prompt's own rule, enforced)
+    flagged: dict = {}
+    for p in probs:
+        if p.get("severity") in ("major", "critical"):
+            for cid in p.get("claim_ids", []) or []:
+                flagged.setdefault(cid, f"a {p['severity']} documented problem")
+    for x in review.get("data_code_check", {}).get("failed", []) or []:
+        for cid in x.get("claim_ids", []) or []:
+            flagged.setdefault(cid, "a failed reproduction")
+    for e in ev:
+        if e.get("verdict") == "Supported" and e.get("claim_id") in flagged:
+            reason = flagged[e["claim_id"]]
+            e["verdict"] = "Partially supported"
+            e["rationale"] = (f"[Calibrated from 'Supported': the review documents {reason} affecting this claim.] "
+                              + e.get("rationale", ""))
+            log_notes.append(f"{e['claim_id']}: Supported -> Partially supported ({reason})")
     floor, why = 0, []
     if any(p.get("severity") == "critical" for p in probs):
         floor, why = max(floor, 2), why + ["a critical documented problem"]
