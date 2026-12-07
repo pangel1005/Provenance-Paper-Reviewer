@@ -275,6 +275,38 @@ def number_audit(b: PaperBundle, max_leads: int = 12) -> list[dict]:
     return abstract + data
 
 
+QUANT_RE = re.compile(r"\b(nearly all|almost all|virtually all|the vast majority|the majority|most|predominantly|"
+                      r"the large majority|consistently)\b", re.I)
+QUANT_MIN = {"nearly all": 0.8, "almost all": 0.8, "virtually all": 0.8, "the vast majority": 0.75,
+             "the large majority": 0.7, "the majority": 0.5, "most": 0.5, "predominantly": 0.5, "consistently": 0.8}
+COUNT_RE = re.compile(r"(?<![\d.])(\d{1,5})\s*(?:of|/|out of)\s*(?:the\s+)?(\d{1,5})(?![\d.])")
+
+
+def quantifier_leads(b: PaperBundle, max_leads: int = 8) -> list[dict]:
+    """'nearly all / most ...' followed in the same sentence by a count a of b whose fraction is too small for the word."""
+    out = []
+    for doc in b.all_pdfs():
+        for pno, raw in enumerate(doc.pages, start=1):
+            t = _clean(raw)
+            for sent in re.split(r"(?<=[.;])\s+(?=[A-Z(])", t):
+                q = QUANT_RE.search(sent)
+                if not q:
+                    continue
+                for m in COUNT_RE.finditer(sent, q.end()):  # only the first count after the quantifier
+                    a, n = int(m.group(1)), int(m.group(2))
+                    if n == 0 or a > n or m.start() - q.end() > 160:
+                        break
+                    need = QUANT_MIN[q.group(1).lower()]
+                    if a / n < need:
+                        s0 = max(0, q.start() - 40)
+                        quote = sent[s0: m.end() + 20].strip()
+                        out.append(_hit("quantifier_vs_count", doc.rel_path, pno, quote,
+                                        f"'{q.group(1)}' but the count in the same sentence is {a}/{n} "
+                                        f"({100 * a / n:.0f}%) - possible overstatement", "lead"))
+                    break
+    return out[:max_leads]
+
+
 def _term_location(b: PaperBundle, rx: str) -> dict | None:
     """Where a resource name is mentioned: prefer the body (page >= 2) over the title page/affiliations."""
     hits = []

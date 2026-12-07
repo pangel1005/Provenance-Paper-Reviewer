@@ -30,8 +30,9 @@ JUDGMENT RULES:
 - A claim whose supporting numbers are misreported anywhere (abstract, text, table, legend, data file) or cannot be
   reproduced is at most "Partially supported", even if the rest of the evidence is sound; say which number is wrong.
 - Severity of documented problems: "critical" = invalidates or reverses a main claim; "major" = a key number,
-  sample size, effect size, CI or P value is wrong/inconsistent (including in the abstract), an analysis cannot be
-  reproduced, or a claim is clearly overstated; "minor" = presentation issues that do not change any result.
+  sample size, effect size, CI or P value is wrong/inconsistent (including in the abstract - an apparent "typo" in
+  a reported number is still major), an analysis cannot be reproduced, or a claim is clearly overstated; "minor" =
+  presentation issues that do not change any number or result.
 - Distinguish DOCUMENTED PROBLEMS (something in the materials is wrong, inconsistent or unjustified; cite it) from
   MISSING INFORMATION (something needed is not reported; cite where it should be or where its absence matters).
 - Treat corrections/errata supplied with the paper as part of the record: check whether text, tables and figures
@@ -153,7 +154,10 @@ problem:
   rounding; the reviewer misread a table; the issue is a matter of taste).
 Severity: critical = invalidates or reverses a main claim; major = a key number, sample size, effect size, CI or P
 value is wrong/inconsistent (abstract included), an analysis cannot be reproduced, or a claim is clearly overstated;
-minor = presentation only. Be strict about evidence but do not dismiss a real numeric inconsistency."""
+minor = presentation only (wording, formatting, a label) - never a wrong number.
+A number that differs between the abstract and the body/tables/data is at least MAJOR even if it looks like a
+typo: readers rely on the abstract, and a reviewer cannot know which value is right. Calling it a "typo" is
+not a reason to lower the severity. Be strict about evidence but do not dismiss a real numeric inconsistency."""
 
 VERIFY_TASK = """Paper {paper_id}. Items to check:
 

@@ -9,7 +9,7 @@ import traceback
 from pathlib import Path
 
 from . import prompts, schemas
-from .checks import number_audit, run_text_checks, shared_resource_signals
+from .checks import number_audit, quantifier_leads, run_text_checks, shared_resource_signals
 from .ingest import bundle_for_prompt, load_paper
 from .locate import CitationResolver, verify_citations
 from .render import render_dossier
@@ -226,7 +226,7 @@ def review_paper(folder: Path, out_root: Path, make_llm, cfg: dict, log=print) -
         b = load_paper(folder)
         bundle_text = bundle_for_prompt(b, cfg.get("max_profile_chars", 60_000))
         auto = run_text_checks(b)
-        leads = number_audit(b)
+        leads = number_audit(b) + quantifier_leads(b)
         signals = shared_resource_signals(b)
         resolver = CitationResolver(b, repro)
         system = prompts.SYSTEM
