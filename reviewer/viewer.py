@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pymupdf
 
-from .formats import read_tables
+from .locate import _load_sheets
 from .locate import compact
 
 ZOOM = 1.6
@@ -42,17 +42,23 @@ def _safe(s: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "_", s)
 
 
+_TEXTPAGES: dict = {}
+
+
 def _quote_rects(page, quote: str) -> list:
     """Rectangles of the quoted passage on a PDF page (searched in 4-word chunks, tolerant of line breaks)."""
     words = [w for w in re.split(r"\s+", quote.replace("...", " ").strip()) if w]
     rects, seen = [], set()
     if not words:
         return rects
+    tp = _TEXTPAGES.get(id(page))
+    if tp is None:  # building a page's text layer is the slow part of search_for: do it once per page
+        tp = _TEXTPAGES[id(page)] = page.get_textpage()
     chunks = [" ".join(words[i:i + 4]) for i in range(0, len(words), 4)] if len(words) > 4 else [" ".join(words)]
     for ch in chunks:
         if len(ch) < 4:
             continue
-        for r in page.search_for(ch, quads=False):
+        for r in page.search_for(ch, quads=False, textpage=tp):
             k = (round(r.x0), round(r.y0))
             if k not in seen:
                 seen.add(k)
@@ -60,7 +66,7 @@ def _quote_rects(page, quote: str) -> list:
     if not rects:  # fall back to single distinctive words (e.g. numbers)
         for w in words:
             if len(w) >= 5 or re.search(r"\d", w):
-                rects += page.search_for(w, quads=False)[:2]
+                rects += page.search_for(w, quads=False, textpage=tp)[:2]
     W, H = page.rect.width, page.rect.height
     return [[round(r.x0 / W, 4), round(r.y0 / H, 4), round(r.width / W, 4), round(r.height / H, 4)] for r in rects[:60]]
 
@@ -90,7 +96,7 @@ def _col_index(letters: str) -> int:
 
 
 def _table_window(path: Path, locator: str, quote: str) -> dict:
-    sheets = read_tables(path)
+    sheets = _load_sheets(path)  # cached: big workbooks are cited many times
     m = re.search(r"sheet '([^']+)'", locator or "")
     name = m.group(1) if m and m.group(1) in sheets else next(iter(sheets))
     df = sheets[name].fillna("")
@@ -123,6 +129,7 @@ def _letters(i: int) -> str:
 
 
 def build_viewer(out_root: Path, collection_dir: Path, log=print) -> Path:
+    _TEXTPAGES.clear()  # keyed by id(page): valid only while this build holds its pages open
     out_root, collection_dir = Path(out_root), Path(collection_dir)
     assets = out_root / "viewer_assets"
     assets.mkdir(exist_ok=True)

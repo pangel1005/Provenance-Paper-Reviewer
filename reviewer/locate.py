@@ -93,10 +93,10 @@ class PdfIndex:
 
 # ------------------------------------------------------------ tables
 
-@lru_cache(maxsize=64)
-def _load_sheets(path: str):
-    from .formats import read_tables
-    return read_tables(path)
+def _load_sheets(path) -> dict:
+    """Parsed tables of a data file, cached per process (see formats.load_tables)."""
+    from .formats import load_tables
+    return load_tables(path)
 
 
 NUM_RE = re.compile(r"-?\d+(?:\.\d+)?(?:[eE]-?\d+)?")

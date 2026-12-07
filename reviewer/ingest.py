@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pymupdf
 
-from .formats import ARCHIVE_EXT, DOC_EXT, RDATA_EXT, TABLE_EXT, docx_text, read_tables, zip_listing
+from .formats import ARCHIVE_EXT, DOC_EXT, RDATA_EXT, TABLE_EXT, docx_text, load_tables, zip_listing
 
 PDF_EXT = {".pdf"}
 CODE_EXT = {".py", ".r", ".rmd", ".ipynb", ".m", ".jl", ".sh", ".do", ".sas", ".stan", ".c", ".cpp", ".java", ".js", ".ts", ".sql"}
@@ -273,7 +273,7 @@ def _excel_col(n: int) -> str:
 
 def profile_table(path: Path, rel: str, head_rows: int, search_cap: int) -> tuple[str, str]:
     parts, search = [], []
-    sheets = read_tables(path)
+    sheets = load_tables(path)
     for name, df in sheets.items():
         df = df.fillna("")
         parts.append(f"--- sheet '{name}': {df.shape[0]} rows x {df.shape[1]} cols "
@@ -307,7 +307,19 @@ def numbered(text: str, max_lines: int = 1500) -> str:
     return body
 
 
+_BUNDLES: dict = {}
+
+
 def load_paper(folder: Path, head_rows: int = 12, search_cap: int = 6_000_000) -> PaperBundle:
+    """Read a paper folder once per process; the review, the collection summary and the viewer share the bundle
+    (it is never modified after loading)."""
+    key = (str(Path(folder).resolve()), head_rows, search_cap)
+    if key not in _BUNDLES:
+        _BUNDLES[key] = _load_paper(Path(folder), head_rows, search_cap)
+    return _BUNDLES[key]
+
+
+def _load_paper(folder: Path, head_rows: int = 12, search_cap: int = 6_000_000) -> PaperBundle:
     folder = folder.resolve()
     pdfs = sorted(p for p in folder.rglob("*") if p.suffix.lower() in PDF_EXT)
     main = None

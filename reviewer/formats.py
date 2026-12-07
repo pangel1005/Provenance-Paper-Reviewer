@@ -30,6 +30,12 @@ def _with_header_row(df):
     return pd.concat([head, body], ignore_index=True)
 
 
+def load_tables(path: str | Path) -> dict:
+    """read_tables, cached per process: ingest, citation checks, number audit and the viewer all read the same
+    workbooks, and a large one takes seconds to parse. Callers must not modify the returned DataFrames."""
+    return _load_tables_cached(str(Path(path).resolve()))
+
+
 def read_tables(path: str | Path) -> dict:
     import pandas as pd
     path = str(path)
@@ -103,3 +109,11 @@ def zip_listing(path: str | Path, max_items: int = 200) -> str:
     if len(infos) > max_items:
         lines.append(f"  ... ({len(infos) - max_items} more)")
     return "\n".join(lines)
+
+
+from functools import lru_cache  # noqa: E402
+
+
+@lru_cache(maxsize=64)
+def _load_tables_cached(path: str) -> dict:
+    return read_tables(path)
