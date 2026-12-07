@@ -92,9 +92,9 @@ def main():
                     help="thinking effort for the intermediate tool-calling steps (writing the next script); default low")
     ap.add_argument("--extract-effort", default=None,
                     help="thinking effort for claim extraction (default: same as --effort)")
-    ap.add_argument("--hunt-model", default=None,
-                    help="second model that hunts for errors independently, in parallel with the reproduction agent "
-                         "(e.g. claude-sonnet-5-5); its findings are merged and verified. Default: off")
+    ap.add_argument("--hunt-model", default="same",
+                    help="model for the independent error hunt that runs in parallel with the reproduction agent; its "
+                         "findings are merged, de-duplicated and verified. 'same' (default) = --model, 'off' = disabled")
     ap.add_argument("--hunt-effort", default="medium", help="thinking effort of the error hunt")
     ap.add_argument("--verify-model", default=None,
                     help="model for the independent second-referee check of documented problems (default: --model)")
@@ -151,7 +151,7 @@ def main():
 
     cfg = {"max_steps": args.max_steps, "step_timeout": args.step_timeout, "verify": not args.no_verify,
            "extract_effort": args.extract_effort,
-           "hunt_model": args.hunt_model, "hunt_effort": args.hunt_effort, "verify_model": args.verify_model}
+           "hunt_model": None if args.hunt_model == "off" else (model if args.hunt_model == "same" else args.hunt_model), "hunt_effort": args.hunt_effort, "verify_model": args.verify_model}
     log(f"Reviewing {len(folders)} paper(s) from {collection} with {args.provider}:{model}, {workers} in parallel")
     t0 = time.time()
     dossiers = {}
