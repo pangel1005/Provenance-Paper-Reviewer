@@ -9,7 +9,7 @@ import traceback
 from pathlib import Path
 
 from . import prompts, schemas
-from .checks import run_text_checks, shared_resource_signals
+from .checks import number_audit, run_text_checks, shared_resource_signals
 from .ingest import bundle_for_prompt, load_paper
 from .locate import CitationResolver, verify_citations
 from .render import render_dossier
@@ -85,6 +85,44 @@ def _postprocess(claims: list, review: dict, log_notes: list) -> dict:
 
 
 DECISION_ORDER = ["Accept", "Minor revision", "Major revision", "Reject"]
+
+
+def verify_problems(llm, paper_id: str, review: dict, log_notes: list, log=print) -> dict:
+    """Independent second referee: sees each documented problem with only its (already verified) quotes and
+    confirms it, lowers its severity, or rejects it. One small call; cuts false alarms and fixes severities."""
+    probs = review.get("documented_problems", [])
+    if not probs:
+        return review
+    lines = []
+    for i, p in enumerate(probs):
+        q = "\n".join(f"    [{c.get('source', '')} p.{c.get('page', 0)} {c.get('locator', '')}] \"{c.get('quote', '')}\""
+                      for c in p.get("citations", []))
+        lines.append(f"#{i} ({p.get('severity', '')}, {p.get('category', '')}) {p.get('problem', '')}\n{q}")
+    try:
+        out, _ = llm.structured(prompts.VERIFY_SYSTEM, [{"type": "text", "text": prompts.VERIFY_TASK.format(
+            paper_id=paper_id, items="\n\n".join(lines))}], schemas.VERIFY, "verify", effort="medium")
+    except Exception as e:  # the review stands as it is
+        log_notes.append(f"problem verification skipped ({type(e).__name__})")
+        return review
+    by_idx = {x.get("index"): x for x in out.get("items", []) if isinstance(x.get("index"), int)}
+    kept = []
+    for i, p in enumerate(probs):
+        v = by_idx.get(i)
+        if not v:
+            kept.append(p)
+            continue
+        if v.get("verdict") == "not_shown":
+            log_notes.append(f"problem dropped by verifier: {p.get('problem', '')[:90]} ({v.get('reason', '')[:120]})")
+            continue
+        new = v.get("severity")
+        if new in ("critical", "major", "minor") and new != p.get("severity"):
+            log_notes.append(f"problem severity {p.get('severity')} -> {new} by verifier: {p.get('problem', '')[:80]}")
+            p["severity"] = new
+        p["verification"] = {"verdict": v.get("verdict"), "reason": v.get("reason", "")}
+        kept.append(p)
+    review["documented_problems"] = kept
+    log(f"[{paper_id}] verifier: {len(kept)}/{len(probs)} problems kept")
+    return review
 
 
 def calibrate_recommendation(claims: list, review: dict, log_notes: list) -> dict:
@@ -188,6 +226,7 @@ def review_paper(folder: Path, out_root: Path, make_llm, cfg: dict, log=print) -
         b = load_paper(folder)
         bundle_text = bundle_for_prompt(b, cfg.get("max_profile_chars", 60_000))
         auto = run_text_checks(b)
+        leads = number_audit(b)
         signals = shared_resource_signals(b)
         resolver = CitationResolver(b, repro)
         system = prompts.SYSTEM
@@ -208,7 +247,10 @@ def review_paper(folder: Path, out_root: Path, make_llm, cfg: dict, log=print) -
         auto_txt = "\n".join(f"- {h['check']} ({h['severity']}): {h['detail']} | {h['citation']['source']} p.{h['citation']['page']}: "
                              f"\"{h['citation']['quote'][:200]}\"" for h in auto) or "- none flagged"
         files_txt = ", ".join(f"{f.rel_path} [{f.kind}]" for f in b.data_files) or "none"
-        task = prompts.REVIEW_TASK.format(paper_id=b.paper_id, claims=claims_txt, auto_checks=auto_txt, files=files_txt,
+        leads_txt = "\n".join(f"- {h['detail']} | cite: source={h['citation']['source']} page={h['citation']['page']}"
+                              f"{' locator=' + h['citation'].get('locator', '') if h['citation'].get('locator') else ''} "
+                              f"quote=\"{h['citation']['quote'][:160]}\"" for h in leads) or "- none"
+        task = prompts.REVIEW_TASK.format(paper_id=b.paper_id, claims=claims_txt, auto_checks=auto_txt, files=files_txt, leads=leads_txt,
                                           max_steps=cfg.get("max_steps", 14))
         log(f"[{b.paper_id}] stage 2: reproduction agent (<= {cfg.get('max_steps', 14)} python steps)")
         sb = Sandbox(folder, repro, b.paper_id, timeout=cfg.get("step_timeout", 180))
@@ -216,6 +258,8 @@ def review_paper(folder: Path, out_root: Path, make_llm, cfg: dict, log=print) -
                                    max_steps=cfg.get("max_steps", 14), trace=trace)
         review, _ = _verify_with_repair(llm, review, convo2, resolver, schemas.REVIEW, "review", system, audit, tools=True)
         review = _postprocess(claims, review, notes)
+        if cfg.get("verify", True):
+            review = verify_problems(llm, b.paper_id, review, notes, log)
         review = calibrate_recommendation(claims, review, notes)
 
         # automated checks are traceable by construction, but verify them like everything else
@@ -231,7 +275,8 @@ def review_paper(folder: Path, out_root: Path, make_llm, cfg: dict, log=print) -
                    "claims": claims, "corrections_or_errata": extract.get("corrections_or_errata", ""),
                    "review": review, "automated_checks": auto_verified, "shared_resource_signals": signals,
                    "files": [{"path": f.rel_path, "kind": f.kind, "sha256": f.sha256, "bytes": f.size} for f in b.data_files],
-                   "reproduction_steps": trace, "postprocessing_notes": notes}
+                   "reproduction_steps": trace, "postprocessing_notes": notes,
+                   "number_leads": leads}
     except Exception as e:
         err = f"{type(e).__name__}: {e}"
         log(f"[{folder.name}] ERROR: {err}")

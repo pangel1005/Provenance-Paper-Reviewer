@@ -83,7 +83,9 @@ def render_dossier(d: dict) -> str:
         L.append("- none documented\n")
     for p in sorted(probs, key=lambda p: ["critical", "major", "minor"].index(p.get("severity", "minor")) if p.get("severity") in ("critical", "major", "minor") else 3):
         ids = ", ".join(p.get("claim_ids", []))
-        L.append(f"- **[{p.get('severity', '')}] {p.get('category', '')}** {p['problem']}{f' (affects {ids})' if ids else ''}\n")
+        ver = (p.get("verification") or {}).get("verdict")
+        tag = {"confirmed": " *(confirmed by an independent second check)*", "overstated": " *(severity lowered by an independent second check)*"}.get(ver, "")
+        L.append(f"- **[{p.get('severity', '')}] {p.get('category', '')}** {p['problem']}{f' (affects {ids})' if ids else ''}{tag}\n")
         L.append(cites(p.get("citations", []), "    "))
     autos = d.get("automated_checks", [])
     if autos:

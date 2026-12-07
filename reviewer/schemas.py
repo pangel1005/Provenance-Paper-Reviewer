@@ -97,3 +97,10 @@ COLLECTION = _obj({
     "further_evidence_needed": {"type": "array", "items": _obj({"need": S, "paper_ids": {"type": "array", "items": S},
                                                                 "citations": COLL_CITES})},
 })
+
+
+VERIFY = _obj({"items": {"type": "array", "items": _obj({
+    "index": I,
+    "verdict": {"type": "string", "enum": ["confirmed", "overstated", "not_shown"]},
+    "severity": {"type": "string", "enum": ["critical", "major", "minor"]},
+    "reason": S})}})

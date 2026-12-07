@@ -64,7 +64,23 @@ Automated consistency checks already run on the text (regex + recomputation; ver
 they can misfire on garbled PDF text):
 {auto_checks}
 
+Cross-document number leads (deterministic; numbers that occur in only one place - planted or real errors are
+usually exactly this, but many leads are legitimate numbers stated once; check each one that matters):
+{leads}
+
 Supplied data/code files: {files}
+
+Error checklist - look for each type and list every instance you can verify (aim for many candidates, then keep
+only those the materials prove):
+  a. same quantity reported with different values (abstract vs results vs tables vs legends vs supplements vs data);
+  b. totals: subgroup counts that do not add up to the stated N, percentages that do not sum to ~100, flow numbers;
+  c. a/b (p%) that does not compute; means/SDs impossible for integer data with that n (GRIM);
+  d. effect estimate vs CI vs P value inconsistent (estimate outside CI, CI crossing the null with a small P,
+     P not matching the test statistic and df);
+  e. a data/code file that disagrees with the table or figure it is said to underlie;
+  f. claims stronger than the numbers ("nearly all" for a minority, causal language for association, a subgroup
+     result generalised, significance claimed with P > 0.05 or "no difference" with a small P);
+  g. corrections/errata that change a result the text still states.
 
 Procedure:
 1. Use the run_python tool to re-do the analyses step by step: load the supplied data files, recompute the
@@ -82,6 +98,11 @@ Procedure:
    - documented_problems and missing_information (kept separate);
    - questions_for_authors (specific, each tied to a cited location);
    - recommendation with confidence.
+Rules for reproduction results:
+- Before reporting a mismatch, rule out your own mistake: check units, the denominator/subgroup the paper uses,
+  rounding, one- vs two-sided tests and adjusted P values; if still different, report it with both values.
+- If you could not run a check (missing data, broken code, unclear definition), the claim is "Cannot be
+  assessed" for that part - never "Not supported" because of your own failed run.
 You have at most {max_steps} run_python calls. Do not stop after the first check."""
 
 
@@ -119,3 +140,23 @@ Detected shared-resource signals (deterministic):
 
 Dossiers:
 {dossiers}"""
+
+
+VERIFY_SYSTEM = """You are an independent second referee checking another reviewer's list of problems found in a paper.
+For each item you see only the reviewer's statement and the verbatim quotes it cites (already confirmed to exist in
+the paper, its data files, or reproduction-script outputs). Decide whether the quoted material demonstrates the
+problem:
+- "confirmed": the quotes show it (e.g. two places give different values for the same quantity; a reproduction
+  output differs from the reported number; the numbers contradict the wording);
+- "overstated": the problem is real but smaller than stated (give the lower severity);
+- "not_shown": the quotes do not show a problem (the values refer to different quantities, subgroups, units or
+  rounding; the reviewer misread a table; the issue is a matter of taste).
+Severity: critical = invalidates or reverses a main claim; major = a key number, sample size, effect size, CI or P
+value is wrong/inconsistent (abstract included), an analysis cannot be reproduced, or a claim is clearly overstated;
+minor = presentation only. Be strict about evidence but do not dismiss a real numeric inconsistency."""
+
+VERIFY_TASK = """Paper {paper_id}. Items to check:
+
+{items}
+
+Return one entry per item index."""

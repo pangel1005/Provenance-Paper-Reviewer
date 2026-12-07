@@ -98,6 +98,8 @@ def main():
                          "pass --fallbacks with no names to disable)")
     ap.add_argument("--resume", action="store_true",
                     help="re-use dossiers already in --out (no model calls for them); review only the missing or failed ones")
+    ap.add_argument("--no-verify", action="store_true",
+                    help="skip the independent second-referee pass over documented problems (saves one call per paper)")
     ap.add_argument("--check", action="store_true",
                     help="no API key needed: read every paper and data file, run the numeric checks, report problems, exit")
     ap.add_argument("--price-in", type=float, help="$/M input tokens override (cost estimate)")
@@ -131,7 +133,7 @@ def main():
         from reviewer.llm import Claude
         return Claude(model=model, effort=args.effort, usage=Usage(), log=log)
 
-    cfg = {"max_steps": args.max_steps, "step_timeout": args.step_timeout}
+    cfg = {"max_steps": args.max_steps, "step_timeout": args.step_timeout, "verify": not args.no_verify}
     log(f"Reviewing {len(folders)} paper(s) from {collection} with {args.provider}:{model}, {workers} in parallel")
     t0 = time.time()
     dossiers = {}

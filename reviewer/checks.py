@@ -163,6 +163,118 @@ def _hit(check: str, src: str, page: int, quote: str, detail: str, severity: str
             "citation": {"source": src, "page": page, "quote": quote.strip()[:300]}}
 
 
+# ---------------------------------------------------------------- cross-document number audit (leads, not verdicts)
+NUM_TOKEN = re.compile(r"(?<![\w.])(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)(\s*%)?(?![\w])")
+ABSTRACT_HEAD = re.compile(r"\b(abstr\s*act|summary)\b", re.I)
+
+
+NUM_LOOSE = re.compile(r"(?<![\d.])(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)(\s*%)?(?![\d])")  # OCR text: "in91age"
+
+
+def _num_forms(tok: str, pct: bool = False) -> set:
+    """Values of a token; a percentage also counts as its fraction (68.1 % ~ 0.681); 1,005 ~ 1005."""
+    try:
+        v = float(tok.replace(",", ""))
+    except ValueError:
+        return set()
+    return {round(v, 6), round(v / 100, 6)} if pct else {round(v, 6)}
+
+
+def _interesting(tok: str, pct: bool) -> bool:
+    t = tok.replace(",", "")
+    if "." in t:
+        return True
+    try:
+        v = int(t)
+    except ValueError:
+        return False
+    if 1900 <= v <= 2035:  # years
+        return False
+    return pct or v >= 10
+
+
+def _corpus_values(texts: list[str]) -> set:
+    vals = set()
+    for t in texts:
+        for m in NUM_LOOSE.finditer(t):
+            vals |= _num_forms(m.group(1), bool(m.group(2)))
+    return vals
+
+
+def number_audit(b: PaperBundle, max_leads: int = 12) -> list[dict]:
+    """Leads for the reviewer: numbers in the abstract that appear nowhere else in the paper or its files, and
+    values in small data tables that appear nowhere in the paper text. Planted errors are typically exactly this:
+    one number changed in one place. Many leads are legitimate (numbers only given once) - the model verifies."""
+    from .locate import _load_sheets as read_tables  # cached reader
+
+    leads: list[dict] = []
+    if not b.main_pdf or not b.main_pdf.pages:
+        return leads
+    p1 = _clean(b.main_pdf.pages[0])
+    m = ABSTRACT_HEAD.search(p1)
+    start = m.end() if m else 0
+    zone = p1[start:start + 2600]
+    rest_texts = [p1[:start] + p1[start + 2600:]] + [_clean(p) for p in b.main_pdf.pages[1:]]
+    rest_texts += [_clean(p) for d in b.other_pdfs for p in d.pages]
+    table_texts = []
+    for f in b.data_files:
+        try:
+            if f.kind in ("table", "rdata"):
+                for df in read_tables(str(b.root / f.rel_path)).values():
+                    if df.size <= 200_000:
+                        table_texts.append(" ".join(map(str, df.fillna("").values.ravel().tolist())))
+            elif f.searchable:
+                table_texts.append(f.searchable[:2_000_000])
+        except Exception:
+            continue
+    elsewhere = _corpus_values(rest_texts + table_texts)
+    seen = set()
+    for mm in NUM_TOKEN.finditer(zone):
+        tok, pct = mm.group(1), bool(mm.group(2))
+        if not _interesting(tok, pct) or tok in seen:
+            continue
+        seen.add(tok)
+        if not (_num_forms(tok, pct) & elsewhere):
+            a, z = max(0, mm.start() - 90), min(len(zone), mm.end() + 40)
+            quote = zone[a:z].split(" ", 1)[-1].rsplit(" ", 1)[0] if z - a > 40 else zone[a:z]
+            leads.append(_hit("abstract_number_unmatched", b.main_pdf.rel_path, 1, quote,
+                              f"the abstract value {tok}{'%' if pct else ''} appears nowhere else in the paper, "
+                              f"supplements or data files - check it against the body/tables", "lead"))
+    pdf_vals = _corpus_values([_clean(p) for d in b.all_pdfs() for p in d.pages])
+    for f in b.data_files:
+        if f.kind != "table" or len(leads) >= max_leads * 2:
+            continue
+        try:
+            sheets = read_tables(str(b.root / f.rel_path))
+        except Exception:
+            continue
+        for name, df in sheets.items():
+            if df.size > 400:
+                continue
+            df = df.fillna("")
+            for r in range(df.shape[0]):
+                for c in range(df.shape[1]):
+                    cell = str(df.iat[r, c]).strip()
+                    # model coefficients with many decimals are rarely printed in the paper: skip them
+                    if (not re.fullmatch(r"-?\d{1,6}(?:\.\d{1,3})?", cell)  # no IDs / long coefficients
+                            or not _interesting(cell.lstrip("-"), False)):
+                        continue
+                    if not (_num_forms(cell.lstrip("-")) & pdf_vals):
+                        col = ""
+                        i = c + 1
+                        while i:
+                            i, rem = divmod(i - 1, 26)
+                            col = chr(65 + rem) + col
+                        leads.append({"check": "data_value_not_in_paper", "severity": "lead",
+                                      "detail": f"{f.rel_path} sheet '{name}' cell {col}{r + 1} = {cell} does not appear in "
+                                                f"the paper text - check it against the matching table/figure",
+                                      "citation": {"source": f.rel_path, "page": 0, "locator": f"sheet '{name}', cell {col}{r + 1}",
+                                                   "quote": cell}})
+    abstract = [x for x in leads if x["check"] == "abstract_number_unmatched"][:max_leads]
+    data = [x for x in leads if x["check"] == "data_value_not_in_paper"][:max_leads]
+    return abstract + data
+
+
 def _term_location(b: PaperBundle, rx: str) -> dict | None:
     """Where a resource name is mentioned: prefer the body (page >= 2) over the title page/affiliations."""
     hits = []

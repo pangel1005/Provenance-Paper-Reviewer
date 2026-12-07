@@ -74,6 +74,23 @@ def test_recommendation_cannot_contradict_findings():
     assert len(notes) == 2
 
 
+def test_verifier_drops_and_regrades():
+    from reviewer.pipeline import verify_problems
+
+    class FakeLLM:
+        def structured(self, system, blocks, schema, stage, effort=None):
+            assert "#0" in blocks[0]["text"] and "#1" in blocks[0]["text"]
+            return {"items": [{"index": 0, "verdict": "confirmed", "severity": "major", "reason": "abstract vs table"},
+                              {"index": 1, "verdict": "not_shown", "severity": "minor", "reason": "different subgroup"}]}, None
+
+    cite = [{"source": "paper.pdf", "page": 1, "locator": "", "quote": "x"}]
+    review = {"documented_problems": [{"problem": "0.681 vs 0.581", "severity": "minor", "citations": cite},
+                                      {"problem": "n differs", "severity": "major", "citations": cite}]}
+    notes = []
+    verify_problems(FakeLLM(), "P1", review, notes, log=lambda *a: None)
+    assert [p["severity"] for p in review["documented_problems"]] == ["major"] and len(notes) == 2
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
