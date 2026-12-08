@@ -75,7 +75,9 @@ respaldan; color: Verificada, Contradicha o No evaluable) y, por paper, un *hori
 por página, hoja de datos o paso de reproducción. Cada bloque abre su fuente. La página mantiene un mismo molde
 para todos los papers: al pasar al siguiente (← →) los indicadores, bloques y secciones se ajustan en su lugar, de
 modo que dos papers se pueden comparar sección por sección. La página es un tablero con el gráfico en el centro: los
-papers y un mapa de calor de problemas por categoría a un lado, las cifras y las afirmaciones contradichas al otro. El
+papers y un mapa de calor de problemas por categoría a un lado, las cifras y las afirmaciones contradichas al otro. Bajo
+el gráfico, una línea de tiempo dibuja una barra por paper de la corrida. Los textos largos van plegados: cada
+problema y afirmación ocupa una línea que se abre con un clic o desde el gráfico. El
 visor está en español o en inglés (selector arriba), y una corrida con `--lang es` escribe los dossiers mismos en
 español (las citas quedan textuales). Cada cita es una etiqueta pequeña que muestra la frase al pasar el ratón, y el
 detalle secundario se abre a demanda. Para una demostración en vivo, `launcher.py` sirve la misma página con un botón

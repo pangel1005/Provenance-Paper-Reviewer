@@ -538,8 +538,8 @@ APP_CSS = r"""
   align-items:center;cursor:pointer;box-shadow:0 16px 30px -16px rgba(0,0,0,.7);transition:transform .2s var(--ease),opacity .2s}
 .lx-run:hover:not(:disabled){transform:translateY(-2px)} .lx-run:disabled{opacity:.35;cursor:default}
 .lx-run svg{width:14px;height:14px}
-#lx-new .pulse{width:8px;height:8px;border-radius:50%;background:#b9ccff;animation:lxpulse 1.6s infinite}
-@keyframes lxpulse{0%{box-shadow:0 0 0 0 rgba(185,204,255,.8)}70%,100%{box-shadow:0 0 0 9px rgba(185,204,255,0)}}
+#lx-new .pulse{width:8px;height:8px;border-radius:50%;background:var(--blue);animation:lxpulse 1.6s infinite}
+@keyframes lxpulse{0%{box-shadow:0 0 0 0 rgba(42,85,229,.55)}70%,100%{box-shadow:0 0 0 9px rgba(42,85,229,0)}}
 .lx-prog{container-type:inline-size}
 .lx-stop{border:0;background:var(--red-bg);color:var(--red);border-radius:999px;padding:8px 16px;font-weight:600;cursor:pointer}
 .lx-overall{height:6px;border-radius:3px;background:var(--grey-bg);margin:16px 0 4px;overflow:hidden}
@@ -708,7 +708,7 @@ let S = null, sel = new Set(), mode = "check", es = null, R = null, clock = null
 
 // ---- the page's own parts: the hero button, the sheet, the log card, the toast
 const newBtn = document.createElement("button");
-newBtn.className = "pbtn glass"; newBtn.id = "lx-new"; newBtn.dataset.lx = "new";
+newBtn.className = "pbtn"; newBtn.id = "lx-new"; newBtn.dataset.lx = "new";
 $("#acts").append(newBtn);
 document.body.insertAdjacentHTML("beforeend", `<div id="lx-scrim" data-lx="hide"></div><section id="lx-sheet" role="dialog" aria-modal="true" aria-labelledby="lx-title"></section><div id="lx-toast" role="status"></div>`);
 const sheet = $("#lx-sheet");
@@ -722,6 +722,9 @@ const sheetOpen = () => sheet.classList.contains("on");
 function paintNewBtn(){
   newBtn.innerHTML = busy() ? `<span class="pulse"></span>${esc(lt("liveBtn"))}` : `${PLUS}${esc(lt("newBtn"))}`;
 }
+// the run card under the chart gets its own "New review" button; the page was drawn before this script, so it is redrawn once
+window.JOURNEY_ACT = () => busy() ? "" : `<button class="pbtn dark sm" data-lx="new">${PLUS}${esc(lt("newBtn"))}</button>`;
+if (CURRENT === "summary" && !LIVE) fillAll([[$("#sideB"), journey(), 0]]);
 function openSheet(){ renderSheet(); sheet.classList.add("on"); $("#lx-scrim").classList.add("on"); setTimeout(() => { const b = $("#lx-run"); if (b && !b.disabled) b.focus(); }, 350); }
 function hideSheet(){ sheet.classList.remove("on"); $("#lx-scrim").classList.remove("on"); }
 let toastT = 0;

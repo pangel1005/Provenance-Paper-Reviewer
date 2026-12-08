@@ -67,7 +67,9 @@ per claim (height: verified quotes behind it; colour: Verified, Contradicted or 
 *evidence skyline* with one block per page, data sheet or reproduction step. Every block opens its source. The page
 keeps one layout for every paper: moving to the next one (← →) re-sets the readouts, blocks and sections in place, so
 two papers can be compared section by section. The page is laid out as a dashboard with the chart in the middle: the
-papers and a heatmap of problems by category on one side, the figures and the contradicted claims on the other. The
+papers and a heatmap of problems by category on one side, the figures and the contradicted claims on the other. Under
+the chart, a timeline draws one bar per paper of the run. Long texts are folded: each problem and claim is one line
+that opens on click or from the chart. The
 labels switch between Spanish and English, and a run with `--lang es` writes the dossiers themselves in Spanish
 (quotes stay verbatim). Citations are compact chips that show their quote on hover, and secondary detail opens on
 demand. For a live demonstration, `launcher.py` serves the same page with a New review button: each paper's stages
