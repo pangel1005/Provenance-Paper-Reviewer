@@ -128,6 +128,8 @@ def build_parser() -> argparse.ArgumentParser:
     io.add_argument("--papers", nargs="*", help="only these paper folder names (default: all)")
     io.add_argument("--resume", action="store_true",
                     help="re-use dossiers already in --out (no model calls for them); review only the missing or failed ones")
+    io.add_argument("--lang", choices=["en", "es"], default=os.environ.get("REVIEW_LANG") or "en",
+                    help="language the reviews are written in (default en); quotes stay verbatim, in the paper's language")
     io.add_argument("--check", action="store_true",
                     help="no API key needed: read every paper and data file, run the numeric checks, report problems, exit")
 
@@ -181,6 +183,8 @@ def main():
     args = build_parser().parse_args()
     for k, v in PRESETS.get(args.preset, {}).items():
         setattr(args, k, v)
+    from reviewer import prompts
+    prompts.set_language(args.lang)
     collection = Path(args.collection).resolve()
     out_root = Path(args.out).resolve()
     out_root.mkdir(parents=True, exist_ok=True)
@@ -262,7 +266,7 @@ def main():
         for m, n in u.items():
             models_used[m] = models_used.get(m, 0) + n
     run = {"seconds": round(time.time() - t0, 1), "cost_usd": round(total_cost, 4), "papers": len(ordered),
-           "model": f"{args.provider}:{model}", "models_used": models_used,
+           "model": f"{args.provider}:{model}", "models_used": models_used, "lang": args.lang,
            "paper_seconds_sum": round(sum(d.get("run", {}).get("seconds", 0) for d in ordered), 1),
            "reused_dossiers": sorted(set(dossiers) - {f.name for f in todo})}
     (out_root / "collection_summary.json").write_text(json.dumps({"summary": summary, "overlaps": overlaps, "run": run,

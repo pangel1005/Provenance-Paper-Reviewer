@@ -19,9 +19,9 @@ python run_review.py --collection path/to/collection --out outputs
 | **Install** | `pip install -r requirements.txt` (Python ≥ 3.10) |
 | **Run** | `python run_review.py --collection <folder with one sub-folder per paper> --out <output folder>` |
 | **Check without a key** | `python run_review.py --collection <folder> --check` reads every paper and data file, runs the numeric checks and reports anything it cannot read (about 20 s for the starter collection) |
-| **Demo launcher (optional)** | `python launcher.py` (Windows: double-click `Iniciar_demo.bat`) opens a local page, reachable only from this computer: pick the papers and the engine (Claude Haiku, a local Ollama model, or the free check), press Run, and every paper's stages (read, analyse, verify, dossier) advance live with the elapsed time and the cost; the viewer opens by itself when the run ends. It runs `run_review.py` unchanged. The key comes from `ANTHROPIC_API_KEY`, or from `--key-file <file>` read when a run starts and passed only to that run |
+| **Demo launcher (optional)** | `python launcher.py` (Windows: double-click `Iniciar_demo.bat`) opens one local page, reachable only from this computer: the viewer with the latest run and a **New review** button. Pick the papers and the engine (Claude Haiku, a local Ollama model, or the free check), press Run, and the same page shows the review as it happens: each paper's stages (read, analyse, verify, dossier) advance under the chart, the time and the cost tick, and each dossier joins the charts and the tabs the moment it is written. Earlier runs open in place. A run started from the Spanish page writes its dossiers in Spanish (`--lang es`). It runs `run_review.py` unchanged. The key comes from `ANTHROPIC_API_KEY`, or from `--key-file <file>` read when a run starts and passed only to that run |
 | **Docker (optional, tested)** | `docker build -t paper-reviewer .` then `docker run --rm -e ANTHROPIC_API_KEY -v <collection>:/data:ro -v <out>:/out paper-reviewer` |
-| **Results** | `<out>/<paper_id>/dossier.md` (one per paper), `<out>/collection_summary.md`, `<out>/run_report.json` (time, tokens, cost), and **`<out>/index.html`**, an offline viewer (one self-contained file, no network) where every citation opens the cited PDF page with the passage highlighted, the cited table cell or the reproduction-script line; its *claim landscape* draws every claim of the collection as a 3D block (height: verified quotes behind it; colour: its label), each paper's *evidence skyline* shows which pages, tables and scripts the quotes come from, and a honeycomb draws one hexagon per verified quote, coloured by source (paper, supplement, data, reproduction); every block and hexagon opens its source. The page is one fixed layout: switching paper (sidebar, arrows or the <kbd>←</kbd> <kbd>→</kbd> keys) keeps it in place and re-sets its readouts, 3D blocks and sections, which roll, grow and stretch to the new values. Its labels are in Spanish or English (switch at the top; the review text itself is the model's, in English); each citation is a small chip that shows its quote on hover, and secondary detail (a claim's evidence items, missing information, scripts) opens on demand |
+| **Results** | `<out>/<paper_id>/dossier.md` (one per paper), `<out>/collection_summary.md`, `<out>/run_report.json` (time, tokens, cost), and **`<out>/index.html`**, an offline viewer (one self-contained file, no network) where every citation opens the cited PDF page with the passage highlighted, the cited table cell or the reproduction-script line; its *claim landscape* draws every claim of the collection as a 3D block (height: verified quotes behind it; colour: its label), each paper's *evidence skyline* shows which pages, tables and scripts the quotes come from, and a honeycomb draws one hexagon per verified quote, coloured by source (paper, supplement, data, reproduction); every block and hexagon opens its source. The page is a dashboard with the chart in the middle: the papers and a heatmap of problems by category on the left, the figures (quotes, reproductions, time, cost) and the contradicted claims on the right, the editor's findings under the chart. It is one fixed layout: switching paper (tabs at the top, arrows or the <kbd>←</kbd> <kbd>→</kbd> keys) keeps it in place and re-sets its figures, 3D blocks and sections, which roll, grow and stretch to the new values. Its labels are in Spanish or English (switch at the top); the review text is in the language of the run (English by default, Spanish with `--lang es`); each citation is a small chip that shows its quote on hover, and secondary detail (a claim's evidence items, missing information, scripts) opens on demand |
 
 Papers from any field are accepted in the starter folder layout. The system reads PDF, CSV/TSV, Excel, ODS, Stata,
 SPSS, Parquet/Feather, R data, Word, JSON/text and code files, and ZIP archives (listed and opened in the sandbox).
@@ -114,6 +114,7 @@ Useful options:
 | `--max-steps` | 8 | Python executions per paper |
 | `--link-claims` | off | the second referee ties each problem to the claims it bears on (error-hunt findings can then change a claim's label); not yet benchmarked |
 | `--papers a b` | all | review a subset |
+| `--lang en\|es` | `en` (or `$REVIEW_LANG`) | language of the dossiers' text. `es` writes every free-text field (summary, problems, questions, rationale, collection summary) in Spanish; quotes stay verbatim in the language of the source, and file names, labels and schema values are unchanged |
 | `--check` | off | offline pre-flight: what can be read in each paper folder; no API key, no model calls |
 | `--effort` / `--step-effort` / `--extract-effort` / `--collection-effort` | `medium` / `low` / `low` / `low` | thinking level for the final review / for the intermediate script-writing steps / for claim extraction / for the collection summary |
 | `--resume` | off | re-use dossiers already in `--out`, review only missing/failed papers, rebuild the summary |
@@ -135,11 +136,14 @@ outputs/
 The viewer can be rebuilt for any finished run with `python -m reviewer.viewer --out <out> --collection <collection>`.
 Add `?lang=en` or `?lang=es` to its address to pick the language (the switch at the top remembers the choice).
 
-**Demo launcher.** `python launcher.py [--collection <folder>] [--key-file <file>] [--port 8770]` (standard library
-only) serves a page on `127.0.0.1` with one button that runs `run_review.py` on the papers ticked, streams its log,
-draws each paper's progress from it and opens the viewer when the run ends. Engines: Claude Haiku (needs the key),
-a local Ollama model (free, slow), or `--check` (free, no model). Each run gets its own folder,
-`outputs/demo_<date-time>`; finished runs are listed below the button and open in the same page.
+**Demo launcher.** `python launcher.py [--collection <folder>] [--key-file <file>] [--port 8770]` serves one page on
+`127.0.0.1`: the viewer, showing the latest run of the collection, with a **New review** button that runs
+`run_review.py` on the papers ticked. While it runs, the same page is the run: its log is streamed, each paper's
+four stages advance under the chart, the time and the cost tick, and each dossier is poured into the charts and the
+tabs as soon as it is written (the page's data is rebuilt from the run folder). Engines: Claude Haiku (needs the
+key), a local Ollama model (free, slow), or `--check` (free, no model). Each run gets its own folder,
+`outputs/demo_<date-time>`; earlier runs are listed in the New review panel and open in place. The language of the
+page is the language of the dossiers it starts (`--lang es` or `en`).
 
 Offline tests (no key, no data): `python tests/test_offline.py` (20 tests: citation resolver, numeric checks,
 calibration, second referee, JSON repair and schema conformance, patch repair, concurrent schema fallback,
@@ -150,7 +154,7 @@ Code layout:
 
 ```
 run_review.py            CLI: options, presets, papers in parallel, collection summary, run report, viewer
-launcher.py              local demo page: one button runs run_review.py, live progress, opens the viewer
+launcher.py              one local page: the viewer + a New review button that runs run_review.py and fills the page live
 reviewer/
   pipeline.py            one paper end to end: _prepare -> [_extract_claims | _start_hunts | _review_with_agent]
                          -> _merge_hunts -> verify_problems -> calibrate_recommendation -> _write_outputs

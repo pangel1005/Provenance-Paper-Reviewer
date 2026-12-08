@@ -96,6 +96,55 @@ def _at_path(obj, path: str):
     return obj
 
 
+# fixed sentences the pipeline itself writes into a dossier, in the language of the review (prompts.LANG)
+_ES = {
+    "The review produced no evaluation for this claim.": "La revisión no evaluó esta afirmación.",
+    "[Automatically downgraded: none of the cited evidence could be located verbatim in the supplied materials.] ":
+        "[Rebajada automáticamente: ninguna de las pruebas citadas se encontró literalmente en los materiales.] ",
+    "[Calibrated from 'Supported': the review documents {reason} affecting this claim.] ":
+        "[Ajustada desde «respaldada»: la revisión documenta {reason} que afecta a esta afirmación.] ",
+    "[Calibrated from '{cur}' to '{dec}' because the review documents {why}.] ":
+        "[Ajustada de «{cur}» a «{dec}» porque la revisión documenta {why}.] ",
+    "[Calibrated from '{cur}' to 'Minor revision': no critical problem, no contradicted primary claim and no failed "
+    "reproduction of a primary claim; the documented problems call for revision, not for a major one.] ":
+        "[Ajustada de «{cur}» a «Revisión menor»: no hay ningún problema crítico, ninguna afirmación principal "
+        "contradicha ni ninguna reproducción fallida de una afirmación principal; los problemas documentados piden "
+        "una revisión, no una revisión mayor.] ",
+    "a major documented problem": "un problema grave",
+    "a critical documented problem": "un problema crítico",
+    "a failed reproduction": "una reproducción fallida",
+    "a primary claim is not supported": "que una afirmación principal no está respaldada",
+    "a claim is not supported": "que una afirmación no está respaldada",
+    "a reproduction check failed": "que falló una comprobación de reproducción",
+    "supported by the cited evidence": "respaldada por las pruebas citadas",
+    "the evidence contradicts the claim": "las pruebas contradicen la afirmación",
+    "partly supported, but {against}": "respaldada en parte, pero {against}",
+    "cited evidence contradicts it": "una prueba citada la contradice",
+    "a reproduction of it failed": "falló su reproducción",
+    "the second referee found a problem that contradicts it": "el segundo revisor halló un problema que la contradice",
+    "core supported; a major documented problem limits it": "lo esencial está respaldado; un problema grave documentado la limita",
+    "core supported; part of the claim is overstated or not checkable":
+        "lo esencial está respaldado; una parte está exagerada o no se puede comprobar",
+    "the supplied materials do not allow a check": "los materiales aportados no permiten comprobarla",
+    "The automated review could not be completed for this paper.": "La revisión automática de este artículo no pudo completarse.",
+    "The automated evidence check failed for this paper; no verdict is given.":
+        "La comprobación automática de las pruebas falló en este artículo; no se da veredicto.",
+    "All data and code checks": "Todas las comprobaciones de datos y código",
+    "No reliable assessment could be produced automatically; a default, low-confidence recommendation is given and "
+    "should not be relied upon.": "No se pudo producir automáticamente una evaluación fiable; se da una recomendación "
+                                  "por defecto, de confianza baja, en la que no conviene apoyarse.",
+}
+_DEC_ES = {"Accept": "Aceptar", "Minor revision": "Revisión menor", "Major revision": "Revisión mayor", "Reject": "Rechazar"}
+
+
+def _t(text: str, **kw) -> str:
+    """A fixed sentence in the review's language; English stays byte-for-byte what it always was."""
+    if prompts.LANG == "es":
+        text = _ES.get(text, text)
+        kw = {k: _DEC_ES.get(v, v) if isinstance(v, str) else v for k, v in kw.items()}
+    return text.format(**kw) if kw else text
+
+
 def _postprocess(claims: list, review: dict, log_notes: list) -> dict:
     ids = [c["id"] for c in claims]
     ev = {e.get("claim_id"): e for e in review.get("evidence_check", [])}
@@ -104,13 +153,13 @@ def _postprocess(claims: list, review: dict, log_notes: list) -> dict:
         e = ev.get(cid)
         if e is None:
             e = {"claim_id": cid, "verdict": "Cannot be assessed", "confidence": "Low",
-                 "rationale": "The review produced no evaluation for this claim.", "evidence": []}
+                 "rationale": _t("The review produced no evaluation for this claim."), "evidence": []}
             log_notes.append(f"{cid}: no evaluation returned; set to Cannot be assessed")
         e["evidence"] = [x for x in e.get("evidence", []) if x.get("citations")]
         if not e["evidence"] and e.get("verdict") != "Cannot be assessed":
             log_notes.append(f"{cid}: verdict '{e.get('verdict')}' had no verifiable evidence; downgraded")
-            e["rationale"] = ("[Automatically downgraded: none of the cited evidence could be located verbatim in the "
-                              "supplied materials.] " + e.get("rationale", ""))
+            e["rationale"] = (_t("[Automatically downgraded: none of the cited evidence could be located verbatim in the "
+                                 "supplied materials.] ") + e.get("rationale", ""))
             e["verdict"], e["confidence"] = "Cannot be assessed", "Low"
         out_ev.append(e)
     review["evidence_check"] = out_ev
@@ -210,8 +259,8 @@ def calibrate_recommendation(claims: list, review: dict, log_notes: list) -> dic
         if e.get("verdict") == "Supported" and e.get("claim_id") in flagged:
             reason = flagged[e["claim_id"]]
             e["verdict"] = "Partially supported"
-            e["rationale"] = (f"[Calibrated from 'Supported': the review documents {reason} affecting this claim.] "
-                              + e.get("rationale", ""))
+            e["rationale"] = (_t("[Calibrated from 'Supported': the review documents {reason} affecting this claim.] ",
+                                 reason=_t(reason)) + e.get("rationale", ""))
             log_notes.append(f"{e['claim_id']}: Supported -> Partially supported ({reason})")
     floor, why = 0, []
     if any(p.get("severity") == "critical" for p in probs):
@@ -228,8 +277,8 @@ def calibrate_recommendation(claims: list, review: dict, log_notes: list) -> dic
     cur_i = DECISION_ORDER.index(cur) if cur in DECISION_ORDER else 2
     if cur_i < floor:
         rec["decision"] = DECISION_ORDER[floor]
-        rec["rationale"] = (f"[Calibrated from '{cur}' to '{rec['decision']}' because the review documents "
-                            f"{', '.join(why)}.] " + rec.get("rationale", ""))
+        rec["rationale"] = (_t("[Calibrated from '{cur}' to '{dec}' because the review documents {why}.] ", cur=cur,
+                               dec=rec["decision"], why=", ".join(_t(w) for w in why)) + rec.get("rationale", ""))
         log_notes.append(f"recommendation raised from {cur} to {rec['decision']} ({'; '.join(why)})")
     n_ca = sum(1 for e in ev if e.get("verdict") == "Cannot be assessed")
     if ev and n_ca / len(ev) >= 1 / 3 and rec.get("confidence") == "High":
@@ -257,9 +306,9 @@ def _ceiling(claims: list, review: dict, log_notes: list) -> None:
     if why:
         return
     rec["decision"] = "Minor revision"
-    rec["rationale"] = (f"[Calibrated from '{cur}' to 'Minor revision': no critical problem, no contradicted primary "
-                        "claim and no failed reproduction of a primary claim; the documented problems call for "
-                        "revision, not for a major one.] " + rec.get("rationale", ""))
+    rec["rationale"] = (_t("[Calibrated from '{cur}' to 'Minor revision': no critical problem, no contradicted primary "
+                           "claim and no failed reproduction of a primary claim; the documented problems call for "
+                           "revision, not for a major one.] ", cur=cur) + rec.get("rationale", ""))
     log_notes.append(f"recommendation lowered from {cur} to Minor revision (no strong evidence against a primary claim)")
 
 
@@ -285,22 +334,22 @@ def assign_rubric_labels(review: dict) -> dict:
     for e in review.get("evidence_check", []):
         v, cid = e.get("verdict"), e.get("claim_id")
         if v == "Supported":
-            e["label"], e["label_basis"] = "Verified", "supported by the cited evidence"
+            e["label"], e["label_basis"] = "Verified", _t("supported by the cited evidence")
         elif v == "Not supported":
-            e["label"], e["label_basis"] = "Contradicted", "the evidence contradicts the claim"
+            e["label"], e["label_basis"] = "Contradicted", _t("the evidence contradicts the claim")
         elif v == "Partially supported":
             against = ("cited evidence contradicts it" if any(x.get("effect") == "contradicts" for x in e.get("evidence", []))
                        else "a reproduction of it failed" if cid in failed
                        else "a critical documented problem" if cid in critical
                        else "the second referee found a problem that contradicts it" if cid in referee else "")
             if against:
-                e["label"], e["label_basis"] = "Contradicted", f"partly supported, but {against}"
+                e["label"], e["label_basis"] = "Contradicted", _t("partly supported, but {against}", against=_t(against))
             else:
                 e["label"] = "Verified"
-                e["label_basis"] = ("core supported; a major documented problem limits it" if cid in major
-                                    else "core supported; part of the claim is overstated or not checkable")
+                e["label_basis"] = _t("core supported; a major documented problem limits it" if cid in major
+                                      else "core supported; part of the claim is overstated or not checkable")
         else:
-            e["label"], e["label_basis"] = "Cannot be assessed", "the supplied materials do not allow a check"
+            e["label"], e["label_basis"] = "Cannot be assessed", _t("the supplied materials do not allow a check")
     return review
 
 
@@ -318,19 +367,19 @@ def _fallback_dossier(paper_id, extract, error):
     claims = (extract or {}).get("claims", [])
     return {
         "paper_id": paper_id,
-        "summary": (extract or {}).get("summary", "The automated review could not be completed for this paper."),
+        "summary": (extract or {}).get("summary", _t("The automated review could not be completed for this paper.")),
         "study": (extract or {}).get("study", {}),
         "claims": claims,
         "review": {
             "evidence_check": [{"claim_id": c["id"], "verdict": "Cannot be assessed", "confidence": "Low",
-                                "rationale": "The automated evidence check failed for this paper; no verdict is given.",
+                                "rationale": _t("The automated evidence check failed for this paper; no verdict is given."),
                                 "evidence": []} for c in claims],
             "data_code_check": {"verified": [], "failed": [], "not_run": [
-                {"description": "All data and code checks", "reason": f"pipeline error: {error[:300]}", "citations": []}]},
+                {"description": _t("All data and code checks"), "reason": f"pipeline error: {error[:300]}", "citations": []}]},
             "documented_problems": [], "missing_information": [], "questions_for_authors": [],
             "recommendation": {"decision": "Major revision", "confidence": "Low",
-                               "rationale": "No reliable assessment could be produced automatically; a default, "
-                                            "low-confidence recommendation is given and should not be relied upon."},
+                               "rationale": _t("No reliable assessment could be produced automatically; a default, "
+                                               "low-confidence recommendation is given and should not be relied upon.")},
         },
         "error": error,
     }

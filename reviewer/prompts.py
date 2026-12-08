@@ -216,3 +216,27 @@ HUNT_FOCI = {
      P > 0.05, or "no effect"/"not significant" with a small P;
   g. a sentence that contradicts another sentence, a table, or the paper's own conclusion.""",
 }
+
+
+# ---- output language: the reviews can be written in Spanish (run_review.py --lang es); English is the default
+LANG = "en"
+LANG_NOTES = {"es": """
+
+OUTPUT LANGUAGE: Spanish. Write every free-text field of your answers in clear, neutral Spanish: summaries, study
+design, claim statements, rationales, findings, problem descriptions, reasons, missing information, questions for
+the authors, the recommendation's rationale, the collection overview and its items. Keep exactly as they are, in
+their original language: every "quote" (it is copied verbatim from the file, whatever its language), file names in
+"source", printed labels in "locator" (e.g. "Table 2"), and every value the JSON schema fixes as a choice (e.g.
+"Supported", "Major revision", "major", "confirmed")."""}
+_BASE = {"SYSTEM": SYSTEM, "VERIFY_SYSTEM": VERIFY_SYSTEM, "COLLECTION_SYSTEM": COLLECTION_SYSTEM}
+
+
+def set_language(lang: str) -> None:
+    """Write the reviews in `lang` ("en" or "es"). One note is appended to each system prompt; it is the same for the
+    whole run, so prompt caching still works. Quotes, file names and schema choices are never translated."""
+    global LANG
+    if lang not in ("en", *LANG_NOTES):
+        raise ValueError(f"unsupported language: {lang}")
+    LANG = lang
+    for name, text in _BASE.items():
+        globals()[name] = text + LANG_NOTES.get(lang, "")

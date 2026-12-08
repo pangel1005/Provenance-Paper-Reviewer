@@ -1,15 +1,19 @@
 #!/usr/bin/env python
-"""One-click demo launcher: a local page with one button that runs run_review.py, shows each paper's progress live
-and opens the offline viewer the moment the run ends.
+"""One page for the demo: the review dossiers and the button that makes them.
 
     python launcher.py                     # opens http://127.0.0.1:8770 in the browser
     python launcher.py --collection PATH --key-file PATH --port 8770 --no-browser
 
-The page is in Spanish or English (switch at the top). Only this computer can reach it: the server listens on
-127.0.0.1 and refuses other host names. The launcher itself sends nothing anywhere; the review is run_review.py,
-unchanged, with the options picked on the page. An API key comes from the environment (ANTHROPIC_API_KEY,
-GEMINI_API_KEY) or is read from --key-file when a run starts; it goes to that run's process only and is never shown,
-logged or written to disk.
+The page is the offline viewer (reviewer/viewer.py) showing the latest run in outputs/, with a "New review" button
+that runs run_review.py on the papers and the engine picked there. While a run goes on, the same page fills in:
+each paper's four stages advance live, and each dossier joins the charts and the tabs the moment it is written.
+Earlier runs open in place. The page is in Spanish or English (switch at the top); a run started on the Spanish page
+writes its dossiers in Spanish (run_review.py --lang es).
+
+Only this computer can reach it: the server listens on 127.0.0.1, refuses other host names, and takes actions only
+with a token made at start-up. The launcher itself sends nothing anywhere; the review is run_review.py, unchanged,
+with the options picked on the page. An API key comes from the environment (ANTHROPIC_API_KEY, GEMINI_API_KEY) or is
+read from --key-file when a run starts; it goes to that run's process only and is never shown, logged or written.
 """
 from __future__ import annotations
 
@@ -29,13 +33,17 @@ import webbrowser
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse
+
+from reviewer.viewer import build_data, render_page
 
 ROOT = Path(__file__).resolve().parent
 OUTPUTS = ROOT / "outputs"
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434")
 MODES = ("anthropic", "gemini", "local", "check")
 KEY_VARS = {"anthropic": ("ANTHROPIC_API_KEY",), "gemini": ("GEMINI_API_KEY", "GOOGLE_API_KEY")}
+RUN_NAME = re.compile(r"^[\w.-]+$")
+DATA_LINE = re.compile(r"^(?:const|let) D = (.*);$", re.M)  # the data line of a viewer page (reviewer/viewer.py)
 OPTS: argparse.Namespace
 
 
@@ -84,22 +92,81 @@ def ollama_models() -> list[str] | None:
     return sorted(names, key=lambda n: ("32k" not in n, n))
 
 
-def previous_runs(limit: int = 5) -> list[dict]:
+def previous_runs(limit: int = 8) -> list[dict]:
     runs = []
     if not OUTPUTS.is_dir():
         return runs
     for d in OUTPUTS.iterdir():
-        if d.name.startswith((".", "_")) or not (d / "index.html").is_file():
+        if d.name.startswith((".", "_")) or not RUN_NAME.match(d.name) or not (d / "index.html").is_file():
             continue
         info = {"name": d.name, "time": (d / "index.html").stat().st_mtime}
         try:
-            run = json.loads((d / "run_report.json").read_text(encoding="utf-8")).get("run", {})
+            rep = json.loads((d / "run_report.json").read_text(encoding="utf-8"))
+            run = rep.get("run", {})
             info.update(papers=run.get("papers"), seconds=run.get("seconds"), cost=run.get("cost_usd"),
-                        model=run.get("model"))
-        except (OSError, ValueError):
+                        model=run.get("model"), lang=run.get("lang"), _coll=(rep.get("settings") or {}).get("collection"))
+        except (OSError, ValueError, AttributeError):
             pass
         runs.append(info)
     return sorted(runs, key=lambda r: -r["time"])[:limit]
+
+
+def same_folder(a, b) -> bool:
+    """Whether two collection paths (absolute, or relative to the project as run_review.py was run) are one folder."""
+    try:
+        pa, pb = Path(a), Path(b)
+        return (pa if pa.is_absolute() else ROOT / pa).resolve() == (pb if pb.is_absolute() else ROOT / pb).resolve()
+    except (OSError, TypeError, ValueError):
+        return False
+
+
+def ordered_runs(collection: Path) -> list[dict]:
+    """Finished runs, newest first, those of the given collection before the others."""
+    runs = previous_runs(limit=60)
+    mine = [r for r in runs if r.get("_coll") and same_folder(r["_coll"], collection)]
+    return mine + [r for r in runs if r not in mine]
+
+
+def empty_data(collection: Path) -> dict:
+    return {"dossiers": [], "collection": {}, "run": {}, "evidence": {}, "files": {}, "pages": {},
+            "collection_name": collection.name}
+
+
+def _rebase(data: dict, name: str) -> dict:
+    """Page images are relative to their run folder; the page lives at /, so point them at /runs/<name>/."""
+    for p in (data.get("pages") or {}).values():
+        if isinstance(p, dict) and p.get("img") and not str(p["img"]).startswith("/"):
+            p["img"] = f"/runs/{quote(name)}/{p['img']}"
+    return data
+
+
+def run_data(name: str) -> dict | None:
+    """What the page shows for a run: built from its folder while it is running (into live_assets/, so the run's own
+    viewer build never writes the same image), read back from its finished viewer page once it is done."""
+    if not RUN_NAME.match(name or "") or name.startswith((".", "_")):
+        return None
+    d = OUTPUTS / name
+    if not d.is_dir():
+        return None
+    with JOB.cond:
+        live = JOB.status == "running" and JOB.out is not None and JOB.out.name == name
+        coll = Path(JOB.collection)
+    if live:
+        for attempt in range(3):  # a dossier.json caught half-written reads as bad JSON: try again a moment later
+            try:
+                return _rebase(build_data(d, coll, assets_name="live_assets"), name)
+            except ValueError:
+                time.sleep(0.4)
+        return None
+    f = d / "index.html"
+    if f.is_file():
+        m = DATA_LINE.search(f.read_text(encoding="utf-8", errors="replace"))
+        if m:
+            try:
+                return _rebase(json.loads(m.group(1)), name)
+            except ValueError:
+                pass
+    return None
 
 
 class Job:
@@ -117,17 +184,16 @@ class Job:
         self.mode = ""
         self.papers: list[str] = []
         self.model = ""
+        self.lang = "en"
         self.collection = ""
 
     def snapshot(self) -> dict:
-        viewer = None
-        if self.out and self.status == "done" and (self.out / "index.html").is_file():
-            viewer = f"/runs/{self.out.name}/index.html"
         return {"gen": self.gen, "status": self.status, "mode": self.mode, "papers": self.papers, "model": self.model,
-                "collection": self.collection, "out": self.out.name if self.out else None, "viewer": viewer,
+                "lang": self.lang, "collection": self.collection, "out": self.out.name if self.out else None,
+                "has_viewer": bool(self.out and (self.out / "index.html").is_file()),
                 "started": self.started, "ended": self.ended, "rc": self.rc, "n": len(self.lines), "now": time.time()}
 
-    def start(self, collection: Path, mode: str, papers: list[str], model: str) -> None:
+    def start(self, collection: Path, mode: str, papers: list[str], model: str, lang: str) -> None:
         all_papers = list_papers(collection)
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         out = OUTPUTS / f"demo_{stamp}"
@@ -139,7 +205,7 @@ class Job:
         if mode == "check":
             cmd.append("--check")
         else:
-            cmd += ["--provider", mode]
+            cmd += ["--provider", mode, "--lang", lang]
             if mode == "local" and model:
                 cmd += ["--model", model]
             if mode == "anthropic" and not env.get("ANTHROPIC_API_KEY"):
@@ -156,6 +222,7 @@ class Job:
             self.lines, self.status, self.proc, self.out = [], "running", proc, out
             self.started, self.ended, self.rc = time.time(), None, None
             self.mode, self.papers, self.model = mode, papers or all_papers, model if mode == "local" else ""
+            self.lang = lang if mode != "check" else ""
             self.collection = str(collection)
             self.cond.notify_all()
         threading.Thread(target=self._pump, args=(proc, hidden), daemon=True).start()
@@ -198,6 +265,26 @@ class Job:
 JOB = Job()
 
 
+def initial_view() -> tuple[dict, str]:
+    """What the page opens on: the running review, else the latest finished run, else an empty page."""
+    with JOB.cond:
+        running = JOB.status == "running" and JOB.out is not None
+        name, coll = (JOB.out.name if running else ""), Path(JOB.collection or OPTS.collection or ".")
+    if running:
+        try:
+            return run_data(name) or empty_data(coll), name
+        except Exception:
+            return empty_data(coll), name
+    for r in ordered_runs(Path(OPTS.collection or ".")):
+        try:
+            data = run_data(r["name"])
+        except Exception:
+            data = None
+        if data is not None:
+            return data, r["name"]
+    return empty_data(Path(OPTS.collection or ".")), ""
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "launcher"
 
@@ -227,7 +314,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(403, b"forbidden", "text/plain")
         u = urlparse(self.path)
         if u.path == "/":
-            page = PAGE.replace("__TOKEN__", self.server.token)
+            data, name = initial_view()
+            page = render_page(data)
+            app = APP_JS.replace("__TOKEN__", self.server.token).replace("__RUN__", json.dumps(name))
+            page = page.replace("</head>", f"<style>{APP_CSS}</style>\n</head>", 1)
+            i = page.rindex("</body>")
+            page = page[:i] + f"<script>{app}</script>\n" + page[i:]
             return self._send(200, page.encode("utf-8"), "text/html; charset=utf-8",
                               {"Content-Security-Policy": "default-src 'self'; style-src 'unsafe-inline'; "
                                                           "script-src 'unsafe-inline'; img-src 'self' data:; "
@@ -236,12 +328,18 @@ class Handler(BaseHTTPRequestHandler):
             coll = Path(OPTS.collection)
             with JOB.cond:
                 job = JOB.snapshot()
+            runs = [{k: v for k, v in r.items() if not k.startswith("_")} for r in ordered_runs(coll)[:10]]
             return self._json({"collection": str(coll), "papers": list_papers(coll), "keys": key_status(),
-                               "ollama": ollama_models(), "runs": previous_runs(), "job": job})
+                               "ollama": ollama_models(), "runs": runs, "job": job})
         if u.path == "/api/papers":
-            q = dict(x.split("=", 1) for x in u.query.split("&") if "=" in x)
-            coll = Path(unquote(q.get("c", ""))).expanduser()
+            coll = Path(parse_qs(u.query).get("c", [""])[0]).expanduser()
             return self._json({"ok": coll.is_dir(), "papers": list_papers(coll) if coll.is_dir() else []})
+        if u.path == "/api/data":
+            try:
+                data = run_data(parse_qs(u.query).get("run", [""])[0])
+            except Exception as e:  # say what broke; the page keeps what it shows
+                return self._json({"error": type(e).__name__}, 500)
+            return self._json(data) if data is not None else self._json({"error": "run"}, 404)
         if u.path == "/api/events":
             return self._events()
         if u.path.startswith("/runs/"):
@@ -262,6 +360,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path != "/api/run":
             return self._json({"error": "not found"}, 404)
         mode = body.get("mode")
+        lang = body.get("lang") if body.get("lang") in ("en", "es") else "en"
         coll = Path(str(body.get("collection") or "")).expanduser()
         if mode not in MODES:
             return self._json({"error": "mode"}, 400)
@@ -278,7 +377,7 @@ class Handler(BaseHTTPRequestHandler):
             if JOB.status == "running":
                 return self._json({"error": "busy"}, 409)
         OPTS.collection = str(coll)
-        JOB.start(coll, mode, papers, str(body.get("model") or ""))
+        JOB.start(coll, mode, papers, str(body.get("model") or ""), lang)
         with JOB.cond:
             return self._json({"ok": True, "job": JOB.snapshot()})
 
@@ -332,6 +431,12 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, p.read_bytes(), ctype)
 
 
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+    # on Windows SO_REUSEADDR lets a second server bind a port already in use: a port taken must fail, so the next is tried
+    allow_reuse_address = os.name != "nt"
+
+
 def main():
     global OPTS
     default_coll = ROOT.parent / "AI_Robotix_Hackathon_Papers"
@@ -345,13 +450,12 @@ def main():
     httpd = None
     for port in range(OPTS.port, OPTS.port + 20):
         try:
-            httpd = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+            httpd = Server(("127.0.0.1", port), Handler)
             break
         except OSError:
             continue
     if httpd is None:
         sys.exit(f"No free port from {OPTS.port} to {OPTS.port + 19}")
-    httpd.daemon_threads = True
     httpd.token = secrets.token_urlsafe(24)
     url = f"http://127.0.0.1:{httpd.server_address[1]}/"
     print(f"Launcher: {url}  (Ctrl+C to quit)", flush=True)
@@ -366,551 +470,553 @@ def main():
         httpd.server_close()
 
 
-PAGE = r"""<!DOCTYPE html>
-<html lang="es">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Revisor trazable · demo</title>
-<style>
-:root{
-  --bg:#f4f1ea; --surf:#fffdf9; --surf2:#faf7f1; --line:#e6e0d4; --line2:#d5ccbc; --ink:#151515; --ink2:#38352f; --muted:#69645a;
-  --blue:#2a55e5; --blue-bg:#ebf0ff; --blue-line:#c2d0fb; --red:#f0471a; --red-bg:#fff0e9; --red-line:#ffc4b0; --grey:#c8c0b1; --grey-bg:#efebe3;
-  --sans:"Segoe UI Variable Text","SF Pro Text",Inter,system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
-  --display:"Segoe UI Variable Display","SF Pro Display",Inter,system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
-  --mono:ui-monospace,"Cascadia Mono","SFMono-Regular",Consolas,monospace;
-  --ease:cubic-bezier(.22,.8,.24,1);
-  --sh1:0 1px 2px rgba(60,45,20,.06);
-  --sh2:0 1px 0 rgba(255,255,255,.9) inset,0 1px 2px rgba(60,45,20,.05),0 16px 36px -22px rgba(60,45,20,.32);
-  color-scheme:light;
-}
-*{box-sizing:border-box;min-width:0}
-html,body{margin:0}
-body{font:15px/1.55 var(--sans);color:var(--ink);-webkit-font-smoothing:antialiased;min-height:100vh;
-  background:radial-gradient(circle at 1px 1px,rgba(90,70,40,.09) 1px,transparent 1.4px) 0 0/18px 18px,var(--bg)}
-button,input{font:inherit;color:inherit}
-[hidden]{display:none !important}
-header{height:60px;display:flex;align-items:center;gap:14px;padding:0 22px;background:rgba(255,253,249,.92);border-bottom:1px solid var(--line);
-  position:sticky;top:0;z-index:5;box-shadow:0 10px 28px -22px rgba(60,45,20,.45)}
-.mark{display:grid;grid-template-columns:repeat(3,6px);gap:2px}
-.mark i{width:6px;height:6px;border-radius:1.5px;background:var(--ink)} .mark i.o{background:var(--red)} .mark i.e{background:transparent}
-header b{font:600 16px var(--display);letter-spacing:-.01em}
-header .s{color:var(--muted);font-size:14px;border-left:1px solid var(--line);padding-left:14px}
-.lang{margin-left:auto;display:flex;background:var(--surf2);border:1px solid var(--line);border-radius:10px;padding:3px}
-.lang button{border:0;background:none;border-radius:7px;padding:3px 10px;cursor:pointer;font:600 12.5px var(--mono);color:var(--muted);transition:background .25s,color .25s}
-.lang button.on{background:var(--surf);color:var(--ink);box-shadow:var(--sh1)}
-.wrap{max-width:1060px;margin:0 auto;padding:34px clamp(16px,3vw,36px) 80px}
-h1{font:600 clamp(28px,3.4vw,40px)/1.08 var(--display);letter-spacing:-.022em;margin:0}
-.lede{font-size:17px;color:var(--ink2);margin:10px 0 0;max-width:64ch}
-.grid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:20px;margin-top:26px}
-@media (max-width:860px){.grid{grid-template-columns:1fr}}
-.card{background:var(--surf);border:1px solid var(--line);border-radius:20px;padding:20px 22px;box-shadow:var(--sh2)}
-.cap{font:600 11px var(--mono);letter-spacing:.07em;text-transform:uppercase;color:var(--muted);display:flex;justify-content:space-between;gap:10px;align-items:center}
-.cap .ix{font:600 11.5px var(--mono);color:var(--muted);background:var(--surf2);border:1px solid var(--line);border-radius:6px;padding:1px 7px;margin-right:8px;letter-spacing:0}
-.row{display:flex;gap:8px;margin-top:12px}
-input[type=text]{flex:1;border:1px solid var(--line2);background:var(--surf2);border-radius:11px;padding:9px 12px;font:13.5px var(--mono);
-  box-shadow:inset 0 1px 2px rgba(60,45,20,.08);outline:none;transition:border-color .2s,box-shadow .2s}
-input[type=text]:focus{border-color:var(--blue);box-shadow:0 0 0 3px var(--blue-bg)}
-.btn{border:1px solid var(--line);background:var(--surf2);border-radius:11px;padding:8px 14px;cursor:pointer;box-shadow:var(--sh1);
-  transition:transform .18s var(--ease),border-color .18s,box-shadow .18s}
-.btn:hover:not(:disabled){transform:translateY(-1px);border-color:var(--line2);box-shadow:0 8px 16px -10px rgba(60,45,20,.45)}
-.btn:disabled{opacity:.4;cursor:default}
-.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
-.chip{border:1px solid var(--line);background:var(--surf2);border-radius:12px;padding:7px 12px 7px 10px;cursor:pointer;text-align:left;display:flex;gap:9px;align-items:center;
-  transition:background .25s,border-color .25s,color .25s,transform .18s var(--ease)}
-.chip:hover{transform:translateY(-1px)}
-.chip i{width:14px;height:14px;border-radius:4px;border:1.5px solid var(--line2);flex:none;transition:background .2s,border-color .2s;
-  background:var(--surf) no-repeat center/10px}
-.chip.on{background:var(--blue-bg);border-color:var(--blue-line)}
-.chip.on i{background-color:var(--blue);border-color:var(--blue);
+# ---- what the launcher adds to the viewer page: a "new review" sheet, and a live mode in which the collection view
+# shows the running review (its progress in the chart's column, its figures ticking, each dossier joining as it lands)
+APP_CSS = r"""
+#lx-scrim{position:fixed;inset:0;z-index:40;background:rgba(16,16,20,.3);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);
+  opacity:0;pointer-events:none;transition:opacity .4s var(--ease)}
+#lx-scrim.on{opacity:1;pointer-events:auto}
+#lx-sheet{position:fixed;top:12px;right:12px;bottom:12px;z-index:41;width:min(560px,calc(100vw - 24px));background:var(--surf);border-radius:28px;
+  box-shadow:0 40px 90px -30px rgba(20,18,12,.6),0 0 0 1px rgba(20,18,12,.04);display:flex;flex-direction:column;overflow:hidden;
+  transform:translateX(calc(100% + 30px));visibility:hidden;transition:transform .55s var(--ease),visibility 0s linear .55s}
+#lx-sheet.on{transform:none;visibility:visible;transition:transform .55s var(--ease)}
+.lx-head{display:flex;gap:14px;align-items:flex-start;padding:26px 28px 8px}
+.lx-head > div{flex:1}
+.lx-head h2{margin:0;font:600 26px/1.15 var(--display);letter-spacing:-.025em;color:var(--ink)}
+.lx-head p{margin:6px 0 0;color:var(--muted);font-size:14px;max-width:46ch}
+.lx-x{width:40px;height:40px;flex:none;border:0;border-radius:50%;background:var(--surf2);cursor:pointer;font-size:20px;line-height:1;color:var(--ink2);
+  transition:background .2s,transform .3s var(--ease)}
+.lx-x:hover{background:var(--surf3);transform:rotate(90deg)}
+.lx-body{flex:1;overflow:auto;padding:4px 28px 24px}
+.lx-sec{margin-top:22px}
+.lx-cap{display:flex;justify-content:space-between;gap:10px;align-items:baseline;font:600 12px var(--sans);letter-spacing:.07em;text-transform:uppercase;
+  color:var(--muted);margin-bottom:10px}
+.lx-cap span + span{letter-spacing:0;text-transform:none;font-weight:500}
+.lx-row{display:flex;gap:8px}
+.lx-row input{flex:1;min-width:0;border:1px solid var(--line2);background:var(--surf2);border-radius:14px;padding:10px 14px;font:12.5px var(--mono);
+  color:var(--ink);outline:none;transition:border-color .2s,box-shadow .2s}
+.lx-row input:focus{border-color:var(--blue);box-shadow:0 0 0 3px var(--blue-bg)}
+.lx-btn{border:0;background:var(--surf2);border-radius:999px;padding:9px 16px;cursor:pointer;font-weight:500;white-space:nowrap;transition:background .2s}
+.lx-btn:hover{background:var(--surf3)}
+.lx-msg{color:var(--red);font-size:13.5px;margin-top:8px}
+.lx-chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.lx-chip{border:1px solid var(--line);background:var(--surf);border-radius:14px;padding:8px 13px 8px 10px;cursor:pointer;text-align:left;display:flex;gap:10px;
+  align-items:center;transition:background .25s,border-color .25s,transform .18s var(--ease)}
+.lx-chip:hover{transform:translateY(-1px)}
+.lx-chip i{width:16px;height:16px;border-radius:5px;border:1.5px solid var(--line2);flex:none;background:var(--surf) no-repeat center/10px;
+  transition:background-color .2s,border-color .2s}
+.lx-chip.on{background:var(--blue-bg);border-color:var(--blue-line)}
+.lx-chip.on i{background-color:var(--blue);border-color:var(--blue);
   background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M1.5 5.2 4 7.6 8.6 2.6' fill='none' stroke='white' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")}
-.chip b{font-weight:600;font-size:14px} .chip small{display:block;color:var(--muted);font-size:12px;font-family:var(--mono)}
-.selinfo{margin-top:10px;font-size:13.5px;color:var(--muted);display:flex;gap:12px;align-items:center}
-.selinfo button{border:0;background:none;color:var(--blue);cursor:pointer;padding:0}
-.msg{font-size:13.5px;color:var(--red);margin-top:8px}
-.modes{display:grid;gap:8px;margin-top:12px}
-.mode{border:1px solid var(--line);background:var(--surf2);border-radius:14px;padding:11px 14px;cursor:pointer;text-align:left;display:grid;grid-template-columns:18px 1fr;gap:2px 12px;
-  transition:background .25s,border-color .25s,box-shadow .25s}
-.mode .dot{grid-row:span 2;width:18px;height:18px;border-radius:50%;border:1.5px solid var(--line2);margin-top:2px;background:var(--surf);transition:border .2s}
-.mode.on{background:var(--surf);border-color:var(--ink);box-shadow:var(--sh2)}
-.mode.on .dot{border:5.5px solid var(--ink)}
-.mode b{font-weight:600}
-.mode span{font-size:13px;color:var(--muted)}
-.mode .st{grid-column:2;font:600 12px var(--mono);margin-top:4px}
-.st.ok{color:var(--blue)} .st.no{color:var(--red)}
-.mode.off{opacity:.55}
-.go{display:flex;align-items:center;gap:20px;margin-top:22px;flex-wrap:wrap}
-.run{border:0;border-radius:16px;padding:15px 26px 15px 22px;font:600 17px var(--display);background:var(--ink);color:#fff;cursor:pointer;display:flex;gap:12px;align-items:center;
-  box-shadow:0 1px 0 rgba(255,255,255,.2) inset,0 14px 30px -14px rgba(20,15,5,.7);transition:transform .2s var(--ease),box-shadow .2s,background .3s}
-.run:hover:not(:disabled){transform:translateY(-2px);box-shadow:0 1px 0 rgba(255,255,255,.2) inset,0 20px 36px -16px rgba(20,15,5,.75)}
-.run:active:not(:disabled){transform:translateY(1px)}
-.run:disabled{opacity:.35;cursor:default}
-.run svg{width:16px;height:16px}
-.est{font-size:14px;color:var(--muted)}
-.est b{color:var(--ink);font-variant-numeric:tabular-nums}
+.lx-chip b{display:block;font-weight:600;font-size:14px} .lx-chip small{display:block;color:var(--muted);font-size:12px}
+.lx-selinfo{margin-top:10px;font-size:13.5px;color:var(--muted);display:flex;gap:14px;align-items:center}
+.lx-selinfo button{border:0;background:none;color:var(--blue);cursor:pointer;padding:0;font-weight:500}
+.lx-modes{display:grid;gap:8px}
+.lx-mode{border:1px solid var(--line);background:var(--surf);border-radius:18px;padding:12px 16px;cursor:pointer;text-align:left;display:grid;
+  grid-template-columns:20px 1fr;gap:2px 12px;transition:border-color .25s,box-shadow .25s}
+.lx-mode .dot{grid-row:span 2;width:20px;height:20px;border-radius:50%;border:1.5px solid var(--line2);margin-top:1px;transition:border .2s}
+.lx-mode.on{border-color:var(--ink);box-shadow:var(--shc)}
+.lx-mode.on .dot{border:6px solid var(--ink)}
+.lx-mode b{font-weight:600} .lx-mode span{font-size:13px;color:var(--muted)}
+.lx-mode .st{grid-column:2;font-size:12.5px;font-weight:600;margin-top:4px}
+.lx-mode .st.ok{color:var(--blue)} .lx-mode .st.no{color:var(--red)}
+.lx-mode.off{opacity:.5}
+.lx-note{margin-top:12px;font-size:13px;color:var(--ink2);background:var(--surf2);border-radius:14px;padding:10px 14px}
+.lx-runs{display:grid;gap:6px}
+.lx-ritem{border:0;background:var(--surf2);border-radius:16px;padding:11px 14px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;
+  align-items:center;text-align:left;cursor:pointer;transition:background .2s}
+.lx-ritem:hover:not(:disabled){background:var(--surf3)}
+.lx-ritem:disabled{opacity:.5;cursor:default}
+.lx-ritem b{font:600 13px var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lx-ritem small{grid-column:1;color:var(--muted);font-size:12.5px}
+.lx-ritem em{grid-row:1 / span 2;grid-column:2;font-style:normal;font-size:12.5px;font-weight:600;color:var(--blue);background:var(--blue-bg);
+  border-radius:999px;padding:4px 11px}
+.lx-ritem.on em{background:var(--ink);color:#fff}
+.lx-foot{padding:16px 28px 22px;border-top:1px solid var(--line);display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+.lx-est{flex:1 1 200px;font-size:13.5px;color:var(--muted)} .lx-est b{color:var(--ink);font-variant-numeric:tabular-nums}
+.lx-run{height:52px;border:0;border-radius:999px;padding:0 26px 0 22px;background:var(--ink);color:#fff;font:600 16px var(--display);display:flex;gap:10px;
+  align-items:center;cursor:pointer;box-shadow:0 16px 30px -16px rgba(0,0,0,.7);transition:transform .2s var(--ease),opacity .2s}
+.lx-run:hover:not(:disabled){transform:translateY(-2px)} .lx-run:disabled{opacity:.35;cursor:default}
+.lx-run svg{width:14px;height:14px}
+#lx-new .pulse{width:8px;height:8px;border-radius:50%;background:#b9ccff;animation:lxpulse 1.6s infinite}
+@keyframes lxpulse{0%{box-shadow:0 0 0 0 rgba(185,204,255,.8)}70%,100%{box-shadow:0 0 0 9px rgba(185,204,255,0)}}
+.lx-prog{container-type:inline-size}
+.lx-stop{border:0;background:var(--red-bg);color:var(--red);border-radius:999px;padding:8px 16px;font-weight:600;cursor:pointer}
+.lx-overall{height:6px;border-radius:3px;background:var(--grey-bg);margin:16px 0 4px;overflow:hidden}
+.lx-overall i{display:block;height:100%;width:0;background:var(--blue);border-radius:3px;transition:width .8s var(--ease)}
+.lx-prog.fail .lx-overall i{background:var(--red)}
+.lx-prow{display:grid;grid-template-columns:minmax(0,1fr) minmax(200px,52%);gap:6px 16px;align-items:center;padding:11px 0;border-top:1px solid var(--line)}
+.lx-overall + .lx-prow{border-top:0}
+@container (max-width:460px){.lx-prow{grid-template-columns:1fr}}
+.lx-prow .nm{font-weight:600;font-size:14.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lx-prow .dt{font-size:12.5px;color:var(--muted);margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:color .3s}
+.lx-prow.fin .dt{color:var(--ink2)} .lx-prow.err .dt{color:var(--red)}
+.lx-track{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:4px}
+.lx-seg{height:26px;border-radius:999px;background:var(--grey-bg);position:relative;overflow:hidden;display:grid;place-items:center;font:600 10.5px var(--sans);color:var(--muted)}
+.lx-seg span{position:relative;z-index:1;transition:color .35s;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;padding:0 5px}
+.lx-seg::before{content:"";position:absolute;inset:0;background:var(--blue);transform:scaleX(0);transform-origin:left;transition:transform .7s var(--ease)}
+.lx-seg.on::before{background:linear-gradient(90deg,var(--blue),#8aa6f5 50%,var(--blue)) 0 0/200% 100%;transform:scaleX(1);animation:lxflow 1.6s linear infinite}
+.lx-seg.ok::before{transform:scaleX(1)}
+.lx-seg.bad::before{background:var(--red);transform:scaleX(1)}
+.lx-seg.on span,.lx-seg.ok span,.lx-seg.bad span{color:#fff}
+@keyframes lxflow{to{background-position:-200% 0}}
+.lx-done{margin-top:14px;border-radius:18px;padding:14px 16px;display:flex;gap:14px;align-items:center;flex-wrap:wrap;background:var(--blue-bg)}
+.lx-done.fail{background:var(--red-bg)}
+.lx-done .t{flex:1 1 220px;font-weight:600}
+.lx-done .t small{display:block;font-weight:400;color:var(--ink2);font-size:13px;overflow-wrap:anywhere}
+.lx-log summary{cursor:pointer;color:var(--muted);font-size:14px}
+.lx-log pre{max-height:340px;overflow:auto;background:#17171a;color:#e8e6e1;border-radius:16px;padding:14px 16px;font:12px/1.5 var(--mono);margin:12px 0 0;
+  white-space:pre-wrap;overflow-wrap:anywhere}
+.lx-cta p{color:var(--muted);margin:8px 0 18px}
+.lx-who{display:flex;flex-direction:column;align-items:center;text-align:center;gap:2px}
+#lx-toast{position:fixed;left:50%;bottom:26px;z-index:45;transform:translate(-50%,30px);opacity:0;background:var(--ink);color:#fff;border-radius:999px;
+  padding:12px 22px;font-size:14px;box-shadow:var(--sh3);transition:transform .5s var(--ease),opacity .4s;pointer-events:none;max-width:calc(100vw - 32px)}
+#lx-toast.on{transform:translate(-50%,0);opacity:1}
+@media (prefers-reduced-motion:reduce){#lx-sheet,#lx-scrim,#lx-toast,.lx-seg::before,.lx-overall i{transition:none !important;animation:none !important}}
+"""
 
-/* live run */
-.live{margin-top:26px;animation:rise .6s var(--ease) both}
-@keyframes rise{from{opacity:0;transform:translateY(14px)}}
-.lhead{display:flex;align-items:center;gap:18px;flex-wrap:wrap}
-.lhead .t{font:600 19px var(--display);letter-spacing:-.01em;flex:1 1 280px}
-.lhead .t small{display:block;font:13px var(--sans);color:var(--muted);letter-spacing:0;margin-top:2px}
-.meters{display:flex;gap:10px}
-.meter{background:linear-gradient(#f5f1e9,#fbf8f3);border-radius:12px;padding:7px 14px;min-width:96px;
-  box-shadow:inset 0 1px 3px rgba(60,45,20,.16),inset 0 0 0 1px rgba(60,45,20,.06)}
-.meter b{display:block;font:600 21px var(--mono);font-variant-numeric:tabular-nums;letter-spacing:-.02em}
-.meter span{font-size:11.5px;color:var(--muted);font-family:var(--mono);text-transform:uppercase;letter-spacing:.06em}
-.stop{border:1px solid var(--red-line);background:var(--red-bg);color:var(--red);border-radius:11px;padding:8px 14px;cursor:pointer;font-weight:600}
-.overall{height:8px;border-radius:4px;background:var(--grey-bg);margin:18px 0 6px;overflow:hidden;box-shadow:inset 0 1px 2px rgba(60,45,20,.14)}
-.overall i{display:block;height:100%;width:0;background:var(--ink);border-radius:4px;transition:width .8s var(--ease)}
-.live.fail .overall i{background:var(--red)}
-.prow{display:grid;grid-template-columns:minmax(0,1fr) minmax(220px,42%);gap:8px 22px;align-items:center;padding:13px 0;border-top:1px solid var(--line)}
-.prow:first-of-type{border-top:0}
-@media (max-width:700px){.prow{grid-template-columns:1fr}}
-.prow .nm{font-weight:600;font-size:15px;display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
-.prow .nm small{font:12px var(--mono);color:var(--muted);font-weight:400}
-.prow .dt{font-size:13px;color:var(--muted);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:color .3s}
-.prow.fin .dt{color:var(--ink2)}
-.prow.err .dt{color:var(--red)}
-.track{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:5px}
-.seg{height:30px;border-radius:9px;background:var(--grey-bg);position:relative;overflow:hidden;
-  box-shadow:inset 0 1px 2px rgba(60,45,20,.12);display:grid;place-items:center;font:600 11px var(--mono);color:var(--muted);letter-spacing:.02em}
-.seg span{position:relative;z-index:1;transition:color .35s}
-.seg::before{content:"";position:absolute;inset:0;background:var(--ink);transform:scaleX(0);transform-origin:left;transition:transform .7s var(--ease)}
-.seg.on::before{background:linear-gradient(90deg,var(--blue) 0%,#6d8bf0 50%,var(--blue) 100%) 0 0/200% 100%;transform:scaleX(1);animation:flow 1.6s linear infinite}
-.seg.ok::before{transform:scaleX(1)}
-.seg.on span,.seg.ok span{color:#fff}
-.seg.bad::before{background:var(--red);transform:scaleX(1)}
-.seg.bad span{color:#fff}
-@keyframes flow{to{background-position:-200% 0}}
-details.log{margin-top:16px;border-top:1px dashed var(--line);padding-top:12px}
-details.log summary{cursor:pointer;color:var(--muted);font-size:13.5px}
-details.log pre{max-height:320px;overflow:auto;background:#1b1a17;color:#e9e4da;border-radius:12px;padding:12px 14px;font:12px/1.5 var(--mono);margin:10px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
-.done{margin-top:18px;border-radius:16px;padding:16px 18px;display:flex;gap:16px;align-items:center;flex-wrap:wrap;
-  background:var(--blue-bg);border:1px solid var(--blue-line);animation:rise .6s var(--ease) both}
-.done.fail{background:var(--red-bg);border-color:var(--red-line)}
-.done .t{flex:1 1 260px;font-weight:600}
-.done .t small{display:block;font-weight:400;color:var(--ink2);font-size:13.5px}
-.open{border:0;border-radius:12px;padding:11px 18px;background:var(--blue);color:#fff;font-weight:600;cursor:pointer;
-  box-shadow:0 12px 24px -14px rgba(42,85,229,.9);transition:transform .2s var(--ease)}
-.open:hover{transform:translateY(-2px)}
-.runs{margin-top:30px}
-.runs h2{font:600 18px var(--display);margin:0 0 4px}
-.runs p{margin:0 0 10px;color:var(--muted);font-size:13.5px}
-.rlist{display:grid;gap:8px}
-.ritem{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:14px;align-items:center;background:var(--surf);border:1px solid var(--line);border-radius:14px;padding:10px 14px;box-shadow:var(--sh1)}
-.ritem b{font:600 13.5px var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ritem small{color:var(--muted);font-size:13px;white-space:nowrap}
-
-/* the viewer opens over the launcher */
-#ov{position:fixed;inset:0;z-index:20;background:var(--bg);display:flex;flex-direction:column;
-  transform:translateY(100%);transition:transform .7s var(--ease);visibility:hidden}
-#ov.on{transform:none;visibility:visible}
-#ov .bar{height:44px;flex:none;display:flex;align-items:center;gap:14px;padding:0 14px;background:#1b1a17;color:#efe9dd;font-size:13.5px}
-#ov .bar button,#ov .bar a{border:0;background:rgba(255,255,255,.1);color:#fff;border-radius:8px;padding:5px 11px;cursor:pointer;text-decoration:none;font-size:13px}
-#ov .bar span{flex:1;opacity:.75;font-family:var(--mono);font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#ov iframe{flex:1;border:0;width:100%;background:var(--bg)}
-@media (prefers-reduced-motion:reduce){*,*::before{animation:none !important;transition:none !important}}
-</style>
-</head>
-<body>
-<header>
-  <div class="mark" aria-hidden="true"><i></i><i class="e"></i><i></i><i class="e"></i><i class="o"></i><i class="e"></i><i></i><i class="e"></i><i></i></div>
-  <b data-t="brand"></b><span class="s" data-t="tag"></span>
-  <div class="lang" role="group" aria-label="Language"><button data-lang="es">ES</button><button data-lang="en">EN</button></div>
-</header>
-<div class="wrap">
-  <h1 data-t="h1"></h1>
-  <p class="lede" data-t="lede"></p>
-  <div class="grid" id="setup">
-    <section class="card">
-      <div class="cap"><span><span class="ix">1</span><span data-t="coll"></span></span><span id="ncoll"></span></div>
-      <div class="row"><input type="text" id="coll" spellcheck="false" autocomplete="off"><button class="btn" id="reload" data-t="load"></button></div>
-      <div class="msg" id="collmsg" hidden></div>
-      <div class="chips" id="chips"></div>
-      <div class="selinfo"><span id="selinfo"></span><button id="selall" data-t="all"></button><button id="selnone" data-t="none"></button></div>
-    </section>
-    <section class="card">
-      <div class="cap"><span><span class="ix">2</span><span data-t="engine"></span></span></div>
-      <div class="modes" id="modes"></div>
-    </section>
-  </div>
-  <div class="go">
-    <button class="run" id="run"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5v11l9.5-5.5z" fill="currentColor"/></svg><span data-t="run"></span></button>
-    <div class="est" id="est"></div>
-  </div>
-  <section class="card live" id="live" hidden>
-    <div class="lhead">
-      <div class="t"><span id="ltitle"></span><small id="lsub"></small></div>
-      <div class="meters">
-        <div class="meter"><b id="mtime">0:00</b><span data-t="mtime"></span></div>
-        <div class="meter" id="mcostbox"><b id="mcost">$0.000</b><span data-t="mcost"></span></div>
-        <div class="meter"><b id="mdone">0/0</b><span data-t="mdone"></span></div>
-      </div>
-      <button class="stop" id="stop" data-t="stop"></button>
-    </div>
-    <div class="overall"><i id="bar"></i></div>
-    <div id="rows"></div>
-    <div id="donebox"></div>
-    <details class="log"><summary data-t="log"></summary><pre id="log"></pre></details>
-  </section>
-  <section class="runs" id="runs" hidden>
-    <h2 data-t="prev"></h2><p data-t="prevsub"></p>
-    <div class="rlist" id="rlist"></div>
-  </section>
-</div>
-<div id="ov" aria-hidden="true">
-  <div class="bar"><button id="back" data-t="back"></button><span id="ovname"></span><a id="ovtab" target="_blank" rel="noopener" data-t="newtab"></a></div>
-  <iframe id="frame" title="viewer"></iframe>
-</div>
-<script>
+APP_JS = r"""
 "use strict";
+(() => {
 const TOKEN = "__TOKEN__";
-const $ = s => document.querySelector(s);
-const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const T = {
+let SHOWN = __RUN__;    // the run on screen ("" when none)
+const L = {
   es: {
-    brand:"Revisor trazable", tag:"Lanzador de la demo",
-    h1:"Revisa la colección con un clic",
-    lede:"Elige los artículos y el motor, pulsa Ejecutar y mira cada etapa en vivo. Al terminar se abre el visor con los dossiers.",
-    coll:"Colección", load:"Cargar", all:"Todos", none:"Ninguno", engine:"Motor",
-    sel:(a,b)=>`${a} de ${b} artículos`, papers:n=>`${n} artículo${n===1?"":"s"}`,
-    nocoll:"No se encontró la carpeta o no tiene artículos.",
-    m_anthropic:["Claude Haiku 5.5","API de Anthropic · el modo con el que se midieron los resultados"],
-    m_gemini:["Gemini","API de Google"],
-    m_local:["Modelo local (Ollama)","Gratis y sin internet; mucho más lento y menos preciso"],
-    m_check:["Solo comprobación","Gratis, sin IA: lee cada PDF y archivo de datos y corre los chequeos numéricos"],
-    keyenv:"✓ clave detectada", keyfile:"✓ clave leída del archivo al ejecutar",
-    nokey:"Falta la clave: define ANTHROPIC_API_KEY o inicia con --key-file", nogkey:"Falta GEMINI_API_KEY",
-    noollama:"Ollama no responde en este equipo",
-    run:"Ejecutar revisión", running:"Revisión en curso…",
-    est_anthropic:(n,c)=>`Estimado: <b>≈ $${c}</b> y unos <b>3 min</b> · los ${n} artículos se revisan en paralelo`,
-    est_gemini:n=>`Revisa ${n} artículo${n===1?"":"s"} en paralelo con la API de Google`,
-    est_local:n=>`<b>Gratis</b> · varios minutos por artículo, uno a la vez`,
-    est_check:n=>`<b>Gratis</b> · menos de un minuto · no genera dossiers`,
-    mtime:"tiempo", mcost:"costo", mdone:"listos", stop:"Detener", log:"Ver el registro completo",
-    t_run:(n,m)=>`Revisando ${n} artículo${n===1?"":"s"}`, t_check:n=>`Comprobando ${n} artículo${n===1?"":"s"}`,
-    s_run:m=>`Motor: ${m} · cada artículo pasa por lectura, análisis, verificación y dossier`,
-    s_check:"Lectura de PDFs y datos + chequeos numéricos, sin modelo",
-    stages:["Lectura","Análisis","Verificación","Dossier"], cstages:["Resumen","Visor"], chk:["Lectura"],
-    coll_row:"Toda la colección", coll_sub:"Resumen comparado y visor interactivo",
-    wait:"En espera", reading:"Leyendo PDFs, tablas y código…",
-    analysing:"Extrayendo afirmaciones, buscando errores y reproduciendo en Python…",
-    step:(n,p)=>`Paso ${n} en Python: ${p}`,
-    hunt:n=>`Búsqueda de errores: ${n} problema${n==1?"":"s"} con cita verificada · segundo revisor…`,
-    verified:(k,n)=>`El segundo revisor confirmó ${k} de ${n} problemas · escribiendo el dossier…`,
-    pdone:(s,c,k)=>`Listo en ${s} s · $${c} · ${k} citas verificadas`,
-    reused:"Dossier reutilizado de una ejecución anterior",
-    perr:"Error: se escribió un dossier de respaldo", warn:"Aviso",
-    chkdone:(a,b,f)=>`${a} · ${b} · ${f} alertas numéricas`,
-    csum:"Escribiendo el resumen de la colección…", cview:"Construyendo el visor…",
-    cdone:n=>`Visor listo · ${n} citas enlazadas`,
-    d_ok:(t,c,n)=>[`Listo en ${t}`, `${n} dossier${n===1?"":"s"} · costo estimado ${c} · cada cita abre su página o celda`],
-    d_chk:(n,p)=>[`Comprobación completa`, `${n} artículo${n===1?"":"s"} leído${n===1?"":"s"} · ${p==="OK"?"sin problemas":p.replace("problem(s)","problema(s)")} · el detalle está en el registro`],
-    pages:n=>`${n} páginas`,
-    d_fail:["La ejecución terminó con un error","Abre el registro completo para ver el motivo."],
-    d_stop:["Ejecución detenida",""],
-    open:"Abrir los resultados", back:"← Volver al lanzador", newtab:"Abrir en otra pestaña",
-    prev:"Resultados anteriores", prevsub:"Ejecuciones ya terminadas en la carpeta outputs.",
-    rinfo:(p,s,c)=>[p!=null?`${p} artículo${p===1?"":"s"}`:"", s!=null?fmtDur(s):"", c!=null?`$${Number(c).toFixed(3)}`:""].filter(Boolean).join(" · "),
-    ropen:"Abrir", busy:"Ya hay una revisión en curso.", errkey:"Falta la clave de la API.", errp:"Elige al menos un artículo.",
+    newBtn: "Nueva revisión", liveBtn: "Revisión en curso",
+    newT: "Nueva revisión", newS: "Elige los artículos y el motor. Cada artículo aparece en esta página en cuanto termina.",
+    closeA: "Cerrar", coll: "Colección", load: "Cargar", all: "Todos", none: "Ninguno", engine: "Motor",
+    sel: (a, b) => `${a} de ${b} artículos`, papers: n => `${n} artículo${n === 1 ? "" : "s"}`,
+    nocoll: "No se encontró la carpeta o no tiene artículos.",
+    m_anthropic: ["Claude Haiku 5.5", "API de Anthropic · el modo con el que se midieron los resultados"],
+    m_gemini: ["Gemini", "API de Google"],
+    m_local: ["Modelo local (Ollama)", "Gratis y sin internet; mucho más lento y menos preciso"],
+    m_check: ["Solo comprobación", "Gratis, sin IA: lee cada PDF y archivo de datos y corre los chequeos numéricos"],
+    keyenv: "✓ clave detectada", keyfile: "✓ clave leída del archivo al ejecutar",
+    nokey: "Falta la clave: define ANTHROPIC_API_KEY o inicia con --key-file", nogkey: "Falta GEMINI_API_KEY",
+    noollama: "Ollama no responde en este equipo",
+    langNote: "Los dossiers se escribirán en español. Para escribirlos en inglés, cambia el idioma arriba (ES / EN).",
+    run: "Ejecutar revisión",
+    est_anthropic: (n, c) => `Estimado: <b>≈ $${c}</b> y unos <b>3 min</b> · los ${n} artículos se revisan en paralelo`,
+    est_gemini: n => `Revisa ${n} artículo${n === 1 ? "" : "s"} en paralelo con la API de Google`,
+    est_local: n => `<b>Gratis</b> · varios minutos por artículo, uno a la vez`,
+    est_check: n => `<b>Gratis</b> · menos de un minuto · no genera dossiers`,
+    prev: "Resultados anteriores", ropen: "Abrir", shown: "En pantalla",
+    rinfo: (p, s, c, l, m) => [p != null ? `${p} artículo${p === 1 ? "" : "s"}` : "", m ? String(m).replace(/^\w+:/, "") : "", s != null ? fmtDur(s) : "",
+                               c != null ? `$${Number(c).toFixed(3)}` : "", l === "es" ? "español" : l === "en" ? "inglés" : ""].filter(Boolean).join(" · "),
+    busy: "Ya hay una revisión en curso.", errkey: "Falta la clave de la API.", errp: "Elige al menos un artículo.", errdata: "No se pudieron leer esos resultados.",
+    progT: "Progreso de la revisión", stop: "Detener", log: "Ver el registro completo",
+    s_run: "Cada artículo pasa por lectura, análisis, verificación y dossier.", s_check: "Lectura de PDFs y datos + chequeos numéricos, sin modelo.",
+    stages: ["Lectura", "Análisis", "Verificación", "Dossier"], cstages: ["Resumen", "Visor"], chk: ["Lectura"],
+    coll_row: "Toda la colección", coll_sub: "Resumen comparado y visor interactivo",
+    wait: "En espera", reading: "Leyendo PDFs, tablas y código…",
+    analysing: "Extrayendo afirmaciones, buscando errores y reproduciendo en Python…",
+    step: (n, p) => `Paso ${n} en Python: ${p}`,
+    hunt: n => `Búsqueda de errores: ${n} problema${n == 1 ? "" : "s"} con cita verificada · segundo revisor…`,
+    verified: (k, n) => `El segundo revisor confirmó ${k} de ${n} problemas · escribiendo el dossier…`,
+    pdone: (s, c, k) => `Listo en ${s} s · $${c} · ${k} citas verificadas`,
+    reused: "Dossier reutilizado de una ejecución anterior",
+    perr: "Error: se escribió un dossier de respaldo",
+    chkdone: (a, b, f) => `${a} · ${b} · ${f} alertas numéricas`, pages: n => `${n} páginas`,
+    csum: "Escribiendo el resumen de la colección…", cdone: n => `Visor listo · ${n} citas enlazadas`,
+    d_chk: (n, p) => [`Comprobación completa`, `${n} artículo${n === 1 ? "" : "s"} leído${n === 1 ? "" : "s"} · ${p === "OK" ? "sin problemas" : p.replace("problem(s)", "problema(s)")} · el detalle está en el registro`],
+    d_fail: ["La ejecución terminó con un error", "Abre el registro completo para ver el motivo."],
+    d_stop: ["Ejecución detenida", "Los dossiers ya escritos siguen en pantalla."],
+    closeLive: "Cerrar",
+    kLive: c => `En vivo · ${c}`, tRun: n => `Revisando ${n} artículo${n === 1 ? "" : "s"}`, tCheck: n => `Comprobando ${n} artículo${n === 1 ? "" : "s"}`,
+    tDone: (k, n) => `${k} de ${n} listo${n === 1 ? "" : "s"}`,
+    ledeRun: (m, l) => `Motor: ${m} · dossiers en ${l === "es" ? "español" : "inglés"}. Cada artículo se suma a las gráficas en cuanto termina, con cada cita enlazada a su fuente.`,
+    ledeCheck: "Sin modelo: se lee cada PDF y archivo de datos y se corren los chequeos numéricos.",
+    dec_running: "En curso", dec_done: "Lista", dec_failed: "Error", dec_stopped: "Detenida",
+    decsub: (k, n) => `${k} de ${n} artículo${n === 1 ? "" : "s"} listo${n === 1 ? "" : "s"}`,
+    decdef_running: "La recomendación de cada artículo aparece al terminar su dossier.", decdef_done: "", decdef_failed: "", decdef_stopped: "",
+    rsWait: "Aparece al terminar cada artículo", rsNoAI: "Solo en revisiones con IA", rsRunning: "En curso", rsEnded: "Duración total", rsCost: "Estimado hasta ahora", rsFree: "Sin costo",
+    emptyLive: "Los bloques aparecen aquí en cuanto termina el primer artículo.",
+    whoSub: (n, m) => `${n} artículo${n === 1 ? "" : "s"} · ${m}`,
+    idleK: "Revisor trazable", idleT: "Revisa una colección", idleSoft: "con un clic",
+    idleLede: "Elige los artículos y el motor: cada artículo aparece aquí en cuanto termina, con cada afirmación comprobada y cada cita enlazada a su fuente.",
+    idleDec: "Aún no hay revisiones en esta carpeta.", emptyIdle: "Aún no hay resultados. Pulsa «Nueva revisión».",
+    ctaT: "Empieza una revisión", ctaS: "Elige los artículos y el motor; la página se llena sola mientras trabaja.",
+    toast: (s, c, n) => `Revisión terminada · ${n} dossier${n === 1 ? "" : "s"} · ${s}${c ? " · " + c : ""}`,
   },
   en: {
-    brand:"Traceable reviewer", tag:"Demo launcher",
-    h1:"Review the collection in one click",
-    lede:"Pick the papers and the engine, press Run and watch every stage live. When it ends, the viewer opens with the dossiers.",
-    coll:"Collection", load:"Load", all:"All", none:"None", engine:"Engine",
-    sel:(a,b)=>`${a} of ${b} papers`, papers:n=>`${n} paper${n===1?"":"s"}`,
-    nocoll:"Folder not found, or it holds no papers.",
-    m_anthropic:["Claude Haiku 5.5","Anthropic API · the mode the results were measured with"],
-    m_gemini:["Gemini","Google API"],
-    m_local:["Local model (Ollama)","Free and offline; much slower and less accurate"],
-    m_check:["Check only","Free, no AI: reads every PDF and data file and runs the numeric checks"],
-    keyenv:"✓ key found", keyfile:"✓ key read from the file at run time",
-    nokey:"No key: set ANTHROPIC_API_KEY or start with --key-file", nogkey:"No GEMINI_API_KEY",
-    noollama:"Ollama is not answering on this computer",
-    run:"Run the review", running:"Review running…",
-    est_anthropic:(n,c)=>`Estimate: <b>≈ $${c}</b> and about <b>3 min</b> · the ${n} papers are reviewed in parallel`,
-    est_gemini:n=>`Reviews ${n} paper${n===1?"":"s"} in parallel with the Google API`,
-    est_local:n=>`<b>Free</b> · several minutes per paper, one at a time`,
-    est_check:n=>`<b>Free</b> · under a minute · writes no dossiers`,
-    mtime:"time", mcost:"cost", mdone:"done", stop:"Stop", log:"Show the full log",
-    t_run:(n,m)=>`Reviewing ${n} paper${n===1?"":"s"}`, t_check:n=>`Checking ${n} paper${n===1?"":"s"}`,
-    s_run:m=>`Engine: ${m} · each paper goes through reading, analysis, verification and dossier`,
-    s_check:"Reading PDFs and data + numeric checks, no model",
-    stages:["Read","Analyse","Verify","Dossier"], cstages:["Summary","Viewer"], chk:["Read"],
-    coll_row:"Whole collection", coll_sub:"Cross-paper summary and interactive viewer",
-    wait:"Waiting", reading:"Reading PDFs, tables and code…",
-    analysing:"Extracting claims, hunting errors and reproducing in Python…",
-    step:(n,p)=>`Python step ${n}: ${p}`,
-    hunt:n=>`Error hunt: ${n} problem${n==1?"":"s"} with a verified citation · second referee…`,
-    verified:(k,n)=>`The second referee confirmed ${k} of ${n} problems · writing the dossier…`,
-    pdone:(s,c,k)=>`Done in ${s} s · $${c} · ${k} verified citations`,
-    reused:"Dossier reused from an earlier run",
-    perr:"Error: a fallback dossier was written", warn:"Warning",
-    chkdone:(a,b,f)=>`${a} · ${b} · ${f} numeric flags`,
-    csum:"Writing the collection summary…", cview:"Building the viewer…",
-    cdone:n=>`Viewer ready · ${n} citations linked`,
-    d_ok:(t,c,n)=>[`Done in ${t}`, `${n} dossier${n===1?"":"s"} · estimated cost ${c} · every citation opens its page or cell`],
-    d_chk:(n,p)=>[`Check complete`, `${n} paper${n===1?"":"s"} read · ${p==="OK"?"no problems":p} · details in the log`],
-    pages:n=>`${n} pages`,
-    d_fail:["The run ended with an error","Open the full log to see why."],
-    d_stop:["Run stopped",""],
-    open:"Open the results", back:"← Back to the launcher", newtab:"Open in a new tab",
-    prev:"Earlier results", prevsub:"Finished runs in the outputs folder.",
-    rinfo:(p,s,c)=>[p!=null?`${p} paper${p===1?"":"s"}`:"", s!=null?fmtDur(s):"", c!=null?`$${Number(c).toFixed(3)}`:""].filter(Boolean).join(" · "),
-    ropen:"Open", busy:"A review is already running.", errkey:"The API key is missing.", errp:"Pick at least one paper.",
+    newBtn: "New review", liveBtn: "Review running",
+    newT: "New review", newS: "Pick the papers and the engine. Each paper appears on this page the moment it is done.",
+    closeA: "Close", coll: "Collection", load: "Load", all: "All", none: "None", engine: "Engine",
+    sel: (a, b) => `${a} of ${b} papers`, papers: n => `${n} paper${n === 1 ? "" : "s"}`,
+    nocoll: "Folder not found, or it holds no papers.",
+    m_anthropic: ["Claude Haiku 5.5", "Anthropic API · the mode the results were measured with"],
+    m_gemini: ["Gemini", "Google API"],
+    m_local: ["Local model (Ollama)", "Free and offline; much slower and less accurate"],
+    m_check: ["Check only", "Free, no AI: reads every PDF and data file and runs the numeric checks"],
+    keyenv: "✓ key found", keyfile: "✓ key read from the file at run time",
+    nokey: "No key: set ANTHROPIC_API_KEY or start with --key-file", nogkey: "No GEMINI_API_KEY",
+    noollama: "Ollama is not answering on this computer",
+    langNote: "The dossiers will be written in English. To write them in Spanish, switch the language at the top (ES / EN).",
+    run: "Run the review",
+    est_anthropic: (n, c) => `Estimate: <b>≈ $${c}</b> and about <b>3 min</b> · the ${n} papers are reviewed in parallel`,
+    est_gemini: n => `Reviews ${n} paper${n === 1 ? "" : "s"} in parallel with the Google API`,
+    est_local: n => `<b>Free</b> · several minutes per paper, one at a time`,
+    est_check: n => `<b>Free</b> · under a minute · writes no dossiers`,
+    prev: "Earlier results", ropen: "Open", shown: "On screen",
+    rinfo: (p, s, c, l, m) => [p != null ? `${p} paper${p === 1 ? "" : "s"}` : "", m ? String(m).replace(/^\w+:/, "") : "", s != null ? fmtDur(s) : "",
+                               c != null ? `$${Number(c).toFixed(3)}` : "", l === "es" ? "Spanish" : l === "en" ? "English" : ""].filter(Boolean).join(" · "),
+    busy: "A review is already running.", errkey: "The API key is missing.", errp: "Pick at least one paper.", errdata: "Those results could not be read.",
+    progT: "Review progress", stop: "Stop", log: "Show the full log",
+    s_run: "Each paper goes through reading, analysis, verification and dossier.", s_check: "Reading PDFs and data + numeric checks, no model.",
+    stages: ["Read", "Analyse", "Verify", "Dossier"], cstages: ["Summary", "Viewer"], chk: ["Read"],
+    coll_row: "Whole collection", coll_sub: "Cross-paper summary and interactive viewer",
+    wait: "Waiting", reading: "Reading PDFs, tables and code…",
+    analysing: "Extracting claims, hunting errors and reproducing in Python…",
+    step: (n, p) => `Python step ${n}: ${p}`,
+    hunt: n => `Error hunt: ${n} problem${n == 1 ? "" : "s"} with a verified citation · second referee…`,
+    verified: (k, n) => `The second referee confirmed ${k} of ${n} problems · writing the dossier…`,
+    pdone: (s, c, k) => `Done in ${s} s · $${c} · ${k} verified citations`,
+    reused: "Dossier reused from an earlier run",
+    perr: "Error: a fallback dossier was written",
+    chkdone: (a, b, f) => `${a} · ${b} · ${f} numeric flags`, pages: n => `${n} pages`,
+    csum: "Writing the collection summary…", cdone: n => `Viewer ready · ${n} citations linked`,
+    d_chk: (n, p) => [`Check complete`, `${n} paper${n === 1 ? "" : "s"} read · ${p === "OK" ? "no problems" : p} · details in the log`],
+    d_fail: ["The run ended with an error", "Open the full log to see why."],
+    d_stop: ["Run stopped", "The dossiers already written stay on screen."],
+    closeLive: "Close",
+    kLive: c => `Live · ${c}`, tRun: n => `Reviewing ${n} paper${n === 1 ? "" : "s"}`, tCheck: n => `Checking ${n} paper${n === 1 ? "" : "s"}`,
+    tDone: (k, n) => `${k} of ${n} done`,
+    ledeRun: (m, l) => `Engine: ${m} · dossiers in ${l === "es" ? "Spanish" : "English"}. Each paper joins the charts the moment it is done, every quote linked to its source.`,
+    ledeCheck: "No model: every PDF and data file is read and the numeric checks are run.",
+    dec_running: "Running", dec_done: "Done", dec_failed: "Error", dec_stopped: "Stopped",
+    decsub: (k, n) => `${k} of ${n} paper${n === 1 ? "" : "s"} done`,
+    decdef_running: "Each paper's recommendation appears when its dossier is written.", decdef_done: "", decdef_failed: "", decdef_stopped: "",
+    rsWait: "Appears as each paper finishes", rsNoAI: "Only in reviews with AI", rsRunning: "Running", rsEnded: "Total time", rsCost: "Estimated so far", rsFree: "No cost",
+    emptyLive: "The blocks appear here as soon as the first paper is done.",
+    whoSub: (n, m) => `${n} paper${n === 1 ? "" : "s"} · ${m}`,
+    idleK: "Traceable reviewer", idleT: "Review a collection", idleSoft: "in one click",
+    idleLede: "Pick the papers and the engine: each paper appears here the moment it is done, every claim checked and every quote linked to its source.",
+    idleDec: "No reviews in this folder yet.", emptyIdle: "No results yet. Press “New review”.",
+    ctaT: "Start a review", ctaS: "Pick the papers and the engine; the page fills itself in while it works.",
+    toast: (s, c, n) => `Review finished · ${n} dossier${n === 1 ? "" : "s"} · ${s}${c ? " · " + c : ""}`,
   }
 };
-let LANG = localStorage.getItem("lang") || "es";
-if (!T[LANG]) LANG = "es";
-const t = (k, ...a) => { const v = T[LANG][k]; return typeof v === "function" ? v(...a) : v; };
-function fmtTime(s){ s = Math.max(0, Math.round(s)); const m = Math.floor(s / 60); return `${m}:${String(s % 60).padStart(2, "0")}`; }
+const lt = (k, ...a) => { const v = (L[LANG] || L.es)[k]; return typeof v === "function" ? v(...a) : v; };
 function fmtDur(s){ s = Math.max(0, Math.round(s)); const m = Math.floor(s / 60); return m ? `${m} min ${String(s % 60).padStart(2, "0")} s` : `${s} s`; }
 const pretty = id => String(id).replace(/^\d+[_\s-]*/, "").replace(/_/g, " ");
+const base = p => String(p || "").replace(/[\\/]+$/, "").split(/[\\/]/).pop();
+const POST = (url, body) => fetch(url, {method: "POST", headers: {"Content-Type": "application/json", "X-Token": TOKEN}, body: JSON.stringify(body || {})});
+const PLAY = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5v11l9.5-5.5z" fill="currentColor"/></svg>';
+const PLUS = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>';
 
-let S = null;               // server state
-let sel = new Set();        // selected papers
-let mode = null;
-let es = null;              // event source
-let R = null;               // live run model
-let clock = null;
+let S = null, sel = new Set(), mode = "check", es = null, R = null, clock = null, pendingData = 0;
 
-function applyLang(){
-  document.documentElement.lang = LANG;
-  document.querySelectorAll("[data-t]").forEach(el => { el.textContent = t(el.dataset.t); });
-  document.querySelectorAll(".lang button").forEach(b => b.classList.toggle("on", b.dataset.lang === LANG));
-  if (S){ renderPapers(); renderModes(); renderEst(); renderRuns(); }
-  if (R){ renderRunHead(); R.rows.forEach(paintRow); paintColl(); if (R.final) renderDone(R.final); }
+// ---- the page's own parts: the hero button, the sheet, the log card, the toast
+const newBtn = document.createElement("button");
+newBtn.className = "pbtn glass"; newBtn.id = "lx-new"; newBtn.dataset.lx = "new";
+$("#acts").append(newBtn);
+document.body.insertAdjacentHTML("beforeend", `<div id="lx-scrim" data-lx="hide"></div><section id="lx-sheet" role="dialog" aria-modal="true" aria-labelledby="lx-title"></section><div id="lx-toast" role="status"></div>`);
+const sheet = $("#lx-sheet");
+const logEl = document.createElement("section");
+logEl.className = "sec";
+logEl.innerHTML = `<details class="lx-log"><summary></summary><pre></pre></details>`;
+const logPre = logEl.querySelector("pre");
+
+const busy = () => !!(R && !R.final);
+const sheetOpen = () => sheet.classList.contains("on");
+function paintNewBtn(){
+  newBtn.innerHTML = busy() ? `<span class="pulse"></span>${esc(lt("liveBtn"))}` : `${PLUS}${esc(lt("newBtn"))}`;
 }
-document.querySelectorAll(".lang button").forEach(b => b.onclick = () => { LANG = b.dataset.lang; localStorage.setItem("lang", LANG); applyLang(); });
+function openSheet(){ renderSheet(); sheet.classList.add("on"); $("#lx-scrim").classList.add("on"); setTimeout(() => { const b = $("#lx-run"); if (b && !b.disabled) b.focus(); }, 350); }
+function hideSheet(){ sheet.classList.remove("on"); $("#lx-scrim").classList.remove("on"); }
+let toastT = 0;
+function toast(msg){ const el = $("#lx-toast"); el.textContent = msg; el.classList.add("on"); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove("on"), 6000); }
+function redraw(){ fillSum(); const v = CURRENT || "summary"; CURRENT = null; show(v); }
 
-async function load(){
-  S = await (await fetch("/api/state")).json();
-  $("#coll").value = S.collection || "";
-  sel = new Set(S.papers);
-  const order = ["anthropic", "gemini", "local", "check"];
-  mode = order.find(m => available(m)) || "check";
-  applyLang();
-  if (S.job && S.job.status !== "idle") attach(S.job);
-}
+// ---- the sheet: collection, papers, engine, earlier runs
 function available(m){
+  if (!S) return false;
   if (m === "anthropic") return !!S.keys.anthropic;
   if (m === "gemini") return !!S.keys.gemini;
   if (m === "local") return !!(S.ollama && S.ollama.length);
   return true;
 }
-function renderPapers(){
-  const box = $("#chips");
-  box.innerHTML = S.papers.map(p => `<button class="chip${sel.has(p) ? " on" : ""}" data-p="${esc(p)}"><i></i><span><b>${esc(pretty(p))}</b><small>${esc(p.match(/^\d+/)?.[0] || "")}</small></span></button>`).join("");
-  $("#ncoll").textContent = t("papers", S.papers.length);
-  $("#selinfo").textContent = t("sel", sel.size, S.papers.length);
-  $("#collmsg").hidden = !!S.papers.length;
-  $("#collmsg").textContent = t("nocoll");
-  renderEst();
-}
-$("#chips").onclick = e => {
-  const b = e.target.closest(".chip"); if (!b || busy()) return;
-  const p = b.dataset.p; sel.has(p) ? sel.delete(p) : sel.add(p);
-  b.classList.toggle("on", sel.has(p));
-  $("#selinfo").textContent = t("sel", sel.size, S.papers.length); renderEst();
-};
-$("#selall").onclick = () => { if (busy()) return; sel = new Set(S.papers); renderPapers(); };
-$("#selnone").onclick = () => { if (busy()) return; sel = new Set(); renderPapers(); };
-async function reloadColl(){
-  const c = $("#coll").value.trim();
-  const r = await (await fetch("/api/papers?c=" + encodeURIComponent(c))).json();
-  S.collection = c; S.papers = r.papers; sel = new Set(r.papers); renderPapers();
-}
-$("#reload").onclick = reloadColl;
-$("#coll").addEventListener("keydown", e => { if (e.key === "Enter") reloadColl(); });
-
-function renderModes(){
+function renderSheet(){
+  if (!S) return;
   const ms = ["anthropic", "local", "check"];
   if (S.keys.gemini) ms.splice(1, 0, "gemini");
-  $("#modes").innerHTML = ms.map(m => {
-    const [name, desc] = t("m_" + m);
+  const modes = ms.map(m => {
+    const [name, desc] = lt("m_" + m);
     let st = "";
-    if (m === "anthropic") st = S.keys.anthropic ? `<div class="st ok">${t(S.keys.anthropic === "file" ? "keyfile" : "keyenv")}</div>` : `<div class="st no">${t("nokey")}</div>`;
-    if (m === "gemini") st = S.keys.gemini ? `<div class="st ok">${t("keyenv")}</div>` : `<div class="st no">${t("nogkey")}</div>`;
-    if (m === "local") st = S.ollama && S.ollama.length ? `<div class="st ok">✓ ${esc(S.ollama[0])}</div>` : `<div class="st no">${t("noollama")}</div>`;
-    return `<button class="mode${m === mode ? " on" : ""}${available(m) ? "" : " off"}" data-m="${m}"><span class="dot"></span><b>${esc(name)}</b><span>${esc(desc)}</span>${st}</button>`;
+    if (m === "anthropic") st = S.keys.anthropic ? `<div class="st ok">${esc(lt(S.keys.anthropic === "file" ? "keyfile" : "keyenv"))}</div>` : `<div class="st no">${esc(lt("nokey"))}</div>`;
+    if (m === "gemini") st = S.keys.gemini ? `<div class="st ok">${esc(lt("keyenv"))}</div>` : `<div class="st no">${esc(lt("nogkey"))}</div>`;
+    if (m === "local") st = S.ollama && S.ollama.length ? `<div class="st ok">✓ ${esc(S.ollama[0])}</div>` : `<div class="st no">${esc(lt("noollama"))}</div>`;
+    return `<button class="lx-mode${m === mode ? " on" : ""}${available(m) ? "" : " off"}" data-lx="mode" data-m="${m}"><span class="dot"></span><b>${esc(name)}</b><span>${esc(desc)}</span>${st}</button>`;
   }).join("");
+  const chips = S.papers.map(p => `<button class="lx-chip${sel.has(p) ? " on" : ""}" data-lx="chip" data-p="${esc(p)}"><i></i><span><b>${esc(pretty(p))}</b><small>${esc(p.match(/^\d+/)?.[0] || "")}</small></span></button>`).join("");
+  const runs = (S.runs || []).map(r => `<button class="lx-ritem${r.name === SHOWN ? " on" : ""}" data-lx="open" data-run="${esc(r.name)}"${busy() ? " disabled" : ""}>` +
+    `<b>${esc(r.name)}</b><small>${esc(lt("rinfo", r.papers, r.seconds, r.cost, r.lang, r.model))}</small><em>${esc(lt(r.name === SHOWN ? "shown" : "ropen"))}</em></button>`).join("");
+  sheet.innerHTML = `<div class="lx-head"><div><h2 id="lx-title">${esc(lt("newT"))}</h2><p>${esc(lt("newS"))}</p></div><button class="lx-x" data-lx="hide" aria-label="${esc(lt("closeA"))}">×</button></div>` +
+    `<div class="lx-body">` +
+    `<div class="lx-sec"><div class="lx-cap"><span>${esc(lt("coll"))}</span><span>${esc(lt("papers", S.papers.length))}</span></div>` +
+      `<div class="lx-row"><input type="text" id="lx-coll" value="${esc(S.collection)}" spellcheck="false" autocomplete="off"><button class="lx-btn" data-lx="load">${esc(lt("load"))}</button></div>` +
+      (S.papers.length ? "" : `<div class="lx-msg">${esc(lt("nocoll"))}</div>`) +
+      `<div class="lx-chips">${chips}</div>` +
+      `<div class="lx-selinfo"><span id="lx-selinfo">${esc(lt("sel", sel.size, S.papers.length))}</span><button data-lx="all">${esc(lt("all"))}</button><button data-lx="none">${esc(lt("none"))}</button></div></div>` +
+    `<div class="lx-sec"><div class="lx-cap"><span>${esc(lt("engine"))}</span></div><div class="lx-modes">${modes}</div>` +
+      (mode === "check" ? "" : `<div class="lx-note">${esc(lt("langNote"))}</div>`) + `</div>` +
+    (runs ? `<div class="lx-sec"><div class="lx-cap"><span>${esc(lt("prev"))}</span></div><div class="lx-runs">${runs}</div></div>` : "") +
+    `</div><div class="lx-foot"><div class="lx-est" id="lx-est"></div><button class="lx-run" id="lx-run" data-lx="run">${PLAY}<span>${esc(lt("run"))}</span></button></div>`;
+  const inp = $("#lx-coll");
+  inp.addEventListener("input", () => { S.collection = inp.value; });
+  inp.addEventListener("keydown", e => { if (e.key === "Enter") reloadColl(); });
+  renderEst();
 }
-$("#modes").onclick = e => {
-  const b = e.target.closest(".mode"); if (!b || busy()) return;
-  mode = b.dataset.m; renderModes(); renderEst();
-};
 function renderEst(){
+  const est = $("#lx-est"), run = $("#lx-run"); if (!est) return;
   const n = sel.size;
-  $("#est").innerHTML = n ? t("est_" + mode, n, (n * 0.04).toFixed(2)) : esc(t("errp"));
-  $("#run").disabled = busy() || !n || !available(mode);
+  est.innerHTML = busy() ? esc(lt("busy")) : n ? lt("est_" + mode, n, (n * 0.04).toFixed(2)) : esc(lt("errp"));
+  run.disabled = busy() || !n || !available(mode);
 }
-function renderRuns(){
-  const runs = S.runs || [];
-  $("#runs").hidden = !runs.length;
-  $("#rlist").innerHTML = runs.map(r => `<div class="ritem"><b>${esc(r.name)}</b><small>${esc(t("rinfo", r.papers, r.seconds, r.cost))}</small><button class="btn" data-open="${esc(r.name)}">${t("ropen")}</button></div>`).join("");
+async function reloadColl(){
+  const c = ($("#lx-coll").value || "").trim();
+  const r = await (await fetch("/api/papers?c=" + encodeURIComponent(c))).json();
+  S.collection = c; S.papers = r.papers; sel = new Set(r.papers); renderSheet();
 }
-$("#rlist").onclick = e => { const b = e.target.closest("[data-open]"); if (b) openViewer(`/runs/${encodeURIComponent(b.dataset.open)}/index.html`, b.dataset.open); };
-
-const busy = () => !!(R && !R.final);
-
-async function start(){
+async function loadState(){
+  S = await (await fetch("/api/state")).json();
+  return S;
+}
+async function fetchData(name){
+  try { const r = await fetch("/api/data?run=" + encodeURIComponent(name)); return r.ok ? await r.json() : null; }
+  catch (e) { return null; }
+}
+async function openRun(name){
   if (busy()) return;
-  const body = {collection: $("#coll").value.trim(), mode, papers: [...sel], model: mode === "local" && S.ollama ? S.ollama[0] : ""};
-  const r = await fetch("/api/run", {method: "POST", headers: {"Content-Type": "application/json", "X-Token": TOKEN}, body: JSON.stringify(body)});
-  const j = await r.json();
-  if (!r.ok){ $("#est").textContent = j.error === "busy" ? t("busy") : j.error === "key" ? t("errkey") : j.error === "papers" ? t("errp") : t("nocoll"); return; }
-  attach(j.job);
-  $("#live").scrollIntoView({behavior: "smooth", block: "start"});
+  const d = await fetchData(name);
+  if (!d){ const est = $("#lx-est"); if (est) est.textContent = lt("errdata"); return; }
+  hideSheet(); R = null; LIVE = null; SHOWN = name; paintNewBtn();
+  loadData(d);
 }
-$("#run").onclick = start;
-$("#stop").onclick = () => fetch("/api/stop", {method: "POST", headers: {"X-Token": TOKEN}, body: "{}"});
+async function start(){
+  if (busy() || !sel.size) return;
+  const body = {collection: S.collection, mode, papers: [...sel], model: mode === "local" && S.ollama ? S.ollama[0] : "", lang: LANG};
+  const r = await POST("/api/run", body); const j = await r.json();
+  if (!r.ok){ $("#lx-est").textContent = j.error === "busy" ? lt("busy") : j.error === "key" ? lt("errkey") : j.error === "papers" ? lt("errp") : lt("nocoll"); return; }
+  hideSheet();
+  attach(j.job, true);
+}
 
-/* ---- live run: one row per paper, four stages each, driven by the run's own log lines ---- */
-function attach(job){
+// ---- live mode: the collection view shows the running review
+function emptyFor(job){ return {dossiers: [], collection: {}, run: {}, evidence: {}, files: {}, pages: {}, collection_name: base(job.collection)}; }
+function elapsed(){ if (!R) return 0; const end = R.final ? (R.final.ended || R.final.now) : Date.now() / 1000 - R.skew; return Math.max(0, (end || 0) - R.job.started); }
+function engineName(){ return R.job.mode === "local" && R.model ? R.model : (lt("m_" + R.job.mode) || [R.job.mode])[0]; }
+function liveModel(){
+  const B = summaryModel(), n = R.rows.length, k = R.rows.filter(r => r.state).length, has = D.dossiers.length > 0;
+  const st = R.final ? R.final.status : "running";
+  return Object.assign({}, B, {
+    kicker: esc(lt("kLive", D.collection_name || base(R.job.collection))),
+    title: `${esc(R.check ? lt("tCheck", n) : lt("tRun", n))}<span class="soft">${esc(lt("tDone", k, n))}</span>`,
+    lede: esc(R.check ? lt("ledeCheck") : lt("ledeRun", engineName(), R.job.lang)),
+    alerts: "", decision: lt("dec_" + st), tone: st === "failed" || st === "stopped" ? "r" : "b",
+    decsub: esc(lt("decsub", k, n)), decdef: esc(lt("decdef_" + st) || ""),
+    ro: {q: has ? B.ro.q : null, p: has ? B.ro.p : null, s: [Math.round(elapsed())], c: R.check ? null : [R.cost]},
+    ring: has ? B.ring : {},
+    rs: {q: has ? B.rs.q : lt(R.check ? "rsNoAI" : "rsWait"), p: has ? B.rs.p : lt(R.check ? "rsNoAI" : "rsWait"), s: lt(st === "running" ? "rsRunning" : "rsEnded"), c: lt(R.check ? "rsFree" : "rsCost")},
+    empty: has ? B.empty : lt("emptyLive")
+  });
+}
+function liveLeft(){
+  if (D.dossiers.length) return collLeft();
+  return `<section class="cardx"><div class="who"><span class="av">${ICON.doc}</span><b>${esc(D.collection_name || base(R.job.collection))}</b>` +
+    `<small>${esc(lt("whoSub", R.rows.length, R.check ? lt("m_check")[0] : engineName()))}</small></div>` +
+    `<div class="plist">${R.rows.map(r => `<div class="prow2" style="cursor:default"><span><b>${esc(pretty(r.id))}</b><small>${esc(r.id)}</small></span></div>`).join("")}</div></section>`;
+}
+function liveRight(){ return D.dossiers.length ? collRight() : ""; }
+const segNames = i => i === "c" ? lt("cstages") : R.check ? lt("chk") : lt("stages");
+const detailOf = (r, i) => r.detail ? (typeof r.detail === "function" ? r.detail() : r.detail) : i === "c" ? lt("coll_sub") : lt("wait");
+function segClass(r, k){ const bad = r.state === "err"; return k < r.st ? "ok" : k === r.st && bad ? "bad" : k === r.st && r.on ? "on" : ""; }
+function rowHTML(i, r){
+  const name = i === "c" ? lt("coll_row") : pretty(r.id);
+  return `<div class="lx-prow${r.state === "done" || (i === "c" && r.st >= 2) ? " fin" : ""}${r.state === "err" ? " err" : ""}" id="lx-row-${i}">` +
+    `<div><div class="nm" title="${esc(i === "c" ? "" : r.id)}">${esc(name)}</div><div class="dt">${esc(detailOf(r, i))}</div></div>` +
+    `<div class="lx-track">${segNames(i).map((s, k) => `<div class="lx-seg ${segClass(r, k)}"><span>${esc(s)}</span></div>`).join("")}</div></div>`;
+}
+function barPct(){
+  if (R.final && R.final.status === "done") return 100;
+  const per = R.check ? 1 : 4, total = R.rows.length * per + (R.check ? 0 : 2);
+  const units = R.rows.reduce((a, r) => a + Math.min(per, r.st + (r.on ? .5 : 0)), 0) + (R.check ? 0 : R.coll.st + (R.coll.on ? .5 : 0));
+  return Math.min(98, 100 * units / Math.max(1, total));
+}
+function doneHTML(){
+  const f = R.final; if (!f) return "";
+  let txt, cls = "lx-done";
+  if (f.status === "done") txt = lt("d_chk", R.rows.length, R.checked || "OK");
+  else if (f.status === "stopped"){ txt = [lt("d_stop")[0], D.dossiers.length ? lt("d_stop")[1] : ""]; cls += " fail"; }
+  else { const last = (logPre.textContent.trim().split("\n").filter(Boolean).pop() || "").replace(/^\d\d:\d\d:\d\d /, "");
+         txt = [lt("d_fail")[0], last ? last.slice(0, 260) : lt("d_fail")[1]]; cls += " fail"; }
+  return `<div class="${cls}"><div class="t">${esc(txt[0])}<small>${esc(txt[1])}</small></div><button class="pbtn" data-lx="close">${esc(lt("closeLive"))}</button></div>`;
+}
+function progressHTML(){
+  return `<section class="cardx lx-prog${R.final && R.final.status !== "done" ? " fail" : ""}" id="lx-prog"><div class="ph"><div><h2>${esc(lt("progT"))}</h2>` +
+    `<div class="sub">${esc(R.check ? lt("s_check") : lt("s_run"))}</div></div>${R.final ? "" : `<button class="lx-stop" data-lx="stop">${esc(lt("stop"))}</button>`}</div>` +
+    `<div class="lx-overall"><i id="lx-bar" style="width:${barPct().toFixed(1)}%"></i></div>` +
+    R.rows.map((r, i) => rowHTML(i, r)).join("") + (R.check ? "" : rowHTML("c", R.coll)) + `<div id="lx-donebox">${doneHTML()}</div></section>`;
+}
+function paintRow(i){
+  const r = i === "c" ? R.coll : R.rows[i], el = document.getElementById("lx-row-" + i);
+  if (el){
+    el.querySelector(".dt").textContent = detailOf(r, i);
+    el.classList.toggle("fin", r.state === "done" || (i === "c" && r.st >= 2));
+    el.classList.toggle("err", r.state === "err");
+    el.querySelectorAll(".lx-seg").forEach((s, k) => { s.className = "lx-seg " + segClass(r, k); });
+  }
+  const bar = $("#lx-bar"); if (bar) bar.style.width = barPct().toFixed(1) + "%";
+}
+function heroCount(){  // "k of n done" in the band follows each finished paper, without re-pouring the page
+  if (!R || !LIVE || LIVE.center !== progressHTML || CURRENT !== "summary") return;
+  const M = liveModel(); swapText($("#title"), M.title, 40); swapText($("#decsub"), M.decsub, 60);
+}
+function tick(){
+  if (!R || !LIVE || CURRENT !== "summary") return;
+  roll($("#ro-s"), [Math.round(elapsed())], dur);
+}
+function refreshData(){  // a dossier was written: pour the run's data into the page (once per burst of lines)
+  if (pendingData) return;
+  pendingData = setTimeout(async () => {
+    pendingData = 0;
+    if (!R || R.final) return;
+    const name = R.job.out, d = await fetchData(name);
+    if (d && R && LIVE && SHOWN === name) loadData(d, true);
+  }, 400);
+}
+function attach(job, fresh){
   if (es) es.close();
+  clearInterval(clock); clearTimeout(pendingData); pendingData = 0;
   const check = job.mode === "check";
-  R = {job, check, rows: job.papers.map(id => ({id, st: 0, on: false, detail: "", state: "", steps: 0})),
-       coll: {st: 0, on: false, detail: ""}, cost: 0, final: null, model: job.model || "", skew: Date.now() / 1000 - job.now};
-  $("#live").hidden = false; $("#live").classList.remove("fail");
-  $("#log").textContent = ""; $("#donebox").innerHTML = "";
-  $("#mcostbox").hidden = check;
-  $("#rows").innerHTML = R.rows.map((r, i) => rowHTML(i, r.id)).join("") + (check ? "" : rowHTML("c", null));
-  R.rows.forEach(paintRow); paintColl(); renderRunHead();
-  $("#run").disabled = true; $("#stop").hidden = false;
-  document.querySelectorAll("#setup .chip, #setup .mode").forEach(b => b.style.pointerEvents = "none");
-  clearInterval(clock);
-  clock = setInterval(tick, 250); tick();
+  R = {job, check, rows: job.papers.map(id => ({id, st: 0, on: false, detail: null, state: ""})),
+       coll: {st: 0, on: false, detail: null}, cost: 0, final: null, model: job.model || "", skew: Date.now() / 1000 - job.now, checked: null};
+  logPre.textContent = "";
+  logEl.querySelector("details").open = false;
+  LIVE = {model: liveModel, el: logEl, left: liveLeft, center: progressHTML, right: liveRight};
+  const same = SHOWN === job.out;
+  SHOWN = job.out;
+  paintNewBtn(); renderEst();
+  if (fresh || !same) loadData(emptyFor(job)); else redraw();
+  if (CURRENT !== "summary") show("summary");
+  scroller().scrollTo({top: 0, behavior: REDUCED ? "auto" : "smooth"});
+  clock = setInterval(tick, 1000);
   es = new EventSource("/api/events");
   es.onmessage = e => onLine(JSON.parse(e.data));
   es.addEventListener("end", e => { es.close(); es = null; finish(JSON.parse(e.data)); });
 }
-function rowHTML(i, id){
-  const segs = i === "c" ? t("cstages") : R.check ? t("chk") : t("stages");
-  const name = i === "c" ? `<span>${esc(t("coll_row"))}</span>` : `<span>${esc(pretty(id))}</span><small>${esc(id)}</small>`;
-  return `<div class="prow" id="row-${i}"><div><div class="nm">${name}</div><div class="dt"></div></div><div class="track">${segs.map(s => `<div class="seg"><span>${esc(s)}</span></div>`).join("")}</div></div>`;
-}
-function paintTrack(el, st, on, bad){
-  el.querySelectorAll(".seg").forEach((s, i) => {
-    s.classList.toggle("ok", i < st);
-    s.classList.toggle("on", i === st && on && !bad);
-    s.classList.toggle("bad", i === st && bad);
-  });
-}
-function paintRow(r, i){
-  i = i ?? R.rows.indexOf(r);
-  const el = $("#row-" + i); if (!el) return;
-  const segs = el.querySelectorAll(".seg span"), names = R.check ? t("chk") : t("stages");
-  segs.forEach((s, k) => s.textContent = names[k]);
-  el.querySelector(".nm small") && (el.querySelector(".nm small").textContent = r.id);
-  el.querySelector(".dt").textContent = r.detail ? (typeof r.detail === "function" ? r.detail() : r.detail) : t("wait");
-  el.classList.toggle("fin", r.state === "done");
-  el.classList.toggle("err", r.state === "err");
-  paintTrack(el, r.st, r.on, r.state === "err");
-}
-function paintColl(){
-  const el = $("#row-c"); if (!el) return;
-  el.querySelector(".nm span").textContent = t("coll_row");
-  el.querySelectorAll(".seg span").forEach((s, k) => s.textContent = t("cstages")[k]);
-  el.querySelector(".dt").textContent = R.coll.detail ? R.coll.detail() : t("coll_sub");
-  el.classList.toggle("fin", R.coll.st >= 2);
-  paintTrack(el, R.coll.st, R.coll.on, false);
-}
-function renderRunHead(){
-  const n = R.rows.length;
-  $("#ltitle").textContent = R.check ? t("t_check", n) : t("t_run", n);
-  $("#lsub").textContent = R.check ? t("s_check") : t("s_run", R.model || R.job.mode);
-  $("#mdone").textContent = `${R.rows.filter(r => r.state).length}/${n}`;
-  $("#mcost").textContent = "$" + R.cost.toFixed(3);
-  const per = R.check ? 1 : 4, total = n * per + (R.check ? 0 : 2);
-  const doneUnits = R.rows.reduce((a, r) => a + Math.min(per, r.st + (r.on ? .5 : 0)), 0) + (R.check ? 0 : R.coll.st + (R.coll.on ? .5 : 0));
-  $("#bar").style.width = (R.final && R.final.status === "done" ? 100 : Math.min(98, 100 * doneUnits / total)) + "%";
-}
-function tick(){
-  if (!R) return;
-  const end = R.final ? R.final.ended : Date.now() / 1000 - R.skew;
-  $("#mtime").textContent = fmtTime((end || 0) - R.job.started);
-}
 function rowFor(name){
   let i = R.rows.findIndex(r => r.id === name);
   if (i < 0) i = R.rows.findIndex(r => r.id.startsWith(name) || name.startsWith(r.id));
-  return i < 0 ? null : R.rows[i];
+  return i;
 }
 function onLine(line){
-  const pre = $("#log");
-  const atEnd = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 8;
-  pre.append(line + "\n");
-  if (atEnd) pre.scrollTop = pre.scrollHeight;
+  if (!R) return;
+  const atEnd = logPre.scrollTop + logPre.clientHeight >= logPre.scrollHeight - 8;
+  logPre.append(line + "\n");
+  if (atEnd) logPre.scrollTop = logPre.scrollHeight;
   const body = line.replace(/^\d\d:\d\d:\d\d /, "");
-  let m, r;
-  const set = (row, patch) => { Object.assign(row, patch); paintRow(row); };
+  let m, i;
+  const set = (i, patch) => { const r = i === "c" ? R.coll : R.rows[i], was = r.state; Object.assign(r, patch); paintRow(i); if (r.state !== was) heroCount(); };
   if ((m = body.match(/^Reviewing \d+ paper\(s\) from .* with (\S+), \d+ in parallel/))){ R.model = m[1].replace(/^anthropic:|^local:|^gemini:/, ""); }
-  else if ((m = body.match(/^\[([^\]]+)\] ingesting/)) && (r = rowFor(m[1]))) set(r, {st: 0, on: true, detail: () => t("reading")});
-  else if ((m = body.match(/^\[([^\]]+)\] (extraction, error hunt|stage 1|stage 2)/)) && (r = rowFor(m[1]))){ if (r.st < 1) set(r, {st: 1, on: true, detail: () => t("analysing")}); }
-  else if ((m = body.match(/^\s*\[([^\]]+)\] step (\d+): (.*?)\s*->\s*(ok|error)\s*$/)) && (r = rowFor(m[1]))){ const n = m[2], p = m[3]; if (r.st <= 1) set(r, {st: 1, on: true, steps: +n, detail: () => t("step", n, p)}); }
-  else if ((m = body.match(/^\[([^\]]+)\] error hunt.*?\): (\d+) problem/)) && (r = rowFor(m[1]))){ const n = m[2]; set(r, {st: 2, on: true, detail: () => t("hunt", n)}); }
-  else if ((m = body.match(/^\[([^\]]+)\] verifier: (\d+)\/(\d+)/)) && (r = rowFor(m[1]))){ const k = m[2], n = m[3]; set(r, {st: 3, on: true, detail: () => t("verified", k, n)}); }
-  else if ((m = body.match(/^\[([^\]]+)\] done in ([\d.]+)s, \$([\d.]+), citations kept (\d+)/)) && (r = rowFor(m[1]))){
-    const [s, c, k] = [m[2], m[3], m[4]]; R.cost += +c;
-    set(r, {st: 4, on: false, state: r.state === "err" ? "err" : "done", detail: r.state === "err" ? r.detail : () => t("pdone", Math.round(+s), c, k)});
+  else if ((m = body.match(/^\[([^\]]+)\] ingesting/)) && (i = rowFor(m[1])) >= 0) set(i, {st: 0, on: true, detail: () => lt("reading")});
+  else if ((m = body.match(/^\[([^\]]+)\] (extraction, error hunt|stage 1|stage 2)/)) && (i = rowFor(m[1])) >= 0){ if (R.rows[i].st < 1) set(i, {st: 1, on: true, detail: () => lt("analysing")}); }
+  else if ((m = body.match(/^\s*\[([^\]]+)\] step (\d+): (.*?)\s*->\s*(ok|error)\s*$/)) && (i = rowFor(m[1])) >= 0){ const n = m[2], p = m[3]; if (R.rows[i].st <= 1) set(i, {st: 1, on: true, detail: () => lt("step", n, p)}); }
+  else if ((m = body.match(/^\[([^\]]+)\] error hunt.*?\): (\d+) problem/)) && (i = rowFor(m[1])) >= 0){ const n = m[2]; set(i, {st: 2, on: true, detail: () => lt("hunt", n)}); }
+  else if ((m = body.match(/^\[([^\]]+)\] verifier: (\d+)\/(\d+)/)) && (i = rowFor(m[1])) >= 0){ const k = m[2], n = m[3]; set(i, {st: 3, on: true, detail: () => lt("verified", k, n)}); }
+  else if ((m = body.match(/^\[([^\]]+)\] done in ([\d.]+)s, \$([\d.]+), citations kept (\d+)/)) && (i = rowFor(m[1])) >= 0){
+    const [s, c, k] = [m[2], m[3], m[4]], r = R.rows[i]; R.cost += +c;
+    set(i, {st: 4, on: false, state: r.state === "err" ? "err" : "done", detail: r.state === "err" ? r.detail : () => lt("pdone", Math.round(+s), c, k)});
+    if (CURRENT === "summary") roll($("#ro-c"), [R.cost], usd);
+    refreshData();
   }
-  else if ((m = body.match(/^\[([^\]]+)\] reused existing dossier/)) && (r = rowFor(m[1]))) set(r, {st: 4, on: false, state: "done", detail: () => t("reused")});
-  else if ((m = body.match(/^\[([^\]]+)\] (ERROR|fatal)/)) && (r = rowFor(m[1]))) set(r, {state: "err", detail: () => t("perr")});
-  else if ((m = body.match(/^\[([^\]]+)\] (EMPTY|CANNOT READ):? ?(.*)/)) && (r = rowFor(m[1]))){ const w = m[3]; set(r, {st: 0, on: false, state: "err", detail: m[2] + (w ? ": " + w : "")}); }
-  else if ((m = body.match(/^\[([^\]]+)\] main=.*? \| (\d+) PDF\(s\), (\d+) pages, ([\d,]+) chars .*numeric-check flags (\d+)(.*)$/)) && (r = rowFor(m[1]))){
+  else if ((m = body.match(/^\[([^\]]+)\] reused existing dossier/)) && (i = rowFor(m[1])) >= 0){ set(i, {st: 4, on: false, state: "done", detail: () => lt("reused")}); refreshData(); }
+  else if ((m = body.match(/^\[([^\]]+)\] (ERROR|fatal)/)) && (i = rowFor(m[1])) >= 0){ set(i, {state: "err", detail: () => lt("perr")}); refreshData(); }
+  else if ((m = body.match(/^\[([^\]]+)\] (EMPTY|CANNOT READ):? ?(.*)/)) && (i = rowFor(m[1])) >= 0){ const w = m[3]; set(i, {st: 0, on: false, state: "err", detail: m[2] + (w ? ": " + w : "")}); }
+  else if ((m = body.match(/^\[([^\]]+)\] main=.*? \| (\d+) PDF\(s\), (\d+) pages, ([\d,]+) chars .*numeric-check flags (\d+)(.*)$/)) && (i = rowFor(m[1])) >= 0){
     const [np, pg, f, w] = [m[2], m[3], m[5], m[6]];
-    set(r, {st: 1, on: false, state: /WARNING/.test(w) ? "err" : "done",
-            detail: /WARNING/.test(w) ? "⚠ " + w.replace(/^\s*\|\s*WARNING:\s*/, "") : () => t("chkdone", np + " PDF", t("pages", pg), f)});
+    set(i, {st: 1, on: false, state: /WARNING/.test(w) ? "err" : "done",
+            detail: /WARNING/.test(w) ? "⚠ " + w.replace(/^\s*\|\s*WARNING:\s*/, "") : () => lt("chkdone", np + " PDF", lt("pages", pg), f)});
   }
   else if ((m = body.match(/^Checked \d+ paper folder\(s\) in [\d.]+ s: (.*)$/))){ R.checked = m[1]; }
-  else if (/^Collection summary/.test(body)){ Object.assign(R.coll, {st: 0, on: true, detail: () => t("csum")}); paintColl(); }
-  else if ((m = body.match(/^Viewer: .*\((\d+) citations linked/))){ const n = m[1]; Object.assign(R.coll, {st: 2, on: false, detail: () => t("cdone", n)}); paintColl(); }
+  else if (/^Collection summary/.test(body)) set("c", {st: 0, on: true, detail: () => lt("csum")});
+  else if ((m = body.match(/^Viewer: .*\((\d+) citations linked/))){ const n = m[1]; set("c", {st: 2, on: false, detail: () => lt("cdone", n)}); }
   else if ((m = body.match(/^Done: .*est\. \$([\d.]+)/))){ R.cost = +m[1]; }
-  renderRunHead();
 }
-function finish(job){
-  R.final = job; clearInterval(clock); tick();
-  if (job.status === "done" && !R.check){ R.coll.st = Math.max(R.coll.st, 2); R.coll.on = false; paintColl(); }
-  if (job.status === "done" && R.check) R.rows.forEach(r => { if (!r.state){ r.state = "done"; r.st = 1; paintRow(r); } });
-  if (job.status !== "done") R.rows.forEach(r => { if (r.on){ r.on = false; paintRow(r); } });
-  $("#live").classList.toggle("fail", job.status !== "done");
-  $("#stop").hidden = true;
-  renderRunHead(); renderDone(job);
-  document.querySelectorAll("#setup .chip, #setup .mode").forEach(b => b.style.pointerEvents = "");
-  renderEst();
-  fetch("/api/state").then(r => r.json()).then(s => { S.runs = s.runs; S.keys = s.keys; renderRuns(); });
-  if (job.viewer) setTimeout(() => openViewer(job.viewer, job.out), 900);
-}
-function renderDone(job){
-  let txt, cls = "done";
-  if (job.status === "done") txt = R.check ? t("d_chk", R.rows.length, R.checked || "OK") : t("d_ok", fmtDur((job.ended || 0) - job.started), "$" + R.cost.toFixed(3), R.rows.length);
-  else if (job.status === "stopped"){ txt = t("d_stop"); cls += " fail"; }
-  else {  // say why right away: the run's last line is usually the reason (e.g. the API refused the key)
-    const last = ($("#log").textContent.trim().split("\n").filter(Boolean).pop() || "").replace(/^\d\d:\d\d:\d\d /, "");
-    txt = [t("d_fail")[0], last ? last.slice(0, 260) : t("d_fail")[1]]; cls += " fail";
-    document.querySelector("details.log").open = true;
+async function finish(job){
+  R.final = job; clearInterval(clock); clearTimeout(pendingData); pendingData = 0;
+  if (job.status === "done" && R.check) R.rows.forEach(r => { if (!r.state){ r.state = "done"; r.st = 1; } });
+  R.rows.forEach(r => { r.on = false; }); R.coll.on = false;
+  if (job.status === "done" && !R.check) R.coll.st = 2;
+  paintNewBtn();
+  loadState().then(() => renderSheet());
+  if (job.status === "done" && !R.check && job.has_viewer){
+    const d = await fetchData(job.out);
+    if (d && SHOWN === job.out){
+      const n = d.dossiers.length, cost = ((d.run || {}).run || {}).cost_usd;
+      LIVE = null; loadData(d);
+      toast(lt("toast", fmtDur(elapsed()), cost != null ? "$" + Number(cost).toFixed(3) : "", n));
+      return;
+    }
   }
-  $("#donebox").innerHTML = `<div class="${cls}"><div class="t">${esc(txt[0])}<small>${esc(txt[1])}</small></div>${job.viewer ? `<button class="open" id="openres">${esc(t("open"))}</button>` : ""}</div>`;
-  if (job.viewer) $("#openres").onclick = () => openViewer(job.viewer, job.out);
+  if (job.status !== "done") logEl.querySelector("details").open = true;
+  if (LIVE && LIVE.center === progressHTML) redraw();
 }
-function openViewer(url, name){
-  const u = url + "?lang=" + LANG;
-  const f = $("#frame");
-  if (f.dataset.src !== u){ f.dataset.src = u; f.src = u; }
-  $("#ovname").textContent = "outputs/" + name;
-  $("#ovtab").href = u;
-  $("#ov").classList.add("on"); $("#ov").setAttribute("aria-hidden", "false");
-  document.body.style.overflow = "hidden";
-  f.onload = () => { try { f.contentWindow.focus(); } catch (e) {} };
-  setTimeout(() => { try { f.contentWindow.focus(); } catch (e) {} }, 750);
+function closeLive(){
+  R = null; paintNewBtn();
+  if (D.dossiers.length){ LIVE = null; redraw(); return; }
+  const last = (S && S.runs || [])[0];
+  if (last) openRun(last.name); else idle();
 }
-$("#back").onclick = () => { $("#ov").classList.remove("on"); $("#ov").setAttribute("aria-hidden", "true"); document.body.style.overflow = ""; };
-document.addEventListener("keydown", e => { if (e.key === "Escape" && $("#ov").classList.contains("on")) $("#back").click(); });
-load();
-</script>
-</body>
-</html>
+
+// ---- nothing to show yet: an invitation instead of an empty dashboard
+function idle(){
+  LIVE = {el: document.createElement("div"), left: () => "", right: () => "",
+    model: () => Object.assign({}, summaryModel(), {kicker: esc(lt("idleK")), title: `${esc(lt("idleT"))}<span class="soft">${esc(lt("idleSoft"))}</span>`,
+      lede: esc(lt("idleLede")), alerts: "", decision: "-", tone: "g", decsub: esc(lt("idleDec")), decdef: "",
+      ro: {q: null, p: null, s: null, c: null}, ring: {}, rs: {q: "", p: "", s: "", c: ""}, empty: lt("emptyIdle")}),
+    center: () => `<section class="cardx lx-cta"><div class="ph"><div><h2>${esc(lt("ctaT"))}</h2></div></div><p>${esc(lt("ctaS"))}</p>` +
+      `<button class="pbtn dark" data-lx="new">${PLUS}${esc(lt("newBtn"))}</button></section>`};
+  redraw();
+}
+
+// ---- events
+document.addEventListener("click", ev => {
+  const el = (ev.target.closest ? ev.target : document.body).closest("[data-lx]"); if (!el) return;
+  const a = el.dataset.lx;
+  if (a === "new"){ if (busy()){ show("summary"); scroller().scrollTo({top: 0, behavior: REDUCED ? "auto" : "smooth"}); } else openSheet(); }
+  else if (a === "hide") hideSheet();
+  else if (a === "run") start();
+  else if (a === "stop") POST("/api/stop");
+  else if (a === "close") closeLive();
+  else if (a === "load") reloadColl();
+  else if (a === "open") openRun(el.dataset.run);
+  else if (a === "all" || a === "none"){ if (busy()) return; sel = new Set(a === "all" ? S.papers : []); renderSheet(); }
+  else if (a === "chip"){ if (busy()) return; const p = el.dataset.p; sel.has(p) ? sel.delete(p) : sel.add(p);
+    el.classList.toggle("on", sel.has(p)); $("#lx-selinfo").textContent = lt("sel", sel.size, S.papers.length); renderEst(); }
+  else if (a === "mode"){ if (busy()) return; mode = el.dataset.m; renderSheet(); }
+});
+// while the sheet is open, the arrow keys stay in it (they would turn the papers behind it) and Escape closes it
+window.addEventListener("keydown", e => {
+  if (!sheetOpen()) return;
+  if (e.key === "Escape"){ hideSheet(); e.stopImmediatePropagation(); }
+  else if (e.key.startsWith("Arrow")) e.stopImmediatePropagation();
+}, true);
+LANG_HOOKS.push(() => { paintNewBtn(); renderSheet(); logEl.querySelector("summary").textContent = lt("log"); });
+
+(async function boot(){
+  logEl.querySelector("summary").textContent = lt("log");
+  paintNewBtn();
+  const empty = !D.dossiers.length && !SHOWN;
+  if (empty) idle();  // before the first paint: no empty dashboard flashes by
+  await loadState();
+  sel = new Set(S.papers);
+  mode = ["anthropic", "gemini", "local", "check"].find(available) || "check";
+  renderSheet();
+  if (S.job && S.job.status === "running") attach(S.job, false);
+  else if (empty) openSheet();
+})();
+})();
 """
 
 if __name__ == "__main__":
