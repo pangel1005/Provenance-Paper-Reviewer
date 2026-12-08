@@ -66,7 +66,10 @@ marked. A judge can check any finding in seconds. Two 3D charts give the overvie
 per claim (height: verified quotes behind it; colour: Verified, Contradicted or Cannot be assessed), and per paper an
 *evidence skyline* with one block per page, data sheet or reproduction step. Every block opens its source. The page
 keeps one layout for every paper: moving to the next one (← →) re-sets the readouts, blocks and sections in place, so
-two papers can be compared section by section.
+two papers can be compared section by section. The labels switch between Spanish and English; citations are compact
+chips that show their quote on hover, and secondary detail opens on demand. For a live demonstration, `launcher.py`
+starts a review from a local page with one button, shows each paper's stages as they happen, and opens the viewer
+when the run ends.
 
 ## Design decisions
 

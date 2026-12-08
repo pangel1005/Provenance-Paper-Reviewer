@@ -261,7 +261,10 @@ header{height:60px;display:flex;align-items:center;gap:16px;padding:0 20px;backg
 svg.dots{max-width:100%;height:auto}
 .dots .off{opacity:.07}
 header .coll{color:var(--muted);font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-left:1px solid var(--line);padding-left:14px}
-header .hint{margin-left:auto;color:var(--muted);font-size:13px;white-space:nowrap}
+header .hint{margin-left:auto;color:var(--muted);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lang{display:flex;flex:none;background:var(--surf2);border:1px solid var(--line);border-radius:10px;padding:3px;margin-left:12px}
+.lang button{border:0;background:none;border-radius:7px;padding:3px 10px;cursor:pointer;font:600 12.5px var(--mono);color:var(--muted);transition:background .25s,color .25s,box-shadow .25s}
+.lang button.on{background:var(--surf);color:var(--ink);box-shadow:var(--sh1)}
 kbd{font:600 11.5px var(--mono);border:1px solid var(--line2);border-bottom-width:2px;border-radius:5px;padding:0 5px;background:var(--surf);color:var(--ink2)}
 
 /* layout: the evidence column exists only while a source is open */
@@ -275,6 +278,7 @@ nav .ind{position:absolute;left:0;top:0;z-index:0;border-radius:12px;background:
   box-shadow:0 1px 2px rgba(60,45,20,.06),0 10px 22px -16px rgba(60,45,20,.45);pointer-events:none;
   transition:transform .5s var(--ease),width .5s var(--ease),height .5s var(--ease)}
 nav .ind::before{content:"";position:absolute;left:-1px;top:12px;bottom:12px;width:3px;border-radius:2px;background:var(--red)}
+#navlist{display:contents}
 nav .pn{font-weight:600;font-size:14.5px;color:var(--ink)}
 nav .ps{font-size:13px;color:var(--muted);margin-top:5px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 main{overflow:auto;container-type:inline-size;
@@ -307,6 +311,8 @@ p{color:var(--ink2)}
 .win{background:linear-gradient(#f5f1e9,#fbf8f3);border-radius:12px;padding:12px 14px;margin-top:8px;
   box-shadow:inset 0 1px 3px rgba(60,45,20,.16),inset 0 0 0 1px rgba(60,45,20,.06),0 1px 0 rgba(255,255,255,.9)}
 #decsub{font-size:13.5px;color:var(--muted);margin-top:8px}
+#decdef{font-size:13px;color:var(--ink2);margin-top:4px;line-height:1.45}
+#decdef:empty{display:none}
 .stepper{display:flex;align-items:center;gap:10px;margin-top:14px;padding-top:12px;border-top:1px dashed var(--line)}
 .sbtn{width:38px;height:38px;flex:none;border-radius:12px;border:1px solid var(--line);background:var(--surf2);cursor:pointer;font-size:19px;line-height:1;
   box-shadow:var(--sh1);transition:transform .18s var(--ease),box-shadow .18s,border-color .18s}
@@ -328,9 +334,8 @@ p{color:var(--ink2)}
 .led rect.gap{opacity:0}
 .led.b{color:var(--blue)} .led.r{color:var(--red)} .led.g{color:#a39c90}
 .ropanel{padding:16px 18px}
-.ros{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px}
-@container (max-width:900px){.ros{grid-template-columns:repeat(3,minmax(0,1fr))}}
-@container (max-width:520px){.ros{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.ros{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+@container (max-width:620px){.ros{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .ro .win{margin:0;padding:13px 12px;transition:box-shadow .3s}
 .ro .l{font-size:13px;color:var(--muted);margin-top:8px}
 .lrow{display:flex;align-items:center;gap:14px 18px;margin-top:16px;flex-wrap:wrap}
@@ -354,7 +359,7 @@ p{color:var(--ink2)}
 .chartmsg.on{opacity:1}
 svg.iso{display:block;overflow:visible}
 svg.iso .tile{fill:#e7e1d6;stroke:#f6f2ea;stroke-width:1}
-svg.iso .shadows polygon{fill:rgba(70,50,20,.2)}
+svg.iso .shadows polygon{fill:rgba(70,50,20,.13)}
 svg.iso g.bar{transition:transform .22s var(--ease)}
 svg.iso g.bar polygon.top{stroke:rgba(255,255,255,.4);stroke-width:.8}
 svg.iso g.bar.c{cursor:pointer}
@@ -374,13 +379,6 @@ svg.iso .labset{transition:opacity .45s}
   transition:transform .18s var(--ease),box-shadow .18s,border-color .18s}
 .clist button b{color:var(--red);font-weight:650}
 .clist button:hover{border-color:var(--red);transform:translateX(3px);box-shadow:0 8px 16px -12px rgba(240,71,26,.6)}
-.flatwrap{overflow-x:auto;margin-top:18px;padding-top:14px;border-top:1px dashed var(--line)}
-.flatwrap:empty{display:none}
-.flat{display:grid;gap:3px;align-items:center;width:max-content}
-.flat .fl{font-size:13px;color:var(--muted);padding-right:10px;white-space:nowrap}
-.flat .sq{width:14px;height:14px;border-radius:3px;background:#e6e0d5}
-.flat .sq.c{cursor:pointer;box-shadow:inset 0 -2px 0 rgba(0,0,0,.16);transition:transform .15s}
-.flat .sq.c:hover{transform:translateY(-2px);outline:2px solid var(--ink);outline-offset:1px}
 
 /* paper cards */
 .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}
@@ -431,7 +429,17 @@ svg.hex polygon.c:hover{filter:brightness(1.15);transform:scale(1.18)}
 .claim .rep{font-size:13.5px;color:var(--muted)}
 .claim .as{border-left:1px solid var(--line);padding-left:22px}
 @container (max-width:860px){.claim .as{border-left:0;padding-left:0;border-top:1px solid var(--line);padding-top:12px}}
-.ev{margin-top:10px;color:var(--ink2);font-size:14.5px}
+.claim .rat{color:var(--ink2)}
+.ev{margin-top:12px;color:var(--ink2);font-size:14.5px}
+.ev .cites{margin-top:6px}
+.pill.eff-supports{color:var(--blue);border-color:var(--blue-line)} .pill.eff-contradicts{color:var(--red);border-color:var(--red-line)}
+.sumt{margin:0;font-size:16px;color:var(--ink2)}
+.prob{position:relative;overflow:hidden;padding-left:22px}
+.prob::before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--grey)}
+.prob.p-critical::before{background:var(--red)} .prob.p-major::before{background:#ff9a73}
+.prob .hd{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px}
+.prob .pt{color:var(--ink2)}
+.item{margin-bottom:12px} .item:last-child{margin-bottom:0}
 .cols3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
 @container (max-width:900px){.cols3{grid-template-columns:1fr}}
 .cols2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
@@ -441,14 +449,35 @@ svg.hex polygon.c:hover{filter:brightness(1.15);transform:scale(1.18)}
 .kv div:nth-child(odd){color:var(--muted)}
 .kv > div{min-width:0;overflow-wrap:anywhere}
 @container (max-width:480px){.kv{grid-template-columns:1fr;gap:2px}.kv div:nth-child(even){margin-bottom:10px}}
-.cites{margin:8px 0 0;padding:0;list-style:none}
-.cite{display:block;width:100%;text-align:left;border:1px solid var(--line);background:var(--surf2);border-radius:10px;padding:7px 11px;margin:6px 0;cursor:pointer;
-  transition:border-color .15s,background .15s,transform .18s var(--ease),box-shadow .18s}
-.cite:hover{border-color:var(--blue-line);background:#f6f8ff;transform:translateY(-1px);box-shadow:0 8px 18px -14px rgba(42,85,229,.6)}
-.cite.active{border-color:var(--red);background:var(--red-bg)}
-.cite .loc{font-size:12.5px;color:var(--blue);font-weight:600;overflow-wrap:anywhere}
-.cite .q{font-size:14px;color:var(--ink2);display:block;margin-top:2px;overflow-wrap:anywhere}
-.nocite{font-size:13px;color:var(--muted);font-style:italic}
+.cites{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 0}
+.cite{display:inline-flex;align-items:center;gap:6px;max-width:100%;border:1px solid var(--blue-line);background:var(--blue-bg);color:var(--blue);
+  border-radius:999px;padding:2px 10px 2px 8px;font:600 12.5px/1.5 var(--sans);cursor:pointer;
+  transition:background .18s,color .18s,border-color .18s,transform .18s var(--ease),box-shadow .18s}
+.cite::before{content:"";flex:none;width:6px;height:6px;border-radius:2px;background:currentColor;opacity:.75}
+.cite span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cite:hover{background:var(--blue);border-color:var(--blue);color:#fff;transform:translateY(-1px);box-shadow:0 8px 16px -10px rgba(42,85,229,.7)}
+.cite.active{background:var(--red);border-color:var(--red);color:#fff}
+.nocite{font-size:13px;color:var(--muted);font-style:italic;margin-top:8px}
+/* folded blocks */
+details.fold{margin:16px 0 0;border:1px solid var(--line);border-radius:14px;background:var(--surf);box-shadow:var(--sh1)}
+details.fold > summary{list-style:none;cursor:pointer;padding:11px 16px;font-weight:600;display:flex;align-items:center;gap:10px;border-radius:14px;transition:background .2s}
+details.fold > summary::-webkit-details-marker{display:none}
+details.fold > summary::before{content:"";flex:none;width:7px;height:7px;border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);
+  transform:rotate(-45deg);transition:transform .3s var(--ease);margin:0 2px 0 1px}
+details.fold[open] > summary::before{transform:rotate(45deg)}
+details.fold > summary:hover{background:var(--surf2)}
+details.fold .fb{overflow:hidden}
+details.fold .fi{padding:2px 16px 16px}
+details.fold.quiet{border:0;background:none;box-shadow:none;margin:6px 0 0}
+details.fold.quiet > summary{padding:4px 0;font-weight:500;font-size:13px;color:var(--muted)}
+details.fold.quiet > summary:hover{background:none;color:var(--ink)}
+details.fold.quiet .fi{padding:0 0 6px}
+details.fold.quiet ul{margin:4px 0 0;padding-left:18px}
+details.fold.evf{margin-top:12px;border-top:1px dashed var(--line);border-radius:0;padding-top:4px}
+details.fold.evf > summary{font-size:13.5px;color:var(--ink2);font-weight:600}
+.effs{display:inline-flex;gap:4px;flex-wrap:wrap}
+.effs .pill{margin:0}
+details.fold.evf .ev:first-child{margin-top:4px}
 .scroll{overflow-x:auto}
 table.grid{border-collapse:collapse;width:100%;font-size:14px}
 table.grid th,table.grid td{border-bottom:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:top}
@@ -498,6 +527,7 @@ table.sheet td.hitcell{background:var(--red) !important;color:#fff;font-weight:7
   aside{position:fixed;inset:0 0 0 auto;width:min(560px,94vw);z-index:20;box-shadow:-20px 0 40px rgba(40,30,10,.25)}
   .app:not(.ev) aside{display:none}
   header .hint{display:none}
+  .lang{margin-left:auto}
   header .coll{min-width:0}
 }
 @media (max-width:560px){header .coll{display:none}}
@@ -509,27 +539,28 @@ table.sheet td.hitcell{background:var(--red) !important;color:#fff;font-weight:7
   <div class="mark" aria-hidden="true"><i></i><i class="e"></i><i class="o"></i><i class="e"></i><i></i><i class="e"></i><i></i><i class="e"></i><i></i></div>
   <span id="wordmark"></span>
   <span class="coll" id="coll"></span>
-  <span class="hint"><kbd>←</kbd> <kbd>→</kbd> switch paper · click any block, hexagon or quote to open its source</span>
+  <span class="hint" id="hint"></span>
+  <div class="lang" role="group" aria-label="Language / Idioma"><button data-lang="es">ES</button><button data-lang="en">EN</button></div>
 </header>
 <div class="app" id="app">
-  <nav id="nav"><div class="ind" id="navind"></div></nav>
+  <nav id="nav"><div class="ind" id="navind"></div><div id="navlist"></div></nav>
   <main id="main"><div class="wrap">
     <section class="hero">
       <div>
         <div class="kicker" id="kicker"></div>
         <h1 id="title"></h1>
         <p class="lede" id="lede"></p>
-        <p id="why"></p>
         <div class="slot" id="alerts"></div>
       </div>
       <div class="instr">
-        <div class="cap"><span>Recommendation</span><span id="pos"></span></div>
-        <div class="win"><span class="led" id="dec" data-cell="7" data-wrap="1"></span></div>
+        <div class="cap"><span data-t="rec"></span><span id="pos"></span></div>
+        <div class="win"><span class="led" id="dec" data-cell="7" data-wrap="1" data-acc="1"></span></div>
         <div id="decsub"></div>
+        <div id="decdef"></div>
         <div class="stepper">
-          <button class="sbtn" data-step="-1" id="prev" aria-label="Previous">‹</button>
+          <button class="sbtn" data-step="-1" id="prev">‹</button>
           <div class="pips" id="pips"></div>
-          <button class="sbtn" data-step="1" id="next" aria-label="Next">›</button>
+          <button class="sbtn" data-step="1" id="next">›</button>
         </div>
         <div id="nextname"></div>
       </div>
@@ -539,34 +570,33 @@ table.sheet td.hitcell{background:var(--red) !important;color:#fff;font-weight:7
       <div class="lrow">
         <div class="lbar" aria-hidden="true"><i class="sv"></i><i class="sx"></i><i class="sc"></i></div>
         <div class="lkey">
-          <span><span class="sw" style="background:var(--blue)"></span>Verified <b id="nV">0</b></span>
-          <span><span class="sw" style="background:var(--red)"></span>Contradicted <b id="nX">0</b></span>
-          <span><span class="sw" style="background:var(--grey)"></span>Cannot be assessed <b id="nC">0</b></span>
+          <span><span class="sw" style="background:var(--blue)"></span><span data-t="lV"></span> <b id="nV">0</b></span>
+          <span><span class="sw" style="background:var(--red)"></span><span data-t="lX"></span> <b id="nX">0</b></span>
+          <span><span class="sw" style="background:var(--grey)"></span><span data-t="lC"></span> <b id="nC">0</b></span>
         </div>
       </div>
     </section>
     <section class="panel" id="stage">
       <div class="ph"><h2 id="stageT"></h2><span class="sub" id="stageS"></span></div>
       <div class="chartrow"><div class="chart" id="chart"><div class="chartmsg" id="chartmsg"></div></div><div class="notes slot" id="notes"></div></div>
-      <div class="flatwrap slot" id="flat"></div>
     </section>
     <div class="slot" id="body">
       <div id="bodySum" hidden></div>
       <div id="bodyPaper" hidden>
-        <h2><span class="ix">01</span>Summary</h2>
+        <h2><span class="ix">01</span><span data-t="hSum"></span></h2>
         <div class="slot" data-slot="summary"></div>
-        <h2><span class="ix">02</span>Main claims and evidence check<span class="cnt" id="cntClaims"></span></h2>
-        <div class="sub">Each claim with the passage that states it, and the assessment with the evidence behind its label.</div>
+        <h2><span class="ix">02</span><span data-t="hClaims"></span><span class="cnt" id="cntClaims"></span></h2>
+        <div class="sub" data-t="sClaims"></div>
         <div class="slot" data-slot="claims"></div>
-        <h2><span class="ix">03</span>Data and code check<span class="cnt" id="cntData"></span></h2>
-        <div class="sub">Analyses re-run in Python from the supplied files; every script and its output is saved and citable.</div>
+        <h2><span class="ix">03</span><span data-t="hData"></span><span class="cnt" id="cntData"></span></h2>
+        <div class="sub" data-t="sData"></div>
         <div class="slot" data-slot="data"></div>
-        <h2><span class="ix">04</span>Reporting gaps<span class="cnt" id="cntGaps"></span></h2>
-        <div class="sub">Problems documented in the paper, most serious first, then information that is missing.</div>
+        <h2><span class="ix">04</span><span data-t="hGaps"></span><span class="cnt" id="cntGaps"></span></h2>
+        <div class="sub" data-t="sGaps"></div>
         <div class="slot" data-slot="gaps"></div>
-        <h2><span class="ix">05</span>Questions for the authors<span class="cnt" id="cntQ"></span></h2>
+        <h2><span class="ix">05</span><span data-t="hQ"></span><span class="cnt" id="cntQ"></span></h2>
         <div class="slot" data-slot="questions"></div>
-        <h2><span class="ix">06</span>Recommendation</h2>
+        <h2><span class="ix">06</span><span data-t="hRec"></span></h2>
         <div class="slot" data-slot="rec"></div>
         <div class="slot" data-slot="foot"></div>
       </div>
@@ -580,19 +610,193 @@ const D = __DATA__;
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const CITES = [];  // append-only: index -> citation object, so markup built earlier stays valid
+
+// ---- language: Spanish by default, English one click away. The review text itself is the model's, in the paper's language.
+const pl = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+const I18N = {
+  es: {
+    brand: "REVISIÓN TRAZABLE", doc: n => `Dossiers de revisión · ${n}`,
+    hint: `<kbd>←</kbd> <kbd>→</kbd> cambiar de artículo · clic en un bloque o una cita para ver su fuente`,
+    rec: "Recomendación", coll: "Colección", papers: "Artículos", prev: "Anterior", nextA: "Siguiente",
+    navColl: n => `${pl(n, "artículo", "artículos")} · mapa de afirmaciones`,
+    pos: (i, n) => `Artículo ${i} / ${n}`, next: s => `Siguiente: ${s}`, last: "Último artículo",
+    lV: "Verificadas", lX: "Contradichas", lC: "No evaluables",
+    L: {"Verified": "Verificada", "Contradicted": "Contradicha", "Cannot be assessed": "No evaluable"},
+    V: {"Supported": "respaldada", "Partially supported": "respaldada en parte", "Not supported": "no respaldada", "Cannot be assessed": "no evaluable"},
+    DEC: {"Accept": "Aceptar", "Minor revision": "Revisión menor", "Major revision": "Revisión mayor", "Reject": "Rechazar"},
+    DEF: {"Accept": "Publicable tal como está.",
+          "Minor revision": "Publicable tras correcciones pequeñas: aclaraciones o erratas.",
+          "Major revision": "Publicable solo tras cambios de fondo: reanalizar, corregir errores o aportar datos que faltan.",
+          "Reject": "Los problemas son de fondo: no se recomienda publicarlo."},
+    LEV: {"high": "alta", "medium": "media", "low": "baja"}, conf: l => `confianza ${l}`,
+    IMP: {"primary": "principal", "secondary": "secundaria"},
+    SEV: {"critical": "crítico", "major": "grave", "minor": "menor"},
+    EFF: {"supports": "respalda", "contradicts": "contradice", "limits": "limita", "context": "contexto"},
+    CAT: {"methods": "Métodos", "statistics": "Estadística", "results": "Resultados", "internal inconsistency": "Inconsistencia interna",
+          "data": "Datos", "code": "Código", "figures/tables": "Figuras y tablas", "interpretation/overclaiming": "Interpretación exagerada",
+          "correction/erratum": "Corrección o errata"},
+    CHK: {"ratio_ci": "razón frente a su intervalo", "p_from_ci": "valor p desde el intervalo", "statcheck": "prueba estadística recalculada",
+          "percent": "porcentaje recalculado", "quantifier_vs_count": "cuantificador frente a conteo",
+          "abstract_number_unmatched": "número del resumen sin respaldo", "data_value_not_in_paper": "valor de datos ausente del artículo"},
+    RO: {q: "citas verificadas", p: "reproducciones que coinciden", s: "segundos", c: "costo estimado"},
+    KIND: {paper: "Texto del artículo", supp: "PDF suplementario", data: "Tabla de datos", repro: "Script o salida de reproducción", other: "Código o texto"},
+    ROW: {paper: "Artículo", supp: "Suplemento", data: "Datos", repro: "Reproducción", other: "Otros archivos"},
+    page: n => `p. ${n}`, pageW: n => `página ${n}`, stepW: n => `paso ${n}`, sheet: s => `hoja ${s}`, flagged: "señalada",
+    nQ: n => pl(n, "cita", "citas"),
+    kColl: n => `Colección · ${n}`,
+    tColl: (x, tt) => x ? `${x} de ${tt} afirmaciones contradichas` : tt ? "Ninguna afirmación contradicha" : "No se evaluaron afirmaciones",
+    tCollSoft: n => `en ${pl(n, "artículo", "artículos")}`,
+    ledeColl: (cit, rej, s, c) => `${cit} citas comprobadas palabra por palabra contra los archivos fuente${rej ? `; ${rej} rechazadas` : ", ninguna rechazada"}.` +
+                                  (s != null ? ` Revisión completa en ${s} s por unos $${c}.` : ""),
+    decColl: (k, n, o) => `Recomendación para ${k} de ${pl(n, "artículo", "artículos")}${o ? "; " + o : ""}`,
+    stColl: "Mapa de afirmaciones", ssColl: "Un bloque por afirmación. Altura: citas verificadas que la sostienen. Color: su etiqueta.",
+    emptyColl: "No se extrajeron afirmaciones de ningún artículo; la página de cada uno explica por qué.",
+    contra: "Afirmaciones contradichas", none: "Ninguna",
+    tipClaim: (s, id, l, q) => `${s} · ${id} · ${l} · ${pl(q, "cita", "citas")}`,
+    kPaper: (i, n) => `Artículo ${i} de ${n}`,
+    tPaper: (x, tt) => x ? `${x} de ${tt} afirmaciones contradichas` : tt ? "ninguna afirmación contradicha" : "no se evaluaron afirmaciones",
+    ledePaper: (nv, nr, maj) => (nr ? `${nv} de ${nr} reproducciones coinciden con el artículo. ` : "") +
+                                (maj ? `${pl(maj, "problema grave documentado", "problemas graves documentados")}, cada uno con su fuente.` : "Ningún problema grave documentado."),
+    errPipe: "Error del proceso:", warn: "Aviso:",
+    stPaper: "Horizonte de evidencia",
+    ssPaper: "Un bloque por página, hoja de datos o paso de reproducción. Altura: citas verificadas. Naranja: lo cita un problema o una evidencia en contra.",
+    emptyPaper: "Este artículo no tiene citas verificadas, así que no hay horizonte que dibujar.",
+    distinct: "Citas distintas verificadas", flaggedLoc: "Ubicaciones señaladas", key17: "de 1 a 7+ citas", keyFlag: "señaladas",
+    evid: "Evidencia", hSum: "Resumen", hClaims: "Afirmaciones principales",
+    sClaims: "Cada afirmación con su etiqueta y la evidencia que la sostiene. Cada cita abre la página o la celda de donde sale.",
+    hData: "Datos y código", sData: "Análisis repetidos en Python con los archivos entregados; cada script y su salida quedan guardados.",
+    hGaps: "Problemas detectados", sGaps: "Documentados en el artículo, del más grave al menos grave.",
+    hQ: "Preguntas para los autores", hRec: "Recomendación",
+    study: ["Diseño", "Muestra", "Fuentes de datos"], reported: "Reportado", noAssess: "Sin evaluación.", noClaims: "No se extrajeron afirmaciones.",
+    dcc: {verified: "Reproducido", failed: "No coincide o falló", not_run: "No se pudo ejecutar"}, noneShort: "Ninguno.",
+    repVs: (a, b) => `reportado <code>${a}</code> · reproducido <code>${b}</code>`,
+    scripts: "Scripts de reproducción", stepH: ["Paso", "Propósito", "Script"], error: "error",
+    noneDoc: "No se documentaron problemas.", affects: s => `afecta a ${s}`,
+    autoChecks: "Chequeos numéricos automáticos", missing: "Información que falta", why: "Por qué importa:",
+    noneQ: "Ninguna.",
+    foot: (ok, bad) => `${ok} citas verificadas palabra por palabra contra los archivos fuente; ${bad} rechazadas y eliminadas. Los números de página son índices del PDF.`,
+    runLine: (s, c, m) => `Ejecución: ${s} s · costo estimado $${c}${m ? " · " + m : ""}`,
+    ppNotes: "Ajustes deterministas aplicados después del modelo",
+    noCite: "Sin ubicación verificable",
+    cb01: "Qué muestra la colección", cb02: "Artículos", cb03: "De dónde salen las citas",
+    cb03s: "Un hexágono por cita verificada distinta, según el tipo de archivo donde se encontró.",
+    cb04: "En toda la colección",
+    boxes: ["Hallazgos en conflicto entre artículos", "Estudios que comparten datos o recursos", "Debilidades comunes", "Evidencia adicional necesaria"],
+    noneId: "No se identificó ninguno.", overlap: "Coincidencias por hash de archivo, nombre de cohorte e ID de acceso",
+    noOverlap: "Ningún archivo de datos, cohorte o ID de acceso aparece en más de un artículo.",
+    cardCounts: (v, x, c) => `${v} verificadas · ${x} contradichas · ${c} no evaluables`,
+    cardQ: "citas", cardMaj: n => n === 1 ? "problema grave" : "problemas graves",
+    distinctQ: n => pl(n, "cita distinta", "citas distintas"),
+    runColl: (s, c, n, m) => `Ejecución: ${s} s · costo estimado $${c} · ${pl(n, "artículo", "artículos")}${m ? " · " + m : ""}`,
+    noPreview: e => `Vista previa no disponible${e ? ` (${e})` : ""}.`,
+    noRects: "El pasaje se verificó en el texto de la página, pero su posición exacta no se pudo dibujar sobre la imagen.",
+    sheetInfo: (s, n) => `Hoja '${s}', ${n} filas`, closeEv: "Cerrar la evidencia"
+  },
+  en: {
+    brand: "TRACEABLE REVIEW", doc: n => `Review dossiers · ${n}`,
+    hint: `<kbd>←</kbd> <kbd>→</kbd> switch paper · click a block or a citation to open its source`,
+    rec: "Recommendation", coll: "Collection", papers: "Papers", prev: "Previous", nextA: "Next",
+    navColl: n => `${pl(n, "paper", "papers")} · claim landscape`,
+    pos: (i, n) => `Paper ${i} / ${n}`, next: s => `Next: ${s}`, last: "Last paper",
+    lV: "Verified", lX: "Contradicted", lC: "Cannot be assessed",
+    L: {"Verified": "Verified", "Contradicted": "Contradicted", "Cannot be assessed": "Cannot be assessed"},
+    V: {"Supported": "supported", "Partially supported": "partially supported", "Not supported": "not supported", "Cannot be assessed": "cannot be assessed"},
+    DEC: {"Accept": "Accept", "Minor revision": "Minor revision", "Major revision": "Major revision", "Reject": "Reject"},
+    DEF: {"Accept": "Publishable as it stands.",
+          "Minor revision": "Publishable after small fixes: clarifications or typos.",
+          "Major revision": "Publishable only after substantial changes: re-analysis, fixing errors or supplying missing data.",
+          "Reject": "The problems are fundamental: not recommended for publication."},
+    LEV: {"high": "high", "medium": "medium", "low": "low"}, conf: l => `${l} confidence`,
+    IMP: {"primary": "primary", "secondary": "secondary"},
+    SEV: {"critical": "critical", "major": "major", "minor": "minor"},
+    EFF: {"supports": "supports", "contradicts": "contradicts", "limits": "limits", "context": "context"},
+    CAT: {"methods": "Methods", "statistics": "Statistics", "results": "Results", "internal inconsistency": "Internal inconsistency",
+          "data": "Data", "code": "Code", "figures/tables": "Figures and tables", "interpretation/overclaiming": "Interpretation / overclaiming",
+          "correction/erratum": "Correction or erratum"},
+    CHK: {"ratio_ci": "ratio vs its interval", "p_from_ci": "p-value from the interval", "statcheck": "test statistic recomputed",
+          "percent": "percentage recomputed", "quantifier_vs_count": "quantifier vs count",
+          "abstract_number_unmatched": "abstract number without support", "data_value_not_in_paper": "data value absent from the paper"},
+    RO: {q: "verified quotes", p: "reproductions matched", s: "seconds", c: "estimated cost"},
+    KIND: {paper: "Paper text", supp: "Supplementary PDF", data: "Data table", repro: "Reproduction script or output", other: "Code or text file"},
+    ROW: {paper: "Paper", supp: "Supplement", data: "Data", repro: "Reproduction", other: "Other files"},
+    page: n => `p. ${n}`, pageW: n => `page ${n}`, stepW: n => `step ${n}`, sheet: s => `sheet ${s}`, flagged: "flagged",
+    nQ: n => pl(n, "quote", "quotes"),
+    kColl: n => `Collection · ${n}`,
+    tColl: (x, tt) => x ? `${x} of ${tt} claims contradicted` : tt ? "No claim contradicted" : "No claims assessed",
+    tCollSoft: n => `across ${pl(n, "paper", "papers")}`,
+    ledeColl: (cit, rej, s, c) => `${cit} quotes checked word for word against the source files${rej ? `; ${rej} rejected` : ", none rejected"}.` +
+                                  (s != null ? ` Reviewed in ${s} s for about $${c}.` : ""),
+    decColl: (k, n, o) => `Recommendation for ${k} of ${pl(n, "paper", "papers")}${o ? "; " + o : ""}`,
+    stColl: "Claim landscape", ssColl: "One block per claim. Height: verified quotes behind its assessment. Colour: its label.",
+    emptyColl: "No claims were extracted from any paper; each paper's page says why.",
+    contra: "Contradicted claims", none: "None",
+    tipClaim: (s, id, l, q) => `${s} · ${id} · ${l} · ${pl(q, "quote", "quotes")}`,
+    kPaper: (i, n) => `Paper ${i} of ${n}`,
+    tPaper: (x, tt) => x ? `${x} of ${tt} claims contradicted` : tt ? "no claim contradicted" : "no claims assessed",
+    ledePaper: (nv, nr, maj) => (nr ? `${nv} of ${nr} reproductions matched the paper. ` : "") +
+                                (maj ? `${pl(maj, "major problem", "major problems")} documented, each with its source.` : "No major problem documented."),
+    errPipe: "Pipeline error:", warn: "Warning:",
+    stPaper: "Evidence skyline",
+    ssPaper: "One block per page, data sheet or reproduction step. Height: verified quotes. Orange: cited by a problem or by contradicting evidence.",
+    emptyPaper: "No verified quote for this paper, so there is no evidence skyline to draw.",
+    distinct: "Distinct quotes verified", flaggedLoc: "Flagged locations", key17: "1 to 7+ quotes", keyFlag: "flagged",
+    evid: "Evidence", hSum: "Summary", hClaims: "Main claims",
+    sClaims: "Each claim with its label and the evidence behind it. Every citation opens the page or cell it comes from.",
+    hData: "Data and code", sData: "Analyses re-run in Python from the supplied files; every script and its output is saved.",
+    hGaps: "Problems found", sGaps: "Documented in the paper, most serious first.",
+    hQ: "Questions for the authors", hRec: "Recommendation",
+    study: ["Design", "Sample", "Data sources"], reported: "Reported", noAssess: "No assessment.", noClaims: "No claims were extracted.",
+    dcc: {verified: "Reproduced", failed: "Mismatched or failed", not_run: "Could not be run"}, noneShort: "None.",
+    repVs: (a, b) => `reported <code>${a}</code> · reproduced <code>${b}</code>`,
+    scripts: "Reproduction scripts", stepH: ["Step", "Purpose", "Script"], error: "error",
+    noneDoc: "None documented.", affects: s => `affects ${s}`,
+    autoChecks: "Automated numeric checks", missing: "Missing information", why: "Why it matters:",
+    noneQ: "None.",
+    foot: (ok, bad) => `${ok} citations verified word for word against the source files; ${bad} rejected and removed. Page numbers are PDF page indices.`,
+    runLine: (s, c, m) => `Run: ${s} s · estimated $${c}${m ? " · " + m : ""}`,
+    ppNotes: "Deterministic adjustments made after the model",
+    noCite: "No verifiable source location",
+    cb01: "What the collection shows", cb02: "Papers", cb03: "Where the quotes come from",
+    cb03s: "One hexagon per distinct verified quote, by the kind of file it was found in.",
+    cb04: "Across the collection",
+    boxes: ["Conflicting findings across papers", "Studies that share data or resources", "Common weaknesses", "Further evidence needed"],
+    noneId: "None identified.", overlap: "Overlap detection by file hash, cohort name and accession ID",
+    noOverlap: "No data file, cohort name or accession ID appears in more than one paper.",
+    cardCounts: (v, x, c) => `${v} verified · ${x} contradicted · ${c} cannot be assessed`,
+    cardQ: "quotes", cardMaj: n => n === 1 ? "major problem" : "major problems",
+    distinctQ: n => pl(n, "distinct quote", "distinct quotes"),
+    runColl: (s, c, n, m) => `Run: ${s} s · estimated cost $${c} · ${pl(n, "paper", "papers")}${m ? " · " + m : ""}`,
+    noPreview: e => `Source preview not available${e ? ` (${e})` : ""}.`,
+    noRects: "The passage was verified in the page text, but its exact position could not be drawn on the image.",
+    sheetInfo: (s, n) => `Sheet '${s}', ${n} rows`, closeEv: "Close the evidence"
+  }
+};
+const LANGS = Object.keys(I18N);
+let LANG = (() => {
+  const q = new URLSearchParams(location.search).get("lang"); let s = null;
+  try { s = localStorage.getItem("lang"); } catch (e) {}
+  return LANGS.includes(q) ? q : LANGS.includes(s) ? s : "es";
+})();
+const t = (k, ...a) => { const v = I18N[LANG][k]; return typeof v === "function" ? v(...a) : v; };
+const tm = (map, v) => { const m = I18N[LANG][map] || {}, s = String(v ?? ""); return m[s] ?? m[s.toLowerCase()] ?? s; };
+
 const RUBRIC = {"Supported": "Verified", "Not supported": "Contradicted", "Cannot be assessed": "Cannot be assessed"};
 const label = e => (e && (e.label || RUBRIC[e.verdict] || e.verdict)) || "";  // rubric label (pipeline.assign_rubric_labels)
 const LCOL = {"Verified": "#2a55e5", "Contradicted": "#f0471a", "Cannot be assessed": "#c8c0b1"};
 const lcol = l => LCOL[l] || LCOL["Cannot be assessed"];
 const vclass = v => "v-" + String(v || "").split(" ")[0];
+const decT = d => d && d !== "-" ? tm("DEC", d) : "-";
 const badge = e => { const l = label(e) || "Cannot be assessed", v = (e && e.verdict) || "";
-  return `<span class="badge ${vclass(l)}" title="${esc(e && e.label_basis || "")}">${esc(l)}</span>` +
-         (v && RUBRIC[v] !== l ? ` <span class="muted small">detail: ${esc(v)}</span>` : ""); };
-const sev = s => `<span class="badge sev-${esc(s)}">${esc(s)}</span>`;
+  const tip = [v && RUBRIC[v] !== l ? tm("V", v) : "", e && e.confidence ? t("conf", tm("LEV", e.confidence)) : "", (e && e.label_basis) || ""].filter(Boolean).join(" · ");
+  return `<span class="badge ${vclass(l)}" title="${esc(tip)}">${esc(tm("L", l))}</span>`; };
+const sev = s => `<span class="badge sev-${esc(s)}">${esc(tm("SEV", s))}</span>`;
 const hot = d => /reject|major/i.test(d || "");
 const short = d => { const p = d.paper_id.replace(/^\d+[_ -]*/, "").split(/[_ ]+/); return (p.slice(0, 2).join(" ") || d.paper_id); };
-const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+const shortId = pid => { const d = D.dossiers.find(x => x.paper_id === pid); return d ? short(d) : pid; };
 const attrStr = o => Object.entries(o || {}).map(([k, v]) => `${k}="${esc(v)}"`).join(" ");
+const models = u => Object.entries(u || {}).map(([m, n]) => m + " ×" + n).join(", ");
+// a block that opens smoothly (sections that are useful but not needed at first sight)
+const fold = (head, body, cls = "") => `<details class="fold ${cls}"><summary>${head}</summary><div class="fb"><div class="fi">${body}</div></div></details>`;
 
 // ---- motion helpers
 const REDUCED = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -606,12 +810,13 @@ const shade = (c, f) => `rgb(${c.map(x => Math.round(f < 0 ? x * (1 + f) : x + (
 const mix = (hex, f) => shade(rgb(hex), f);
 const pts = a => a.map(p => p[0].toFixed(1) + "," + p[1].toFixed(1)).join(" ");
 
-// a text block whose content is replaced in place: it fades and settles, nothing else moves abruptly
+// a text block whose content is replaced in place: it fades and settles (opacity and transform only: no blur, no layout)
 function swapText(el, html, delay = 0){
   if (el._h === html) return; el._h = html; el.innerHTML = html;
-  if (!REDUCED)  // no visibility check: reading layout here would force one layout per text
-    el.animate([{opacity: 0, transform: "translateY(8px)", filter: "blur(4px)"}, {opacity: 1, transform: "none", filter: "blur(0)"}],
-               {duration: 480, delay, easing: EASE_CSS, fill: "backwards"});
+  if (REDUCED) return;
+  if (el._sw) el._sw.cancel();
+  el._sw = el.animate([{opacity: 0, transform: "translateY(6px)"}, {opacity: 1, transform: "none"}],
+                      {duration: 380, delay, easing: EASE_CSS, fill: "backwards"});
 }
 // sections of the mold: new content is poured in and each section stretches or shrinks to it.
 // All sections are measured together (read all, write all, read all) so a switch costs two layouts, not two per section.
@@ -626,26 +831,37 @@ function fillAll(list){
     if (!live[i]) return;
     if (Math.abs(h1[i] - h0[i]) > 1){
       el.style.overflow = "hidden";
-      const a = el.animate([{height: h0[i] + "px"}, {height: h1[i] + "px"}], {duration: Math.min(950, 440 + Math.abs(h1[i] - h0[i]) * .18), easing: EASE_CSS});
+      const a = el.animate([{height: h0[i] + "px"}, {height: h1[i] + "px"}], {duration: Math.min(820, 380 + Math.abs(h1[i] - h0[i]) * .15), easing: EASE_CSS});
       a.onfinish = a.oncancel = () => { el.style.overflow = ""; };
       el._anims.push(a);
     }
-    el._anims.push(el.animate([{opacity: 0, transform: "translateY(10px)"}, {opacity: 1, transform: "none"}], {duration: 440, delay, easing: EASE_CSS, fill: "backwards"}));
+    el._anims.push(el.animate([{opacity: 0, transform: "translateY(8px)"}, {opacity: 1, transform: "none"}], {duration: 400, delay, easing: EASE_CSS, fill: "backwards"}));
   });
 }
-// FLIP: sections below a change glide to their new place instead of jumping
-const flipFirst = els => els.map(e => [e, e.getBoundingClientRect().top]);
+// FLIP: sections below a change glide to their new place instead of jumping; a newer switch replaces a running glide
+const flipFirst = els => els.map(e => { if (e._flip){ e._flip.cancel(); e._flip = null; } return [e, e.getBoundingClientRect().top]; });
 function flipPlay(first){
   if (REDUCED) return;
   for (const [e, y0] of first){ const dy = y0 - e.getBoundingClientRect().top;
-    if (Math.abs(dy) > 2) e.animate([{transform: `translateY(${dy}px)`}, {transform: "none"}], {duration: 600, easing: EASE_CSS}); }
+    if (Math.abs(dy) > 2) e._flip = e.animate([{transform: `translateY(${dy}px)`}, {transform: "none"}], {duration: 560, easing: EASE_CSS}); }
 }
 function tnum(el, to){
   const from = +(el.dataset.n || 0); el.dataset.n = to; cancelAnimationFrame(el._raf);
   if (REDUCED || from === to){ el.textContent = to; return; }
-  const t0 = performance.now(), step = now => { const p = Math.min(1, (now - t0) / 800);
+  const t0 = performance.now(), step = now => { const p = Math.min(1, (now - t0) / 700);
     el.textContent = Math.round(from + (to - from) * OUT(p)); if (p < 1) el._raf = requestAnimationFrame(step); };
   el._raf = requestAnimationFrame(step);
+}
+function toggleFold(dt){
+  const body = dt.querySelector(".fb");
+  if (dt._a){ dt._a.cancel(); dt._a = null; }
+  if (REDUCED){ dt.open = !dt.open; return; }
+  const opening = !dt.open;
+  if (opening) dt.open = true;
+  const h = body.scrollHeight;
+  const a = dt._a = body.animate(opening ? [{height: "0px", opacity: 0}, {height: h + "px", opacity: 1}] : [{height: h + "px", opacity: 1}, {height: "0px", opacity: 0}],
+                                 {duration: Math.min(560, 240 + h * .2), easing: EASE_CSS});
+  a.onfinish = () => { dt._a = null; if (!opening) dt.open = false; };
 }
 
 // ---- 5x7 dot-matrix font
@@ -677,26 +893,31 @@ const FONT = (() => {
   for (const k in g) g[k] = g[k].split(" ");
   return g;
 })();
+// Spanish capitals keep their accent: a text that has one gets an eighth row on top, the accent row
+const ACC = {"Á": ["A", "00010"], "É": ["E", "00010"], "Í": ["I", "00010"], "Ó": ["O", "00010"], "Ú": ["U", "00010"], "Ñ": ["N", "01110"]};
+const hasAcc = s => /[ÁÉÍÓÚÑ]/.test(String(s).toUpperCase());
+function glyph(ch, acc){ const a = ACC[ch], g = FONT[a ? a[0] : ch] || FONT[" "]; return acc ? [a ? a[1] : "00000", ...g] : g; }
 function dots(str, cell = 5, ghost = true){
   str = String(str ?? "").toUpperCase();
+  const acc = hasAcc(str), RW = acc ? 8 : 7;
   let x = 0, out = "";
   for (const ch of str){
-    const g = FONT[ch] || FONT[" "];
-    for (let r = 0; r < 7; r++) for (let c = 0; c < 5; c++){
+    const g = glyph(ch, acc);
+    for (let r = 0; r < RW; r++) for (let c = 0; c < 5; c++){
       const on = g[r][c] === "1";
       if (on || ghost) out += `<rect x="${x + c*cell}" y="${r*cell}" width="${cell-1}" height="${cell-1}" rx="${cell > 3 ? 1.2 : .5}"${on ? "" : ' class="off"'}/>`;
     }
     x += 6 * cell;
   }
   const w = Math.max(1, x - cell);
-  return `<svg class="dots" viewBox="0 0 ${w} ${7*cell}" width="${w}" height="${7*cell}" fill="currentColor" role="img" aria-label="${esc(str)}">${out}</svg>`;
+  return `<svg class="dots" viewBox="0 0 ${w} ${RW*cell}" width="${w}" height="${RW*cell}" fill="currentColor" role="img" aria-label="${esc(str)}">${out}</svg>`;
 }
 // LED display: the same dots are kept and switched on or off, so a new value sweeps across the old one.
 // With data-wrap, a phrase that would need small dots on one line is set on two lines with bigger dots.
-function ledCols(s){
+function ledCols(s, acc){
   const cols = [];
-  [...s.toUpperCase()].forEach((ch, i) => { const g = FONT[ch] || FONT[" "]; if (i) cols.push(null);
-    for (let c = 0; c < 5; c++){ const col = []; for (let r = 0; r < 7; r++) col.push(g[r][c] === "1"); cols.push(col); } });
+  [...s.toUpperCase()].forEach((ch, i) => { const g = glyph(ch, acc); if (i) cols.push(null);
+    for (let c = 0; c < 5; c++){ const col = []; for (let r = 0; r < g.length; r++) col.push(g[r][c] === "1"); cols.push(col); } });
   return cols;
 }
 function led(el, str, wipe){
@@ -705,22 +926,23 @@ function led(el, str, wipe){
   if (el._avail == null)  // the window around a display does not change with its text: measure it once, again only on resize
     el._avail = box && box.clientWidth ? box.clientWidth - parseFloat(getComputedStyle(box).paddingLeft) * 2 : 0;
   const avail = el._avail;
-  let lines = [str], n = Math.max(1, str.length * 6 - 1), cell = avail ? Math.min(max, (avail + 1) / n) : max;
+  let lines = [str], n = Math.max(1, [...str].length * 6 - 1), cell = avail ? Math.min(max, (avail + 1) / n) : max;
   if (el.dataset.wrap && avail && cell < max && str.trim().includes(" ")){
     const w = str.trim().split(/\s+/); let best = null;
-    for (let i = 1; i < w.length; i++){ const two = [w.slice(0, i).join(" "), w.slice(i).join(" ")], m = Math.max(...two.map(x => x.length)) * 6 - 1;
+    for (let i = 1; i < w.length; i++){ const two = [w.slice(0, i).join(" "), w.slice(i).join(" ")], m = Math.max(...two.map(x => [...x].length)) * 6 - 1;
       if (!best || m < best.m) best = {two, m}; }
     const c2 = Math.min(max, (avail + 1) / best.m);
     if (c2 > cell * 1.25){ lines = best.two; n = best.m; cell = c2; }
   }
   cell = Math.max(2, Math.floor(cell * 4) / 4);
-  const bits = lines.map(ledCols), R = lines.length * 8 - 1;
+  const acc = !!el.dataset.acc || hasAcc(str), RW = acc ? 8 : 7, LH = RW + 1;  // data-acc keeps the accent row so the text never jumps
+  const bits = lines.map(l => ledCols(l, acc)), R = lines.length * LH - 1;
   if (el._cell !== cell){ el.textContent = ""; el._svg = sv("svg", {"aria-hidden": "true"}, el); el._grid = new Map(); el._cell = cell; el._n = 0; el._R = 0; }
   const svg = el._svg, d = cell - Math.max(.8, cell * .18), rx = cell > 3.5 ? 1.2 : .6;
   for (let c = 0; c < Math.max(n, el._n); c++) for (let r = 0; r < Math.max(R, el._R); r++){
     const k = c + "," + r; let rect = el._grid.get(k);
     if (!rect){ rect = sv("rect", {x: (c * cell).toFixed(2), y: (r * cell).toFixed(2), width: d.toFixed(2), height: d.toFixed(2), rx, class: "gap"}, svg); el._grid.set(k, rect); }
-    const li = Math.floor(r / 8), rr = r % 8, col = li < bits.length && rr < 7 ? bits[li][c] : undefined;
+    const li = Math.floor(r / LH), rr = r % LH, col = li < bits.length && rr < RW ? bits[li][c] : undefined;
     const cls = !col ? "gap" : col[rr] ? "on" : "off";
     if (rect._c !== cls){ rect._c = cls; rect.style.transitionDelay = wipe ? (c * 7 + li * 60) + "ms" : "0ms"; rect.setAttribute("class", cls); }
   }
@@ -735,28 +957,40 @@ function roll(el, to, fmt){
   const from = el._num && el._num.length === to.length ? el._num : to.map(() => 0);
   el._num = to;
   if (REDUCED || from.every((v, i) => v === to[i])){ led(el, fmt(to), false); return; }
-  const t0 = performance.now(), step = now => { const p = Math.min(1, (now - t0) / 950), e = OUT(p);
+  const t0 = performance.now(), step = now => { const p = Math.min(1, (now - t0) / 900), e = OUT(p);
     led(el, fmt(p < 1 ? from.map((v, i) => v + (to[i] - v) * e) : to), false);
     if (p < 1) el._raf = requestAnimationFrame(step); };
   el._raf = requestAnimationFrame(step);
 }
 
-// ---- citations
+// ---- citations: a compact chip per citation (its place in the source); the quote shows on hover and in the evidence column
 function key(c){ return `${c.paper_id||""}|${c.source||""}|${c.page||0}|${c.quote||""}`; }
 function locText(c){
   const p = [c.source];
-  if (c.page) p.push("p. " + c.page);
+  if (c.page) p.push(t("page", c.page));
   if (c.locator) p.push(c.locator);
   return p.filter(Boolean).join(" · ");
 }
-function citeList(cs, showPid){
-  if (!cs || !cs.length) return `<div class="nocite">No verifiable source location</div>`;
-  return `<ul class="cites">` + cs.map(c => {
+const MAINPDF = {};
+function mainPdf(pid){  // the paper's own PDF: the most cited one (paper.pdf first)
+  if (pid in MAINPDF) return MAINPDF[pid];
+  const d = D.dossiers.find(x => x.paper_id === pid), n = {};
+  if (d) for (const c of allCites({claims: d.claims, review: d.review}, [])) if (/\.pdf$/i.test(c.source || "")) n[c.source] = (n[c.source] || 0) + 1;
+  return MAINPDF[pid] = Object.keys(n).sort((a, b) => (b === "paper.pdf") - (a === "paper.pdf") || n[b] - n[a])[0] || null;
+}
+function locShort(c){
+  const src = c.source || "", base = src.split("/").pop(), parts = [];
+  if (!(src === mainPdf(c.paper_id))) parts.push(base);
+  if (c.page) parts.push(t("page", c.page));
+  else if (c.locator) parts.push(c.locator);
+  return parts.join(" · ") || base;
+}
+function citeList(cs, showPid, quiet){
+  if (!cs || !cs.length) return quiet ? "" : `<div class="nocite">${t("noCite")}</div>`;
+  return `<div class="cites">` + cs.map(c => {
     const i = CITES.push(c) - 1;
-    const q = (c.quote || "").length > 230 ? c.quote.slice(0, 227) + "…" : (c.quote || "");
-    return `<li><button class="cite" data-i="${i}"><span class="loc">${showPid ? esc(c.paper_id) + " · " : ""}${esc(locText(c))}</span>` +
-           (q ? `<span class="q">“${esc(q)}”</span>` : "") + `</button></li>`;
-  }).join("") + `</ul>`;
+    return `<button class="cite" data-i="${i}" data-tipc="${i}"><span>${showPid ? esc(shortId(c.paper_id)) + " · " : ""}${esc(locShort(c))}</span></button>`;
+  }).join("") + `</div>`;
 }
 function allCites(o, out){
   if (Array.isArray(o)) o.forEach(x => allCites(x, out));
@@ -768,15 +1002,11 @@ function allCites(o, out){
 }
 const uniq = cs => { const s = new Set(), out = []; for (const c of cs){ const k = key(c); if (c.source && !s.has(k)){ s.add(k); out.push(c); } } return out; };
 const TABLE_EXT = /\.(csv|tsv|xlsx|xls|xlsm|ods|dta|sav|parquet|feather|rda|rdata|rds)$/i;
-const KINDS = [["paper", "Paper text", "#2a55e5"], ["supp", "Supplementary PDF", "#8fa9f6"],
-               ["data", "Data table", "#14318f"], ["repro", "Reproduction script or output", "#f0a23a"],
-               ["other", "Code or text file", "#a99f8e"]];
-const KCOL = Object.fromEntries(KINDS.map(k => [k[0], k[2]]));
+const KINDS = [["paper", "#2a55e5"], ["supp", "#8fa9f6"], ["data", "#14318f"], ["repro", "#f0a23a"], ["other", "#a99f8e"]];
+const KCOL = Object.fromEntries(KINDS);
 function paperCites(d){
   const cs = uniq(allCites({claims: d.claims, review: d.review, automated_checks: (d.automated_checks || []).map(a => a.citation)}, []));
-  const pdfN = {};
-  for (const c of cs) if (/\.pdf$/i.test(c.source)) pdfN[c.source] = (pdfN[c.source] || 0) + 1;
-  const main = Object.keys(pdfN).sort((a, b) => (b === "paper.pdf") - (a === "paper.pdf") || pdfN[b] - pdfN[a])[0];
+  const main = mainPdf(d.paper_id);
   for (const c of cs){
     const s = c.source;
     c._k = s.startsWith("repro/") ? "repro" : /\.pdf$/i.test(s) ? (s === main ? "paper" : "supp") : TABLE_EXT.test(s) ? "data" : "other";
@@ -814,10 +1044,8 @@ class Iso {
   constructor(host){
     this.host = host; this.W = Math.floor(host.clientWidth) || 800;
     this.svg = sv("svg", {class: "iso", role: "img"}, host);
-    const f = sv("filter", {id: "soft", x: "-30%", y: "-30%", width: "160%", height: "160%"}, sv("defs", {}, this.svg));
-    sv("feGaussianBlur", {stdDeviation: "1.8"}, f);
     this.gFloor = sv("g", {}, this.svg);
-    this.gShadow = sv("g", {class: "shadows", filter: "url(#soft)"}, this.svg);
+    this.gShadow = sv("g", {class: "shadows"}, this.svg);  // flat translucent shadows: a blur filter would repaint every frame of a morph
     this.gBars = sv("g", {}, this.svg);
     this.gLab = sv("g", {}, this.svg);
     this.cells = new Map(); this.lab = null; this.sig = null; this.raf = 0;
@@ -858,9 +1086,9 @@ class Iso {
       const rowsT = (spec.rows || []).map((t, r) => { const e = sv("text", {}, g); e.textContent = t; return {e, r}; });
       const colsT = (spec.colLabels || []).map((t, c) => { if (!t) return null; const e = sv("text", {class: "cl", "text-anchor": "middle"}, g); e.textContent = t; return {e, c}; }).filter(Boolean);
       this.lab = {g, rowsT, colsT};
-      setTimeout(() => { g.style.opacity = 1; }, REDUCED ? 0 : 260);
+      setTimeout(() => { g.style.opacity = 1; }, REDUCED ? 0 : 240);
     }
-    this.t0 = performance.now(); this.dur = REDUCED ? 0 : 860; this.spread = REDUCED ? 0 : 340;
+    this.t0 = performance.now(); this.dur = REDUCED ? 0 : 820; this.spread = REDUCED ? 0 : 300;
     if (!this.raf) this.raf = requestAnimationFrame(this.tick);
   }
   tick(now){
@@ -912,19 +1140,6 @@ class Iso {
     }
   }
 }
-function flatGrid(o){
-  if (!o.cols || !o.rows.length) return "";
-  let h = `<div class="flat" style="grid-template-columns:auto repeat(${o.cols},14px)">`;
-  [...o.rows.keys()].reverse().forEach(r => {  // front row of the 3D chart on top, as it is read
-    h += `<div class="fl">${esc(o.rows[r])}</div>`;
-    for (let c = 0; c < o.cols; c++){
-      const cell = o.cells.find(x => x.r === r && x.c === c);
-      h += cell && cell.v ? `<span class="sq c" style="background:${cell.color}" ${attrStr(cell.attrs)}></span>` :
-           cell && cell.color ? `<span class="sq" style="background:${cell.color};opacity:.55" ${attrStr(cell.attrs)}></span>` : `<span class="sq"></span>`;
-    }
-  });
-  return h + `</div>`;
-}
 
 // ---- honeycomb: one hexagon per verified quote
 function honeycomb(cs, rows = 4, R = 12){
@@ -945,83 +1160,76 @@ function honeycomb(cs, rows = 4, R = 12){
 function claimSquares(d){
   const ev = evMap(d);
   return `<span class="sqs">` + (d.claims || []).map(c => { const l = label(ev[c.id]) || "Cannot be assessed";
-    return `<i style="background:${lcol(l)}" data-claim="${esc(c.id)}" data-pid="${esc(d.paper_id)}" data-tip="${esc(c.id + " · " + l)}" data-tipb="${esc(c.statement || "")}"></i>`; }).join("") + `</span>`;
+    return `<i style="background:${lcol(l)}" data-claim="${esc(c.id)}" data-pid="${esc(d.paper_id)}" data-tip="${esc(c.id + " · " + tm("L", l))}" data-tipb="${esc(c.statement || "")}"></i>`; }).join("") + `</span>`;
 }
 
 // ---- the two data sets the mold shows: the collection and one paper
 const ORDER = ["summary", ...D.dossiers.map(d => d.paper_id)];
 const RUN = (D.run || {}).run || (D.collection || {}).run || {};
 const usd = a => "$" + a[0].toFixed(2), int = a => String(Math.round(a[0])), frac = a => Math.round(a[0]) + "/" + Math.round(a[1]);
-const READOUTS = [["q", "verified quotes", int], ["x", "claims contradicted", int], ["p", "reproductions matched", frac], ["s", "seconds", int], ["c", "estimated cost", usd]];
+const READOUTS = [["q", int], ["p", frac], ["s", int], ["c", usd]];
 
 function landscape(){
-  const cells = [], contra = []; let cols = 0, best = null;
+  const cells = [], contra = []; let cols = 0;
   D.dossiers.forEach((d, r) => {
     const ev = evMap(d); cols = Math.max(cols, (d.claims || []).length);
-    const n = (d.run || {}).citations_verified || 0; if (!best || n > best.n) best = {d, n};
     (d.claims || []).forEach((cl, c) => {
       const l = label(ev[cl.id]) || "Cannot be assessed", q = claimQuotes(d, cl.id).length;
       if (l === "Contradicted") contra.push({d, cl});
       cells.push({r, c, v: q, color: lcol(l), attrs: {"data-claim": cl.id, "data-pid": d.paper_id,
-        "data-tip": `${short(d)} · ${cl.id} · ${l} · ${plural(q, "quote")}`, "data-tipb": cl.statement || ""}});
+        "data-tip": t("tipClaim", short(d), cl.id, tm("L", l), q), "data-tipb": cl.statement || ""}});
     });
   });
   D.dossiers.forEach((d, r) => { for (let c = (d.claims || []).length; c < cols; c++) cells.push({r, c, v: 0}); });
   const spec = {rows: D.dossiers.map(short), cols, cells, colLabels: [...Array(cols).keys()].map(i => "C" + (i + 1)), maxTw: 96, maxH: 230,
-                aria: "Claim landscape: one block per claim, height is the number of verified quotes, colour is the label"};
-  const notes = `<div class="keyrow">${Object.entries(LCOL).map(([l, c]) => `<span><span class="sw" style="background:${c}"></span>${l}</span>`).join("")}</div>` +
-    (best ? `<div class="note"><div class="k">Most evidence</div><div class="t"><b>${esc(short(best.d))}</b>, ${best.n} verified quotes</div></div>` : "") +
-    `<div class="note"><div class="k">Contradicted claims</div>${contra.length ? `<ul class="clist">` + contra.map(x =>
+                aria: t("stColl") + ". " + t("ssColl")};
+  const notes = `<div class="note"><div class="k">${esc(t("contra"))}</div>${contra.length ? `<ul class="clist">` + contra.map(x =>
         `<li><button data-claim="${esc(x.cl.id)}" data-pid="${esc(x.d.paper_id)}"><b>${esc(short(x.d))} ${esc(x.cl.id)}</b> ${esc((x.cl.statement || "").slice(0, 90))}${(x.cl.statement || "").length > 90 ? "…" : ""}</button></li>`).join("") + `</ul>`
-        : `<div class="t">None</div>`}</div>`;
+        : `<div class="t">${esc(t("none"))}</div>`}</div>`;
   return {spec, notes, cols};
 }
 
 function skyline(d){
   // rows: the paper's pages (back, the tallest), supplementary PDF pages, data tables, reproduction steps, other files (front)
-  const cs = paperCites(d), flag = flaggedKeys(d);
+  const cs = paperCites(d), flag = flaggedKeys(d), ROW = t("ROW");
   const groups = Object.fromEntries(KINDS.map(k => [k[0], new Map()]));
-  const mainSrc = (cs.find(c => c._k === "paper") || {}).source;
+  const mainSrc = mainPdf(d.paper_id);
   let N = 0;
   if (mainSrc) for (const [k, p] of Object.entries(D.pages || {})) if (k.startsWith(d.paper_id + "|" + mainSrc + "|")) N = Math.max(N, p.n || 0);
   N = Math.max(N, ...cs.filter(c => c._k === "paper").map(c => c.page || 0), 0);
-  for (let p = 1; p <= N; p++) groups.paper.set("p" + p, {lab: "page " + p, cs: []});
-  for (const s of (d.reproduction_steps || [])) groups.repro.set("s" + (+s.step), {lab: "step " + s.step, cs: []});
+  for (let p = 1; p <= N; p++) groups.paper.set("p" + p, {lab: t("pageW", p), cs: []});
+  for (const s of (d.reproduction_steps || [])) groups.repro.set("s" + (+s.step), {lab: t("stepW", s.step), cs: []});
   for (const c of cs){
     let k, lab;
-    if (c._k === "paper"){ k = "p" + (c.page || 1); lab = "page " + (c.page || 1); }
-    else if (c._k === "supp"){ k = c.source + "|" + (c.page || 0); lab = c.source.split("/").pop() + " p. " + (c.page || ""); }
-    else if (c._k === "data"){ const m = /sheet\s*['"]?([^'",]+)/i.exec(c.locator || ""); k = c.source + "|" + (m ? m[1].trim() : ""); lab = c.source.split("/").pop() + (m ? ", sheet " + m[1].trim() : ""); }
-    else if (c._k === "repro"){ const m = /step_(\d+)/.exec(c.source); k = m ? "s" + (+m[1]) : c.source; lab = m ? "step " + (+m[1]) : c.source; }
+    if (c._k === "paper"){ k = "p" + (c.page || 1); lab = t("pageW", c.page || 1); }
+    else if (c._k === "supp"){ k = c.source + "|" + (c.page || 0); lab = c.source.split("/").pop() + " " + t("page", c.page || ""); }
+    else if (c._k === "data"){ const m = /sheet\s*['"]?([^'",]+)/i.exec(c.locator || ""); k = c.source + "|" + (m ? m[1].trim() : ""); lab = c.source.split("/").pop() + (m ? ", " + t("sheet", m[1].trim()) : ""); }
+    else if (c._k === "repro"){ const m = /step_(\d+)/.exec(c.source); k = m ? "s" + (+m[1]) : c.source; lab = m ? t("stepW", +m[1]) : c.source; }
     else { k = c.source; lab = c.source.split("/").pop(); }
     const g = groups[c._k]; if (!g.has(k)) g.set(k, {lab, cs: []}); g.get(k).cs.push(c);
   }
   const RB = ["#b9cafb", "#7d9cf3", "#3d63ea", "#1d3fc2"], RO = ["#ffc2ab", "#ff8a5c", "#f0471a", "#c2330c"];
   const lv = v => v === 1 ? 0 : v <= 3 ? 1 : v <= 6 ? 2 : 3;
-  const ROWN = {paper: "Paper", supp: "Supplement", data: "Data", repro: "Reproduction", other: "Other files"};
   const kinds = ["paper", "supp", "data", "repro", "other"].filter(k => groups[k].size);  // back to front
-  let cols = 0; const cells = [], stats = {top: null, flagged: 0, pagesWith: 0, pages: N};
+  let cols = 0, flagged = 0; const cells = [];
   kinds.forEach((k, r) => {
     [...groups[k].values()].forEach((g, c) => {
       const v = g.cs.length, fl = g.cs.some(x => flag.has(key(x)));
-      if (v && (!stats.top || v > stats.top.v)) stats.top = {v, lab: (k === "paper" ? "" : ROWN[k] + ", ") + g.lab};
-      if (fl) stats.flagged++;
-      if (k === "paper" && v) stats.pagesWith++;
+      if (fl) flagged++;
       cells.push({r, c, v, color: v ? (fl ? RO : RB)[lv(v)] : null,
-        attrs: v ? {"data-i": CITES.push(g.cs[0]) - 1, "data-tip": `${ROWN[k]}, ${g.lab} · ${plural(v, "quote")}${fl ? " · flagged" : ""}`,
+        attrs: v ? {"data-i": CITES.push(g.cs[0]) - 1, "data-tip": `${ROW[k]}, ${g.lab} · ${t("nQ", v)}${fl ? " · " + t("flagged") : ""}`,
                     "data-tipb": (g.cs[0].quote || "").slice(0, 170)} : null});
     });
     cols = Math.max(cols, groups[k].size);
   });
   kinds.forEach((k, r) => { for (let c = groups[k].size; c < cols; c++) cells.push({r, c, v: 0}); });
   const colLabels = [...Array(cols).keys()].map(c => groups.paper.size && c < groups.paper.size && (c === 0 || (c + 1) % (cols > 16 ? 5 : 2) === 0) ? String(c + 1) : "");
-  return {spec: {rows: kinds.map(k => ROWN[k]), cols, cells, colLabels, maxTw: 84, maxH: 200,
-                 aria: "Evidence skyline: one block per page, sheet or script, height is the number of verified quotes"},
-          stats, total: cs.length, RB, RO};
+  return {spec: {rows: kinds.map(k => ROW[k]), cols, cells, colLabels, maxTw: 84, maxH: 200, aria: t("stPaper") + ". " + t("ssPaper")},
+          flagged, total: cs.length, RB, RO};
 }
 
 function summaryModel(){
-  const S = (D.collection || {}).summary || {}, n = D.dossiers.length;
+  const n = D.dossiers.length;
   const tot = {V:0, X:0, C:0, T:0, cit:0, rej:0, nv:0, nf:0}, decs = {};
   for (const d of D.dossiers){
     const c = counts(d), dcc = (d.review || {}).data_code_check || {}, dec = ((d.review || {}).recommendation || {}).decision || "-";
@@ -1032,21 +1240,20 @@ function summaryModel(){
   }
   const fresh = RUN.seconds && !(RUN.reused_dossiers || []).length;
   const top = Object.entries(decs).sort((a, b) => b[1] - a[1])[0] || ["-", 0];
-  const others = Object.entries(decs).filter(e => e[0] !== top[0]).map(([k, m]) => `${m} ${k.toLowerCase()}`).join(", ");
+  const others = Object.entries(decs).filter(e => e[0] !== top[0]).map(([k, m]) => `${m} ${decT(k).toLowerCase()}`).join(", ");
   const L = landscape();
   return {
-    kicker: `Collection · ${esc(D.collection_name)}`,
-    title: `${tot.X ? `${tot.X} of ${tot.T} claims contradicted` : tot.T ? "No claim contradicted" : "No claims assessed"}<span class="soft">across ${plural(n, "paper")}</span>`,
-    lede: `${tot.cit} quotes checked word for word against the source files, ${tot.rej ? `${tot.rej} rejected` : "none rejected"}. ` +
-          `${tot.V} claims verified and ${tot.C} that the supplied material cannot settle.${fresh ? ` Reviewed in ${Math.round(RUN.seconds)} s for about $${Number(RUN.cost_usd || 0).toFixed(2)}.` : ""}`,
-    why: "", alerts: "",
-    decision: top[0], decsub: `Recommendation for ${top[1]} of ${plural(n, "paper")}${others ? "; " + esc(others) : ""}`,
-    ro: {q: [tot.cit], x: [tot.X], p: tot.nv + tot.nf ? [tot.nv, tot.nv + tot.nf] : null,
+    kicker: esc(t("kColl", D.collection_name)),
+    title: `${esc(t("tColl", tot.X, tot.T))}<span class="soft">${esc(t("tCollSoft", n))}</span>`,
+    lede: esc(t("ledeColl", tot.cit, tot.rej, fresh ? Math.round(RUN.seconds) : null, Number(RUN.cost_usd || 0).toFixed(2))),
+    alerts: "",
+    decision: top[0], decsub: esc(t("decColl", top[1], n, others)),
+    ro: {q: [tot.cit], p: tot.nv + tot.nf ? [tot.nv, tot.nv + tot.nf] : null,
          s: fresh ? [Math.round(RUN.seconds)] : null, c: fresh ? [Number(RUN.cost_usd || 0)] : null},
     lab: [tot.V, tot.X, tot.C],
-    stageT: "Claim landscape", stageS: "One block per claim. Height: verified quotes behind its assessment. Colour: the judging label.",
+    stageT: t("stColl"), stageS: t("ssColl"),
     spec: L.spec, notes: L.notes,
-    empty: L.cols ? "" : "No claims were extracted from any paper, so there is no claim landscape to draw. Each paper's page says why."
+    empty: L.cols ? "" : t("emptyColl")
   };
 }
 function paperModel(d){
@@ -1054,122 +1261,129 @@ function paperModel(d){
   const dcc = r.data_code_check || {}, nv = (dcc.verified || []).length, nf = (dcc.failed || []).length;
   const major = (r.documented_problems || []).filter(p => p.severity !== "minor").length;
   const sk = skyline(d), cost = (run.usage || {}).cost_usd;
-  const notes = `<div class="note"><div class="k">Distinct quotes verified</div><div class="t big">${sk.total}</div></div>` +
-    (sk.stats.top ? `<div class="note"><div class="k">Most cited</div><div class="t"><b>${esc(sk.stats.top.lab)}</b>, ${plural(sk.stats.top.v, "quote")}</div></div>` : "") +
-    (sk.stats.pages ? `<div class="note"><div class="k">Pages of the paper with evidence</div><div class="t"><b>${sk.stats.pagesWith}</b> of ${sk.stats.pages}</div></div>` : "") +
-    `<div class="note"><div class="k">Flagged locations</div><div class="t"><b style="color:var(--red)">${sk.stats.flagged}</b></div></div>` +
-    `<div class="keyrow">${sk.RB.map(x => `<span class="sw" style="background:${x};margin:0"></span>`).join("")}<span class="muted">1 to 7+ quotes</span></div>` +
-    `<div class="keyrow">${sk.RO.map(x => `<span class="sw" style="background:${x};margin:0"></span>`).join("")}<span class="muted">flagged</span></div>`;
+  const notes = `<div class="note"><div class="k">${esc(t("distinct"))}</div><div class="t big">${sk.total}</div></div>` +
+    `<div class="note"><div class="k">${esc(t("flaggedLoc"))}</div><div class="t"><b style="color:var(--red)">${sk.flagged}</b></div></div>` +
+    `<div class="keyrow">${sk.RB.map(x => `<span class="sw" style="background:${x};margin:0"></span>`).join("")}<span class="muted">${esc(t("key17"))}</span></div>` +
+    `<div class="keyrow">${sk.RO.map(x => `<span class="sw" style="background:${x};margin:0"></span>`).join("")}<span class="muted">${esc(t("keyFlag"))}</span></div>`;
   return {
-    kicker: `Paper ${ORDER.indexOf(d.paper_id)} of ${D.dossiers.length} · ${esc(d.paper_id)}`,
-    title: `${esc(short(d))}<span class="soft">${c.X ? `${c.X} of ${c.T} claims contradicted` : c.T ? "no claim contradicted" : "no claims assessed"}</span>`,
-    lede: `${c.T ? `${c.V} verified, ${c.C} cannot be assessed. ` : "No claims were extracted. "}${nv + nf ? `${nv} of ${nv + nf} reproductions matched the paper. ` : ""}` +
-          `${major ? `${plural(major, "major problem")} documented, each with its source.` : "No major problem documented."}`,
-    why: esc(rec.rationale || ""),
-    alerts: (d.error ? `<div class="card warn"><b>Pipeline error:</b> ${esc(d.error)}</div>` : "") +
-            (d.ingest_warnings || []).map(w => `<div class="card warn"><b>Warning:</b> ${esc(w)}</div>`).join(""),
-    decision: rec.decision || "-", decsub: `Recommendation · ${esc((rec.confidence || "unknown").toLowerCase())} confidence`,
-    ro: {q: [run.citations_verified || 0], x: [c.X], p: nv + nf ? [nv, nv + nf] : null,
+    kicker: esc(t("kPaper", ORDER.indexOf(d.paper_id), D.dossiers.length)),
+    title: `${esc(short(d))}<span class="soft">${esc(t("tPaper", c.X, c.T))}</span>`,
+    lede: esc(t("ledePaper", nv, nv + nf, major)),
+    alerts: (d.error ? `<div class="card warn"><b>${esc(t("errPipe"))}</b> ${esc(d.error)}</div>` : "") +
+            (d.ingest_warnings || []).map(w => `<div class="card warn"><b>${esc(t("warn"))}</b> ${esc(w)}</div>`).join(""),
+    decision: rec.decision || "-", decsub: rec.confidence ? esc(t("conf", tm("LEV", rec.confidence)).replace(/^./, ch => ch.toUpperCase())) : "",
+    ro: {q: [run.citations_verified || 0], p: nv + nf ? [nv, nv + nf] : null,
          s: run.seconds ? [Math.round(run.seconds)] : null, c: cost != null ? [Number(cost)] : null},
     lab: [c.V, c.X, c.C],
-    stageT: "Evidence skyline", stageS: "One block per page, data sheet or reproduction step. Height: verified quotes found there. Orange: cited by a problem, a failed check or contradicting evidence.",
+    stageT: t("stPaper"), stageS: t("ssPaper"),
     spec: sk.spec, notes,
-    empty: sk.total ? "" : "No verified quote for this paper, so there is no evidence skyline to draw."
+    empty: sk.total ? "" : t("emptyPaper")
   };
 }
 
+// a claim's evidence items stay folded behind a one-line count of what they do (supports, contradicts, limits)
+function evidenceFold(evs){
+  if (!evs || !evs.length) return "";
+  const n = {}; for (const x of evs) n[x.effect] = (n[x.effect] || 0) + 1;
+  const head = `${esc(t("evid"))} <span class="effs">${Object.entries(n).map(([k, m]) => `<span class="pill eff-${esc(k)}">${m} ${esc(tm("EFF", k))}</span>`).join("")}</span>`;
+  return fold(head, evs.map(x => `<div class="ev"><span class="pill eff-${esc(x.effect)}">${esc(tm("EFF", x.effect))}</span> ${esc(x.finding)}${citeList(x.citations)}</div>`).join(""), "quiet evf");
+}
 // the paper's sections, poured into the fixed slots of the mold
 function paperSections(d){
   const r = d.review || {}, st = d.study || {}, rec = r.recommendation || {}, run = d.run || {}, ev = evMap(d);
-  const dcc = r.data_code_check || {}, S = {};
-  S.summary = `<div class="cols2"><p style="margin:0;font-size:16px">${esc(d.summary)}</p><div class="card" style="margin:0"><div class="kv">` +
-    `<div>Design</div><div>${esc(st.design)}</div><div>Sample</div><div>${esc(st.population_and_sample_size)}</div><div>Data sources</div><div>${esc((st.data_sources||[]).join("; "))}</div></div></div></div>`;
+  const dcc = r.data_code_check || {}, S = {}, sl = t("study");
+  S.summary = `<div class="cols2"><p class="sumt">${esc(d.summary)}</p><div class="card" style="margin:0"><div class="kv">` +
+    `<div>${sl[0]}</div><div>${esc(st.design)}</div><div>${sl[1]}</div><div>${esc(st.population_and_sample_size)}</div><div>${sl[2]}</div><div>${esc((st.data_sources||[]).join("; "))}</div></div></div></div>`;
   S.claims = (d.claims || []).map(cl => { const e = ev[cl.id] || {}, l = label(e) || "Cannot be assessed";
-    return `<div class="card claim" id="claim-${esc(cl.id)}" style="--lc:${lcol(l)}"><div><div class="hd"><span class="id">${esc(cl.id)}</span>${badge(e)}<span class="pill">${esc(cl.importance)}</span><span class="muted small">${esc(e.confidence||"")} confidence</span></div>` +
-      `<p class="stmt">${esc(cl.statement)}</p><div class="rep">Reported: ${esc(cl.reported_numbers)}</div>${citeList(cl.citations)}</div>` +
-      `<div class="as">${e.rationale ? `<div style="color:var(--ink2)">${esc(e.rationale)}</div>` : `<div class="muted">No assessment.</div>`}` +
-      (e.evidence || []).map(x => `<div class="ev"><span class="pill">${esc(x.effect)}</span> ${esc(x.finding)}</div>${citeList(x.citations)}`).join("") + `</div></div>`; }).join("")
-    || `<div class="muted">No claims were extracted.</div>`;
+    return `<div class="card claim" id="claim-${esc(cl.id)}" style="--lc:${lcol(l)}"><div><div class="hd"><span class="id">${esc(cl.id)}</span>${badge(e)}` +
+      (cl.importance ? `<span class="pill">${esc(tm("IMP", cl.importance))}</span>` : "") + `</div>` +
+      `<p class="stmt">${esc(cl.statement)}</p>${cl.reported_numbers ? `<div class="rep">${esc(t("reported"))}: ${esc(cl.reported_numbers)}</div>` : ""}${citeList(cl.citations)}</div>` +
+      `<div class="as">${e.rationale ? `<div class="rat">${esc(e.rationale)}</div>` : `<div class="muted">${esc(t("noAssess"))}</div>`}${evidenceFold(e.evidence)}</div></div>`; }).join("")
+    || `<div class="muted">${esc(t("noClaims"))}</div>`;
   let h = `<div class="cols3">`;
-  for (const [k, t] of [["verified","Reproduced"],["failed","Failed or mismatched"],["not_run","Could not be run"]]){
+  for (const k of ["verified", "failed", "not_run"]){
     const items = dcc[k] || [];
-    h += `<div><div class="colh"><span>${t}</span><span class="pill">${items.length}</span></div>` + (items.length ? "" : `<div class="muted small">None.</div>`);
+    h += `<div><div class="colh"><span>${esc(t("dcc")[k])}</span><span class="pill">${items.length}</span></div>` + (items.length ? "" : `<div class="muted small">${esc(t("noneShort"))}</div>`);
     for (const x of items){
       h += `<div class="card">${esc(x.description)}` +
-           (k !== "not_run" ? `<div class="small muted" style="margin-top:6px">Reported <code>${esc(x.reported_value)}</code> · reproduced <code>${esc(x.reproduced_value)}</code></div>`
+           (k !== "not_run" ? `<div class="small muted" style="margin-top:6px">${t("repVs", esc(x.reported_value), esc(x.reproduced_value))}</div>`
                             : `<div class="small muted" style="margin-top:4px">${esc(x.reason)}</div>`) + citeList(x.citations) + `</div>`;
     }
     h += `</div>`;
   }
   h += `</div>`;
-  const steps = d.reproduction_steps || [];
+  const steps = d.reproduction_steps || [], sh = t("stepH");
   if (steps.length){
-    h += `<h3>Reproduction scripts <span class="pill">${steps.length}</span></h3><div class="scroll"><table class="grid"><tr><th>Step</th><th>Purpose</th><th>Script</th></tr>`;
+    let tb = `<div class="scroll"><table class="grid"><tr><th>${sh[0]}</th><th>${sh[1]}</th><th>${sh[2]}</th></tr>`;
     for (const s of steps){
-      const i = CITES.push({paper_id:d.paper_id, source:s.file, page:0, locator:"", quote:""}) - 1;
-      h += `<tr><td class="num">${s.step}</td><td>${esc(s.purpose)} ${s.ok?"":'<span class="badge sev-minor">error</span>'}</td><td><button class="cite" data-i="${i}" style="margin:0;padding:3px 9px"><span class="loc">${esc(s.file)}</span></button></td></tr>`;
+      const i = CITES.push({paper_id: d.paper_id, source: s.file, page: 0, locator: "", quote: ""}) - 1;
+      tb += `<tr><td class="num">${s.step}</td><td>${esc(s.purpose)} ${s.ok ? "" : `<span class="badge sev-minor">${esc(t("error"))}</span>`}</td><td><button class="cite" data-i="${i}"><span>${esc(String(s.file).split("/").pop())}</span></button></td></tr>`;
     }
-    h += `</table></div>`;
+    h += fold(`${esc(t("scripts"))} <span class="pill">${steps.length}</span>`, tb + `</table></div>`);
   }
   S.data = h;
-  const order = {critical:0, major:1, minor:2};
-  const probs = [...(r.documented_problems || [])].sort((a,b) => (order[a.severity]??3) - (order[b.severity]??3));
-  h = probs.length ? "" : `<div class="muted">None documented.</div>`;
-  for (const p of probs) h += `<div class="card"><div class="hd" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px">${sev(p.severity)}<b>${esc(p.category)}</b>${p.claim_ids&&p.claim_ids.length?`<span class="pill">affects ${esc(p.claim_ids.join(", "))}</span>`:""}</div><div style="color:var(--ink2)">${esc(p.problem)}</div>${citeList(p.citations)}</div>`;
-  if ((d.automated_checks||[]).length){
-    h += `<h3>Automated numeric checks</h3>`;
-    for (const a of d.automated_checks) h += `<div class="card"><span class="pill">${esc(a.check)}</span> ${esc(a.detail)}${citeList([a.citation])}</div>`;
-  }
-  h += `<h3>Missing information</h3>` + ((r.missing_information||[]).length ? "" : `<div class="muted">None noted.</div>`);
-  h += `<div class="cols2">` + (r.missing_information||[]).map(m => `<div class="card" style="margin:0">${esc(m.item)}<div class="small muted" style="margin-top:4px">Why it matters: ${esc(m.why_it_matters)}</div>${(m.citations||[]).length?citeList(m.citations):""}</div>`).join("") + `</div>`;
+  const order = {critical: 0, major: 1, minor: 2};
+  const probs = [...(r.documented_problems || [])].sort((a, b) => (order[a.severity] ?? 3) - (order[b.severity] ?? 3));
+  h = probs.length ? "" : `<div class="muted">${esc(t("noneDoc"))}</div>`;
+  for (const p of probs) h += `<div class="card prob p-${esc(p.severity)}"><div class="hd">${sev(p.severity)}<b>${esc(tm("CAT", p.category))}</b>` +
+    `${p.claim_ids && p.claim_ids.length ? `<span class="pill">${esc(t("affects", p.claim_ids.join(", ")))}</span>` : ""}</div><div class="pt">${esc(p.problem)}</div>${citeList(p.citations)}</div>`;
+  const auto = d.automated_checks || [], miss = r.missing_information || [];
+  if (auto.length) h += fold(`${esc(t("autoChecks"))} <span class="pill">${auto.length}</span>`,
+    auto.map(a => `<div class="card"><span class="pill">${esc(tm("CHK", a.check))}</span> ${esc(a.detail)}${citeList([a.citation])}</div>`).join(""));
+  if (miss.length) h += fold(`${esc(t("missing"))} <span class="pill">${miss.length}</span>`,
+    `<div class="cols2">` + miss.map(m => `<div class="card" style="margin:0">${esc(m.item)}<div class="small muted" style="margin-top:4px">${esc(t("why"))} ${esc(m.why_it_matters)}</div>${citeList(m.citations, false, true)}</div>`).join("") + `</div>`);
   S.gaps = h;
-  S.questions = (r.questions_for_authors||[]).length ? `<ol class="q">` + r.questions_for_authors.map(q => `<li>${esc(q.question)}${(q.citations||[]).length?citeList(q.citations):""}</li>`).join("") + `</ol>` : `<div class="muted">None.</div>`;
-  S.rec = `<div class="card"><div class="dec ${hot(rec.decision) ? "r" : "b"}" style="font-size:17px">${esc(rec.decision||"")} <span class="muted" style="font-weight:400">· ${esc(rec.confidence||"")} confidence</span></div><p style="margin:6px 0 0">${esc(rec.rationale||"")}</p></div>`;
-  S.foot = `<div class="footer">${run.citations_verified||0} citations verified word for word against the source files, ${run.citations_rejected||0} rejected and removed. ` +
-       `Page numbers are PDF page indices. Run: ${esc(run.seconds)} s · estimated $${Number((run.usage||{}).cost_usd||0).toFixed(3)} · ` +
-       `${esc(Object.entries(run.models_used||{}).map(([m,n])=>m+" ×"+n).join(", "))}` +
-       `${(d.postprocessing_notes||[]).length ? "<br>Post-processing: " + esc(d.postprocessing_notes.join("; ")) : ""}</div>`;
-  const cnt = {claims: (d.claims || []).length, data: nvf(dcc), gaps: probs.length, q: (r.questions_for_authors || []).length};
+  const qs = r.questions_for_authors || [];
+  S.questions = qs.length ? `<ol class="q">` + qs.map(q => `<li>${esc(q.question)}${citeList(q.citations, false, true)}</li>`).join("") + `</ol>` : `<div class="muted">${esc(t("noneQ"))}</div>`;
+  S.rec = `<div class="card"><div class="dec ${hot(rec.decision) ? "r" : "b"}" style="font-size:17px">${esc(decT(rec.decision || "-"))} <span class="muted" style="font-weight:400">· ${esc(t("conf", tm("LEV", rec.confidence || "")))}</span></div>` +
+    (tm("DEF", rec.decision) !== String(rec.decision || "") ? `<div class="small muted" style="margin-top:2px">${esc(tm("DEF", rec.decision))}</div>` : "") +
+    `<p style="margin:10px 0 0">${esc(rec.rationale || "")}</p></div>`;
+  const notes = d.postprocessing_notes || [];
+  S.foot = `<div class="footer">${esc(t("foot", run.citations_verified || 0, run.citations_rejected || 0))}<br>` +
+    `${esc(t("runLine", run.seconds, Number((run.usage || {}).cost_usd || 0).toFixed(3), models(run.models_used)))}` +
+    (notes.length ? fold(esc(t("ppNotes")), `<ul>${notes.map(n => `<li>${esc(n)}</li>`).join("")}</ul>`, "quiet") : "") + `</div>`;
+  const cnt = {claims: (d.claims || []).length, data: nvf(dcc), gaps: probs.length, q: qs.length};
   return {S, cnt};
 }
 const nvf = dcc => ["verified", "failed", "not_run"].reduce((a, k) => a + (dcc[k] || []).length, 0);
 
-// the collection's own sections, built once
+// the collection's own sections
 function collectionBody(){
   const S = (D.collection || {}).summary || {};
-  let h = S.overview ? `<h2><span class="ix">01</span>What the collection shows</h2><p style="max-width:80ch;font-size:16px;margin:0">${esc(S.overview)}</p>` : "";
-  h += `<h2><span class="ix">02</span>Papers</h2><div class="cards">`;
+  let h = S.overview ? `<h2><span class="ix">01</span>${esc(t("cb01"))}</h2><p class="sumt" style="max-width:80ch;margin:0">${esc(S.overview)}</p>` : "";
+  h += `<h2><span class="ix">02</span>${esc(t("cb02"))}</h2><div class="cards">`;
   for (const d of D.dossiers){
     const r = (d.review||{}).recommendation || {}, c = counts(d), run = d.run || {}, probs = (d.review||{}).documented_problems || [];
+    const nMaj = probs.filter(p => p.severity !== "minor").length;
     h += `<button class="pcard" data-go="${esc(d.paper_id)}"><div><div class="pn">${esc(short(d))}</div><div class="pid">${esc(d.paper_id)}</div></div>` +
-         `<span class="dec ${hot(r.decision) ? "r" : "b"}">${esc(r.decision || "")} <span class="muted" style="font-weight:400">· ${esc(r.confidence || "")} confidence</span></span>` +
-         `${claimSquares(d)}<div class="small muted">${c.V} verified · ${c.X} contradicted · ${c.C} cannot be assessed</div>` +
-         `<div class="st"><span><b>${run.citations_verified || 0}</b> quotes</span><span><b>${probs.filter(p => p.severity !== "minor").length}</b> major problems</span></div></button>`;
+         `<span class="dec ${hot(r.decision) ? "r" : "b"}">${esc(decT(r.decision || "-"))} <span class="muted" style="font-weight:400">· ${esc(t("conf", tm("LEV", r.confidence || "")))}</span></span>` +
+         `${claimSquares(d)}<div class="small muted">${esc(t("cardCounts", c.V, c.X, c.C))}</div>` +
+         `<div class="st"><span><b>${run.citations_verified || 0}</b> ${esc(t("cardQ"))}</span><span><b>${nMaj}</b> ${esc(t("cardMaj", nMaj))}</span></div></button>`;
   }
   h += `</div>`;
-  const kindN = Object.fromEntries(KINDS.map(k => [k[0], 0]));
+  const kindN = Object.fromEntries(KINDS.map(k => [k[0], 0])), KL = t("KIND");
   let bands = "";
   for (const d of D.dossiers){
     const cs = paperCites(d); for (const c of cs) kindN[c._k]++;
-    bands += `<div class="band"><div class="bl" data-go="${esc(d.paper_id)}">${esc(short(d))}<small>${plural(cs.length, "distinct quote")}</small></div><div>${honeycomb(cs)}</div></div>`;
+    bands += `<div class="band"><div class="bl" data-go="${esc(d.paper_id)}">${esc(short(d))}<small>${esc(t("distinctQ", cs.length))}</small></div><div>${honeycomb(cs)}</div></div>`;
   }
-  h += `<div class="panel" style="margin-top:28px"><div class="ph"><h2><span class="ix">03</span>Where the quotes come from</h2><span class="sub">One hexagon per distinct verified quote, by the kind of file it was found in.</span></div>` +
-       `<div class="keyrow" style="margin:12px 0 6px">${KINDS.filter(k => kindN[k[0]]).map(k => `<span><span class="sw" style="background:${k[2]}"></span>${k[1]} <span class="muted">${kindN[k[0]]}</span></span>`).join("")}</div>` +
+  h += `<div class="panel" style="margin-top:28px"><div class="ph"><h2><span class="ix">03</span>${esc(t("cb03"))}</h2><span class="sub">${esc(t("cb03s"))}</span></div>` +
+       `<div class="keyrow" style="margin:12px 0 6px">${KINDS.filter(k => kindN[k[0]]).map(k => `<span><span class="sw" style="background:${k[1]}"></span>${esc(KL[k[0]])} <span class="muted">${kindN[k[0]]}</span></span>`).join("")}</div>` +
        `<div class="bands">${bands}</div></div>`;
-  const box = (title, items, f) => `<div class="card"><h3>${title}</h3>` + (items && items.length ? items.map(x => `<div style="margin-bottom:12px">${f(x)}${citeList(x.citations, true)}</div>`).join("") : `<div class="muted">None identified.</div>`) + `</div>`;
-  const pidShort = p => { const d = D.dossiers.find(x => x.paper_id === p); return d ? short(d) : p; };
-  const pidPills = list => (list || []).map(p => `<span class="pill go" data-go="${esc(p)}" title="${esc(p)}">${esc(pidShort(p))}</span>`).join(" ");
-  const ids = x => pidPills(x.paper_ids);
+  const B = t("boxes");
+  const box = (title, items, f) => `<div class="card"><h3>${esc(title)}</h3>` + (items && items.length ? items.map(x => `<div class="item">${f(x)}${citeList(x.citations, true, true)}</div>`).join("") : `<div class="muted">${esc(t("noneId"))}</div>`) + `</div>`;
+  const pidPills = list => (list || []).map(p => `<span class="pill go" data-go="${esc(p)}" title="${esc(p)}">${esc(shortId(p))}</span>`).join(" ");
+  const ids = x => (x.citations || []).length ? "" : pidPills(x.paper_ids);
   const ov = (D.collection||{}).overlaps || {}, oc = S.overlap_citations || {};
-  h += `<h2><span class="ix">04</span>Across the collection</h2><div class="cols2">` +
-    box("Conflicting findings across papers", S.conflicting_findings, x => `${esc(x.description)} ${ids(x)}`) +
-    box("Studies that share data or resources", S.shared_data, x => `<b>${esc(x.resource)}</b>: ${esc(x.evidence)} ${ids(x)}`) +
-    box("Common weaknesses", S.common_weaknesses, x => `${esc(x.issue)} ${ids(x)}`) +
-    box("Further evidence needed", S.further_evidence_needed, x => `${esc(x.need)} ${ids(x)}`) + `</div>`;
-  h += `<div class="card"><h3>Overlap detection by file hash, cohort name and accession ID</h3>` +
-    (Object.keys(ov).length ? Object.entries(ov).map(([k, v]) => `<div><b>${esc(k)}</b> ${pidPills(v)}${citeList(oc[k], true)}</div>`).join("")
-      : `<div class="muted">No data file, cohort name or accession ID appears in more than one paper.</div>`) + `</div>`;
-  h += `<div class="footer">Run: ${esc(RUN.seconds)} s · estimated cost $${Number(RUN.cost_usd||0).toFixed(3)} · ${plural(RUN.papers || D.dossiers.length, "paper")} · ${esc(Object.entries(RUN.models_used||{}).map(([m,n])=>m+" ×"+n).join(", ") || RUN.model || "")}</div>`;
+  h += `<h2><span class="ix">04</span>${esc(t("cb04"))}</h2><div class="cols2">` +
+    box(B[0], S.conflicting_findings, x => `${esc(x.description)} ${ids(x)}`) +
+    box(B[1], S.shared_data, x => `<b>${esc(x.resource)}</b>: ${esc(x.evidence)} ${ids(x)}`) +
+    box(B[2], S.common_weaknesses, x => `${esc(x.issue)} ${ids(x)}`) +
+    box(B[3], S.further_evidence_needed, x => `${esc(x.need)} ${ids(x)}`) + `</div>`;
+  h += fold(esc(t("overlap")) + ` <span class="pill">${Object.keys(ov).length}</span>`,
+    Object.keys(ov).length ? Object.entries(ov).map(([k, v]) => `<div class="item"><b>${esc(k)}</b> ${pidPills(v)}${citeList(oc[k], true, true)}</div>`).join("")
+      : `<div class="muted">${esc(t("noOverlap"))}</div>`);
+  h += `<div class="footer">${esc(t("runColl", RUN.seconds, Number(RUN.cost_usd||0).toFixed(3), RUN.papers || D.dossiers.length, models(RUN.models_used) || RUN.model || ""))}</div>`;
   return h;
 }
 
@@ -1177,21 +1391,22 @@ function collectionBody(){
 let CHART = null;
 function applyModel(M){
   swapText($("#kicker"), M.kicker);
-  swapText($("#title"), M.title, 50);
-  swapText($("#lede"), M.lede, 100);
-  swapText($("#why"), M.why, 150);
-  const dec = $("#dec"); dec.className = "led " + (M.decision === "-" ? "g" : hot(M.decision) ? "r" : "b");
-  if (dec._str !== M.decision) led(dec, M.decision, true);
-  swapText($("#decsub"), M.decsub, 80);
-  for (const [k, , fmt] of READOUTS){ const el = $("#ro-" + k); roll(el, M.ro[k], fmt);
-    el.className = "led " + (M.ro[k] == null ? "g" : k === "q" ? "b" : k === "x" && M.ro.x[0] ? "r" : ""); }
+  swapText($("#title"), M.title, 40);
+  swapText($("#lede"), M.lede, 80);
+  const dec = $("#dec"), dt = decT(M.decision); dec.className = "led " + (M.decision === "-" ? "g" : hot(M.decision) ? "r" : "b");
+  if (dec._str !== dt) led(dec, dt, true);
+  swapText($("#decsub"), M.decsub, 60);
+  const def = tm("DEF", M.decision);
+  swapText($("#decdef"), def !== String(M.decision) ? esc(def) : "", 90);
+  for (const [k, fmt] of READOUTS){ const el = $("#ro-" + k); roll(el, M.ro[k], fmt);
+    el.className = "led " + (M.ro[k] == null ? "g" : k === "q" ? "b" : ""); }
   const [V, X, C] = M.lab;
   $(".lbar .sv").style.flexGrow = V; $(".lbar .sx").style.flexGrow = X; $(".lbar .sc").style.flexGrow = C;
   tnum($("#nV"), V); tnum($("#nX"), X); tnum($("#nC"), C);
-  swapText($("#stageT"), M.stageT); swapText($("#stageS"), M.stageS, 60);
+  swapText($("#stageT"), esc(M.stageT)); swapText($("#stageS"), esc(M.stageS), 50);
   CHART.set(M.spec);
   const msg = $("#chartmsg"); msg.textContent = M.empty; msg.classList.toggle("on", !!M.empty);
-  return [[$("#alerts"), M.alerts], [$("#notes"), M.notes, 80], [$("#flat"), flatGrid(M.spec), 120]];
+  return [[$("#alerts"), M.alerts], [$("#notes"), M.notes, 70]];
 }
 function swapBody(sum){
   const b = $("#body"), S = $("#bodySum"), P = $("#bodyPaper");
@@ -1202,9 +1417,9 @@ function swapBody(sum){
   const h1 = b.getBoundingClientRect().height;
   if (b._anim) b._anim.cancel();
   b.style.overflow = "hidden";
-  const a = b._anim = b.animate([{height: h0 + "px"}, {height: h1 + "px"}], {duration: 700, easing: EASE_CSS});
+  const a = b._anim = b.animate([{height: h0 + "px"}, {height: h1 + "px"}], {duration: 640, easing: EASE_CSS});
   a.onfinish = a.oncancel = () => { b.style.overflow = ""; };
-  (sum ? S : P).animate([{opacity: 0, transform: "translateY(18px)"}, {opacity: 1, transform: "none"}], {duration: 560, easing: EASE_CSS});
+  (sum ? S : P).animate([{opacity: 0, transform: "translateY(14px)"}, {opacity: 1, transform: "none"}], {duration: 500, easing: EASE_CSS});
 }
 function scroller(){ const m = $("#main"); return m.scrollHeight > m.clientHeight + 1 && getComputedStyle(m).overflowY !== "visible" ? m : document.scrollingElement; }
 
@@ -1217,7 +1432,7 @@ function show(v){
   const fills = applyModel(d ? paperModel(d) : summaryModel());
   if (d){
     const {S, cnt} = paperSections(d); let i = 0;
-    for (const [k, html] of Object.entries(S)) fills.push([document.querySelector(`[data-slot="${k}"]`), html, 40 * i++]);
+    for (const [k, html] of Object.entries(S)) fills.push([document.querySelector(`[data-slot="${k}"]`), html, 35 * i++]);
     tnum($("#cntClaims"), cnt.claims); tnum($("#cntData"), cnt.data); tnum($("#cntGaps"), cnt.gaps); tnum($("#cntQ"), cnt.q);
   }
   fillAll(fills);
@@ -1231,15 +1446,15 @@ function show(v){
 function step(dir){ const i = ORDER.indexOf(CURRENT), j = Math.max(0, Math.min(ORDER.length - 1, i + dir)); if (j !== i) show(ORDER[j]); }
 
 function renderNav(){
-  let h = `<button data-v="summary"><div class="pn">Collection</div><div class="ps">${plural(D.dossiers.length, "paper")} · claim landscape</div></button><div class="sep">Papers</div>`;
+  let h = `<button data-v="summary"><div class="pn">${esc(t("coll"))}</div><div class="ps">${esc(t("navColl", D.dossiers.length))}</div></button><div class="sep">${esc(t("papers"))}</div>`;
   for (const d of D.dossiers){
     const r = (d.review||{}).recommendation || {};
     h += `<button data-v="${esc(d.paper_id)}"><div class="pn">${esc(short(d))}</div>` +
-         `<div class="ps">${claimSquares(d)}<span class="dec ${hot(r.decision) ? "r" : "b"}">${esc(r.decision||"")}</span></div></button>`;
+         `<div class="ps">${claimSquares(d)}<span class="dec ${hot(r.decision) ? "r" : "b"}">${esc(decT(r.decision || "-"))}</span></div></button>`;
   }
-  $("#nav").insertAdjacentHTML("beforeend", h);
-  $("#pips").innerHTML = ORDER.map((v, i) => { const d = D.dossiers.find(x => x.paper_id === v), dec = d ? ((d.review||{}).recommendation||{}).decision : "";
-    return `<i data-v="${esc(v)}" class="${d ? (hot(dec) ? "r" : "b") : ""}" data-tip="${esc(d ? short(d) : "Collection")}" data-tipb="${esc(d ? dec || "" : plural(D.dossiers.length, "paper"))}"></i>`; }).join("");
+  $("#navlist").innerHTML = h;
+  $("#pips").innerHTML = ORDER.map(v => { const d = D.dossiers.find(x => x.paper_id === v), dec = d ? ((d.review||{}).recommendation||{}).decision : "";
+    return `<i data-v="${esc(v)}" class="${d ? (hot(dec) ? "r" : "b") : ""}" data-tip="${esc(d ? short(d) : t("coll"))}" data-tipb="${esc(d ? decT(dec || "-") : t("navColl", D.dossiers.length))}"></i>`; }).join("");
 }
 function moveNav(v){
   const nav = $("#nav"), ind = $("#navind"), b = [...nav.querySelectorAll("button[data-v]")].find(x => x.dataset.v === v);
@@ -1253,9 +1468,9 @@ function moveNav(v){
   const i = ORDER.indexOf(v), n = ORDER.length;
   document.querySelectorAll("#pips i").forEach((p, j) => p.classList.toggle("on", j === i));
   $("#prev").disabled = i <= 0; $("#next").disabled = i >= n - 1;
-  $("#pos").textContent = i ? `Paper ${i} / ${n - 1}` : "Collection";
+  $("#pos").textContent = i ? t("pos", i, n - 1) : t("coll");
   const nx = ORDER[i + 1], nd = D.dossiers.find(x => x.paper_id === nx);
-  $("#nextname").textContent = nd ? `Next: ${short(nd)}` : "Last paper";
+  $("#nextname").textContent = nd ? t("next", short(nd)) : t("last");
 }
 
 function closeEvidence(){
@@ -1270,63 +1485,87 @@ function showEvidence(c, btn){
   const e = D.evidence[key(c)];
   let body = c.quote ? `<div class="quotebox">“${esc(c.quote)}”</div>` : "";
   if (!e || e.kind === "missing"){
-    body += `<div class="muted" style="padding:30px 4px">Source preview not available${e && e.error ? " (" + esc(e.error) + ")" : ""}.</div>`;
+    body += `<div class="muted" style="padding:30px 4px">${esc(t("noPreview", e && e.error))}</div>`;
   } else if (e.kind === "pdf"){
     const p = D.pages[e.page];
-    body += `<div class="pagewrap"><img src="${esc(p.img)}" alt="page ${esc(c.page)}">` +
+    body += `<div class="pagewrap"><img src="${esc(p.img)}" alt="${esc(t("pageW", c.page))}">` +
       e.rects.map(r => `<div class="hl" style="left:${r[0]*100}%;top:${r[1]*100}%;width:${r[2]*100}%;height:${r[3]*100}%"></div>`).join("") + `</div>`;
-    if (!e.rects.length) body += `<div class="muted small" style="margin-top:8px">The passage was verified in the page text, but its exact position could not be drawn on the image.</div>`;
+    if (!e.rects.length) body += `<div class="muted small" style="margin-top:8px">${esc(t("noRects"))}</div>`;
   } else if (e.kind === "text"){
     const txt = D.files[e.file] || "", off = e.offset || 0, hits = new Set(e.lines || []);
     body += `<pre class="code">` + txt.split("\n").map((l, i) => `<span class="ln${hits.has(i+1)?" hit":""}"><span class="n">${i+1+off}</span>${esc(l)}</span>`).join("") + `</pre>`;
   } else if (e.kind === "table"){
     if (!e.rows || !e.rows.length) body += `<div class="muted">${esc(e.note || "")}</div>`;
     else {
-      body += `<div class="muted small" style="margin-bottom:8px">Sheet '${esc(e.sheet)}', ${e.nrows} rows</div><div class="scroll"><table class="sheet"><tr><th></th>${e.header.map(x=>`<th>${esc(x)}</th>`).join("")}</tr>` +
+      body += `<div class="muted small" style="margin-bottom:8px">${esc(t("sheetInfo", e.sheet, e.nrows))}</div><div class="scroll"><table class="sheet"><tr><th></th>${e.header.map(x=>`<th>${esc(x)}</th>`).join("")}</tr>` +
         e.rows.map(row => `<tr class="${row[0]===e.row?"hit":""}"><th>${row[0]}</th>${row.slice(1).map((v,j)=>`<td class="${row[0]===e.row&&j===e.col?"hitcell":""}" title="${esc(v)}">${esc(v)}</td>`).join("")}</tr>`).join("") + `</table></div>`;
     }
   }
-  $("#aside").innerHTML = `<div class="head"><div><div class="t">${esc(c.paper_id)}</div><div class="s">${esc(locText(c))}${c.section && c.section !== "Front matter" ? " · § " + esc(c.section) : ""}</div></div><button class="x" id="closeev" aria-label="Close the evidence">×</button></div><div class="body">${body}</div>`;
+  $("#aside").innerHTML = `<div class="head"><div><div class="t">${esc(shortId(c.paper_id))}</div><div class="s">${esc(locText(c))}${c.section && c.section !== "Front matter" ? " · § " + esc(c.section) : ""}</div></div><button class="x" id="closeev" aria-label="${esc(t("closeEv"))}">×</button></div><div class="body">${body}</div>`;
   $("#aside").scrollTop = 0;
-  if (!REDUCED) $("#aside .body").animate([{opacity: 0, transform: "translateX(24px)"}, {opacity: 1, transform: "none"}], {duration: 460, delay: opening ? 120 : 0, easing: EASE_CSS, fill: "backwards"});
+  if (!REDUCED) $("#aside .body").animate([{opacity: 0, transform: "translateX(20px)"}, {opacity: 1, transform: "none"}], {duration: 420, delay: opening ? 120 : 0, easing: EASE_CSS, fill: "backwards"});
   const first = document.querySelector("#aside .hl, #aside .ln.hit, #aside tr.hit");
   const go = () => first && first.scrollIntoView({block:"center"});
   const img = document.querySelector("#aside img");
   if (img && !img.complete) img.onload = go; else setTimeout(go, opening ? 440 : 60);  // after the column has opened
 }
 
+// ---- language switch: every label is redrawn in place; the page, the chart and the scroll position stay
+function staticText(){
+  document.documentElement.lang = LANG;
+  document.title = t("doc", D.collection_name);
+  document.querySelectorAll("[data-t]").forEach(el => { el.textContent = t(el.dataset.t); });
+  $("#hint").innerHTML = t("hint");
+  $("#wordmark").innerHTML = dots(t("brand"), 3, false);
+  for (const [k] of READOUTS) $("#rol-" + k).textContent = t("RO")[k];
+  document.querySelectorAll(".lang button").forEach(b => b.classList.toggle("on", b.dataset.lang === LANG));
+  $("#prev").setAttribute("aria-label", t("prev")); $("#next").setAttribute("aria-label", t("nextA"));
+}
+function setLang(l){
+  if (l === LANG || !I18N[l]) return;
+  LANG = l;
+  try { localStorage.setItem("lang", l); } catch (e) {}
+  try { const u = new URL(location.href); if (u.searchParams.has("lang")){ u.searchParams.set("lang", l); history.replaceState(null, "", u); } } catch (e) {}
+  staticText(); renderNav();
+  $("#bodySum").innerHTML = collectionBody();
+  const v = CURRENT; CURRENT = null; show(v);
+}
+
 // one delegated handler for every clickable thing
 document.addEventListener("click", ev => {
-  const t = ev.target.closest("[data-i],[data-claim],[data-go],[data-v],[data-step],#closeev");
-  if (!t) return;
-  if (t.id === "closeev") return closeEvidence();
-  if (t.dataset.step) return step(+t.dataset.step);
-  if (t.dataset.v) return show(t.dataset.v);
-  if (t.dataset.go){ ev.preventDefault(); return show(t.dataset.go); }
-  if (t.dataset.i !== undefined) return showEvidence(CITES[+t.dataset.i], t);
-  if (t.dataset.claim){
-    const same = t.dataset.pid === CURRENT, id = "claim-" + t.dataset.claim;
-    if (!same) show(t.dataset.pid);
+  const sm = ev.target.closest("details.fold > summary");
+  if (sm){ ev.preventDefault(); return toggleFold(sm.parentElement); }
+  const el = ev.target.closest("[data-i],[data-claim],[data-go],[data-v],[data-step],[data-lang],#closeev");
+  if (!el) return;
+  if (el.id === "closeev") return closeEvidence();
+  if (el.dataset.lang) return setLang(el.dataset.lang);
+  if (el.dataset.step) return step(+el.dataset.step);
+  if (el.dataset.v) return show(el.dataset.v);
+  if (el.dataset.go){ ev.preventDefault(); return show(el.dataset.go); }
+  if (el.dataset.i !== undefined) return showEvidence(CITES[+el.dataset.i], el);
+  if (el.dataset.claim){
+    const same = el.dataset.pid === CURRENT, id = "claim-" + el.dataset.claim;
+    if (!same) show(el.dataset.pid);
     setTimeout(() => { const el = document.getElementById(id); if (!el) return;
       el.scrollIntoView({behavior: REDUCED ? "auto" : "smooth", block: "start"});
-      el.animate([{boxShadow: "0 0 0 3px rgba(240,71,26,.55)"}, {boxShadow: "0 0 0 3px rgba(240,71,26,0)"}], {duration: 1600, delay: 300}); }, same ? 0 : 760);
+      el.animate([{boxShadow: "0 0 0 3px rgba(240,71,26,.55)"}, {boxShadow: "0 0 0 3px rgba(240,71,26,0)"}], {duration: 1600, delay: 300}); }, same ? 0 : 700);
   }
 });
 document.addEventListener("keydown", ev => {
   if (ev.key === "Escape") return closeEvidence();
-  if (ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.target.closest("input,textarea,select,[contenteditable]")) return;
+  if (ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.target.closest("input,textarea,select,[contenteditable],summary")) return;
   if (ev.key === "ArrowRight" || ev.key === "ArrowLeft"){ ev.preventDefault(); step(ev.key === "ArrowRight" ? 1 : -1); }
 });
 
 // tooltip
 const tip = $("#tip");
 document.addEventListener("mouseover", ev => {
-  const t = ev.target.closest("[data-tipc],[data-tip]");
-  if (!t){ tip.classList.remove("on"); return; }
-  if (t.dataset.tipc !== undefined){
-    const c = CITES[+t.dataset.tipc], q = c.quote || "";
-    tip.innerHTML = `<div class="tt"><span class="sw" style="background:${KCOL[c._k]}"></span>${esc(locText(c))}</div>${esc(q.length > 180 ? q.slice(0, 177) + "…" : q)}`;
-  } else tip.innerHTML = `<div class="tt">${esc(t.dataset.tip)}</div>${esc(t.dataset.tipb || "")}`;
+  const el = ev.target.closest("[data-tipc],[data-tip]");
+  if (!el){ tip.classList.remove("on"); return; }
+  if (el.dataset.tipc !== undefined){
+    const c = CITES[+el.dataset.tipc], q = c.quote || "";
+    tip.innerHTML = `<div class="tt"><span class="sw" style="background:${KCOL[c._k] || "#2a55e5"}"></span>${esc(locText(c))}</div>${q ? "“" + esc(q.length > 200 ? q.slice(0, 197) + "…" : q) + "”" : ""}`;
+  } else tip.innerHTML = `<div class="tt">${esc(el.dataset.tip)}</div>${esc(el.dataset.tipb || "")}`;
   tip.classList.add("on");
 });
 document.addEventListener("mousemove", ev => {
@@ -1336,9 +1575,9 @@ document.addEventListener("mousemove", ev => {
 });
 
 (function init(){
-  $("#wordmark").innerHTML = dots("TRACEABLE REVIEW", 3, false);
   $("#coll").textContent = D.collection_name;
-  $("#ros").innerHTML = READOUTS.map(([k, l]) => `<div class="ro"><div class="win"><span class="led" id="ro-${k}" data-cell="5"></span></div><div class="l">${l}</div></div>`).join("");
+  $("#ros").innerHTML = READOUTS.map(([k]) => `<div class="ro"><div class="win"><span class="led" id="ro-${k}" data-cell="5"></span></div><div class="l" id="rol-${k}"></div></div>`).join("");
+  staticText();
   renderNav();
   $("#bodySum").innerHTML = collectionBody();
   CHART = new Iso($("#chart"));
