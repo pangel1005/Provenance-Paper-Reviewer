@@ -436,8 +436,9 @@ p{color:var(--ink2)}
 .ks{border-left:3px solid var(--c);padding:1px 0 1px 10px;font-size:13px;color:var(--muted)}
 .ks b{font:500 20px/1.1 var(--display);letter-spacing:-.02em;color:var(--ink);margin-right:6px}
 .heat{display:grid;gap:5px;margin-top:16px;align-items:center}
-.heat .hc{font-size:12px;color:var(--muted);text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
-.heat .hr{font-size:13px;color:var(--ink2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-right:6px}
+.heat .hc{font-size:12px;color:var(--muted);writing-mode:vertical-rl;transform:rotate(180deg);justify-self:center;align-self:end;white-space:nowrap;max-height:96px;overflow:hidden;text-overflow:ellipsis;cursor:pointer;padding:2px 0 4px}
+.heat .hc:hover{color:var(--blue)}
+.heat .hr{font-size:12px;line-height:1.2;color:var(--ink2);padding-right:6px;overflow-wrap:break-word}
 .hm{height:38px;border-radius:9px;background:#f3f1ec;display:grid;place-items:center;font:600 12.5px var(--sans);color:#fff;cursor:pointer;transition:transform .15s var(--ease),box-shadow .15s}
 .hm:hover{transform:scale(1.06);box-shadow:0 8px 16px -10px rgba(0,0,0,.4)}
 .hm.e{cursor:default} .hm.e:hover{transform:none;box-shadow:none}
@@ -512,9 +513,9 @@ svg.iso .labset{transition:opacity .45s}
 .sqs i:hover{transform:translateY(-2px)}
 
 /* honeycomb */
-.bands{overflow-x:auto}
-.band{display:grid;grid-template-columns:150px minmax(0,1fr);align-items:center;gap:16px;padding:9px 0;border-bottom:1px solid var(--line)}
-.band:last-child{border-bottom:0}
+.bands{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(440px,100%),1fr));gap:12px}
+.band{display:grid;grid-template-columns:140px minmax(0,1fr);align-items:center;gap:16px;padding:12px 16px;background:#f8f7f3;border-radius:16px}
+svg.hex{display:block;max-width:100%;height:auto}
 .band .bl{font-weight:600;font-size:14px;cursor:pointer}
 .band .bl:hover{color:var(--blue)}
 .band .bl small{display:block;font-weight:400;color:var(--muted);font-size:13px}
@@ -1466,7 +1467,7 @@ function collLeft(){
   const maxN = Math.max(1, ...[...cats.values()].flat().map(c => c.n));
   let heat = "";
   if (cats.size){
-    heat = `<div class="heat" style="grid-template-columns:minmax(80px,1.2fr) repeat(${n},minmax(0,1fr))"><span></span>` +
+    heat = `<div class="heat" style="grid-template-columns:minmax(104px,1.5fr) repeat(${n},minmax(0,1fr))"><span></span>` +
       D.dossiers.map(d => `<span class="hc" data-go="${esc(d.paper_id)}" title="${esc(d.paper_id)}">${esc(short(d).split(" ")[0])}</span>`).join("");
     const top = Math.max(...[...cats.values()].flat().map(c => c.n));
     for (const [k, row] of cats){
@@ -1733,8 +1734,12 @@ document.addEventListener("mouseover", ev => {
   } else tip.innerHTML = `<div class="tt">${esc(el.dataset.tip)}</div>${esc(el.dataset.tipb || "")}`;
   tip.classList.add("on");
 });
+const hideTip = () => tip.classList.remove("on");
+addEventListener("scroll", hideTip, {capture: true, passive: true});
+addEventListener("hashchange", hideTip);
 document.addEventListener("mousemove", ev => {
   if (!tip.classList.contains("on")) return;
+  if (!(ev.target.closest ? ev.target : document.body).closest("[data-tipc],[data-tip]")) return hideTip();
   const x = Math.min(ev.clientX + 14, innerWidth - tip.offsetWidth - 8), y = ev.clientY + 16 + tip.offsetHeight > innerHeight ? ev.clientY - tip.offsetHeight - 10 : ev.clientY + 16;
   tip.style.left = x + "px"; tip.style.top = y + "px";
 });
