@@ -72,7 +72,9 @@ abre la evidencia misma: la página del PDF con el pasaje resaltado, las filas d
 script de reproducción con la línea marcada. Así un juez puede comprobar cada hallazgo en segundos. Dos gráficos 3D
 dan la vista general: un *paisaje de afirmaciones* con un bloque por afirmación (altura: citas verificadas que la
 respaldan; color: Verified, Contradicted o Cannot be assessed) y, por paper, un *skyline de evidencia* con un bloque
-por página, hoja de datos o paso de reproducción. Cada bloque abre su fuente.
+por página, hoja de datos o paso de reproducción. Cada bloque abre su fuente. La página mantiene un mismo molde
+para todos los papers: al pasar al siguiente (← →) los indicadores, bloques y secciones se ajustan en su lugar, de
+modo que dos papers se pueden comparar sección por sección.
 
 ## Decisiones de diseño
 

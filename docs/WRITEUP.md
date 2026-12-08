@@ -64,7 +64,9 @@ Every run also writes `index.html`, an offline viewer. Clicking any citation ope
 page with the passage highlighted, the table rows with the cited cell, or the reproduction script with the line
 marked. A judge can check any finding in seconds. Two 3D charts give the overview: a *claim landscape* with one block
 per claim (height: verified quotes behind it; colour: Verified, Contradicted or Cannot be assessed), and per paper an
-*evidence skyline* with one block per page, data sheet or reproduction step. Every block opens its source.
+*evidence skyline* with one block per page, data sheet or reproduction step. Every block opens its source. The page
+keeps one layout for every paper: moving to the next one (← →) re-sets the readouts, blocks and sections in place, so
+two papers can be compared section by section.
 
 ## Design decisions
 
