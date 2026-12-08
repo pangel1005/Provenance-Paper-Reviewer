@@ -69,7 +69,10 @@ Resultado: una cita fabricada no puede llegar al dossier (la regla del concurso 
 
 Cada corrida genera además `index.html`, un visor que funciona sin conexión. Al hacer clic en cualquier cita se
 abre la evidencia misma: la página del PDF con el pasaje resaltado, las filas de la tabla con la celda citada, o el
-script de reproducción con la línea marcada. Así un juez puede comprobar cada hallazgo en segundos.
+script de reproducción con la línea marcada. Así un juez puede comprobar cada hallazgo en segundos. Dos gráficos 3D
+dan la vista general: un *paisaje de afirmaciones* con un bloque por afirmación (altura: citas verificadas que la
+respaldan; color: Verified, Contradicted o Cannot be assessed) y, por paper, un *skyline de evidencia* con un bloque
+por página, hoja de datos o paso de reproducción. Cada bloque abre su fuente.
 
 ## Decisiones de diseño
 

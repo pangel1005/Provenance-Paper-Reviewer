@@ -62,7 +62,9 @@ A fabricated citation therefore cannot reach a dossier (the competition scores i
 
 Every run also writes `index.html`, an offline viewer. Clicking any citation opens the evidence itself: the PDF
 page with the passage highlighted, the table rows with the cited cell, or the reproduction script with the line
-marked. A judge can check any finding in seconds.
+marked. A judge can check any finding in seconds. Two 3D charts give the overview: a *claim landscape* with one block
+per claim (height: verified quotes behind it; colour: Verified, Contradicted or Cannot be assessed), and per paper an
+*evidence skyline* with one block per page, data sheet or reproduction step. Every block opens its source.
 
 ## Design decisions
 

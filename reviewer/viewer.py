@@ -222,183 +222,223 @@ TEMPLATE = r"""<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>__TITLE__</title>
 <style>
+/* VOICE work: the audit a referee hands to an editor, every statement traceable
+   IDEA an evidence ledger drawn as a skyline: each claim and each page of a paper is a block, its height the verified quotes behind it
+   PICTURE isometric claim landscape (collection) and evidence skyline (paper), each with a flat grid; a honeycomb of every quote
+   COLOUR milk ground, near-black ink, cobalt for verified evidence, vermilion for contradicted or flagged, warm greys for unknown
+   TYPE system display sans 600 for titles, system sans for text, a built-in 5x7 dot matrix for the key figures
+   LAYOUT laptop: paper list left, finding and figures across the top, the chart full width with its notes beside it; phone: stacked */
 :root{
-  --bg:#0d0e10; --panel:#15161a; --panel2:#1b1c21; --line:#2a2c32; --line2:#363941; --ink:#ececef; --ink2:#c9cbd1;
-  --muted:#8b9099; --dim:#5d626c; --grid:rgba(255,255,255,.028);
-  --accent:#ff6a1a; --accent-bg:rgba(255,106,26,.13); --accent-line:rgba(255,106,26,.45);
-  --b1:#dce8ff; --b2:#9dbdff; --b3:#5b8ff9; --b4:#3266e3; --b5:#1f3f99; --hexoff:#1f2126;
-  --ok:#3ddc84; --na:#3c3f47; --na-ink:#a6abb4;
-  --mono:ui-monospace,"JetBrains Mono","SFMono-Regular","Cascadia Mono",Consolas,monospace;
-  --sans:Inter,system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
-  --r:14px;
+  --bg:#f4f1ea; --surf:#fffdf9; --surf2:#faf7f1; --line:#e6e0d4; --line2:#d5ccbc; --ink:#151515; --ink2:#38352f; --muted:#69645a;
+  --blue:#2a55e5; --blue-bg:#ebf0ff; --blue-line:#c2d0fb; --red:#f0471a; --red-bg:#fff0e9; --red-line:#ffc4b0;
+  --grey:#c8c0b1; --grey-bg:#efebe3;
+  --sans:"Segoe UI Variable Text","SF Pro Text",Inter,system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  --display:"Segoe UI Variable Display","SF Pro Display",Inter,system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  --mono:ui-monospace,"Cascadia Mono","SFMono-Regular",Consolas,monospace;
+  color-scheme:light;
 }
-*{box-sizing:border-box}
+*{box-sizing:border-box;min-width:0}
 html,body{margin:0;height:100%}
-body{font:14px/1.55 var(--sans);color:var(--ink);background:var(--bg);-webkit-font-smoothing:antialiased}
-::selection{background:var(--accent);color:#000}
-*{scrollbar-width:thin;scrollbar-color:var(--line2) transparent}
-a{color:var(--b2)}
-code{font:12.5px var(--mono);color:var(--b1);background:var(--panel2);border:1px solid var(--line);border-radius:5px;padding:0 5px}
+body{font:15px/1.55 var(--sans);color:var(--ink);background:var(--bg);overflow:hidden;-webkit-font-smoothing:antialiased}
+a{color:var(--blue);text-decoration:none} a:hover{text-decoration:underline}
+button{font:inherit;color:inherit}
+code{font:13px var(--mono);background:var(--surf2);border:1px solid var(--line);border-radius:5px;padding:0 5px;overflow-wrap:anywhere}
+::selection{background:#ffd9c9}
 
-/* ---------- top bar ---------- */
-header{height:58px;display:flex;align-items:center;gap:18px;padding:0 18px;border-bottom:1px solid var(--line);background:var(--bg)}
-.brand{display:flex;align-items:center;gap:12px;color:var(--ink);min-width:0}
-.mark{display:grid;grid-template-columns:repeat(3,6px);gap:2px}
+/* top bar */
+header{height:60px;display:flex;align-items:center;gap:16px;padding:0 20px;background:var(--surf);border-bottom:1px solid var(--line)}
+.mark{display:grid;grid-template-columns:repeat(3,6px);gap:2px;flex:none}
 .mark i{width:6px;height:6px;border-radius:1.5px;background:var(--ink)}
-.mark i.o{background:var(--accent)} .mark i.e{background:transparent}
-.brand .coll{font:12px var(--mono);color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-left:1px solid var(--line);padding-left:12px}
-header .stats{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
-.chip{font:12px var(--mono);color:var(--muted);border:1px solid var(--line);background:var(--panel);border-radius:8px;padding:4px 10px;white-space:nowrap}
-.chip b{color:var(--ink);font-weight:600}
-.chip .dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--ok);margin-right:6px;box-shadow:0 0 8px var(--ok)}
+.mark i.o{background:var(--red)} .mark i.e{background:transparent}
+#wordmark{line-height:0;color:var(--ink);flex:0 1 auto;min-width:0}
+svg.dots{max-width:100%;height:auto}
+header .coll{color:var(--muted);font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-left:1px solid var(--line);padding-left:14px}
+header .hint{margin-left:auto;color:var(--muted);font-size:13.5px;white-space:nowrap}
 
-/* ---------- layout ---------- */
-.app{display:grid;grid-template-columns:250px minmax(0,1fr) minmax(340px,38%);height:calc(100% - 58px)}
-nav{overflow:auto;padding:14px 12px;border-right:1px solid var(--line);background:var(--panel)}
-nav .sep{font:11px var(--mono);text-transform:uppercase;letter-spacing:.12em;color:var(--dim);padding:16px 10px 6px;display:flex;align-items:center;gap:8px}
-nav .sep::after{content:"";flex:1;height:1px;background:var(--line)}
-nav button{display:block;width:100%;text-align:left;border:1px solid transparent;background:none;padding:9px 10px;border-radius:10px;cursor:pointer;color:var(--ink2);font:inherit;margin:2px 0}
-nav button:hover{background:var(--panel2)}
-nav button.active{background:var(--panel2);border-color:var(--line2);color:var(--ink)}
-nav .pid{font-weight:600;font-size:13px;word-break:break-word;display:flex;gap:8px;align-items:baseline}
-nav .pid .n{font:11px var(--mono);color:var(--dim);white-space:nowrap}
-nav .sub{font:11.5px var(--mono);color:var(--muted);margin-top:5px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-main{overflow:auto;container-type:inline-size;padding:26px 30px 70px;background-color:var(--bg);
-  background-image:linear-gradient(var(--grid) 1px,transparent 1px),linear-gradient(90deg,var(--grid) 1px,transparent 1px);
-  background-size:48px 48px}
-aside{border-left:1px solid var(--line);background:var(--panel);overflow:auto;display:flex;flex-direction:column}
+/* layout: the evidence column exists only while a source is open */
+.app{display:grid;grid-template-columns:252px minmax(0,1fr) 0;height:calc(100% - 60px);transition:grid-template-columns .25s ease}
+.app.ev{grid-template-columns:252px minmax(0,1fr) minmax(380px,42%)}
+nav{overflow:auto;padding:16px 12px 30px;border-right:1px solid var(--line);background:var(--surf2)}
+nav .sep{font-size:13px;font-weight:600;color:var(--muted);padding:18px 10px 6px}
+nav button{display:block;width:100%;text-align:left;border:1px solid transparent;background:none;padding:10px 11px;border-radius:12px;cursor:pointer;margin:2px 0}
+nav button:hover{background:var(--surf)}
+nav button.active{background:var(--surf);border-color:var(--line);box-shadow:0 1px 2px rgba(60,45,20,.06)}
+nav .pn{font-weight:600;font-size:14.5px;color:var(--ink)}
+nav .ps{font-size:13px;color:var(--muted);margin-top:5px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+main{overflow:auto;container-type:inline-size}
+.wrap{max-width:1240px;margin:0 auto;padding:30px clamp(16px,3.2vw,40px) 80px}
+aside{border-left:1px solid var(--line);background:var(--surf);overflow:auto;display:flex;flex-direction:column}
+.app:not(.ev) aside{visibility:hidden}
 
-/* ---------- type ---------- */
-.eyebrow{font:11.5px var(--mono);text-transform:uppercase;letter-spacing:.14em;color:var(--muted);display:flex;align-items:center;gap:8px}
-.eyebrow::before{content:"";width:7px;height:7px;background:var(--accent);border-radius:1px}
-main h2{font-size:34px;line-height:1.12;font-weight:500;letter-spacing:-.02em;margin:10px 0 4px;word-break:break-word}
-main h2 .soft{color:var(--dim);display:block}
-main h3{font:12px var(--mono);text-transform:uppercase;letter-spacing:.13em;color:var(--muted);margin:38px 0 12px;padding-top:14px;
-  border-top:1px solid var(--line);display:flex;align-items:center;gap:10px}
-main h3 .no{color:var(--accent)}
-main h4{font-size:13.5px;font-weight:600;margin:18px 0 8px;color:var(--ink2);display:flex;align-items:center;gap:8px}
-.meta{color:var(--muted);font-size:12.5px}
+/* type */
+h1{font:600 clamp(30px,3.6vw,44px)/1.07 var(--display);letter-spacing:-.022em;margin:0;color:var(--ink)}
+h1 .soft{color:#a39c90;display:block}
+.lede{font-size:17px;color:var(--ink2);margin:12px 0 0;max-width:62ch}
+h2{font:600 23px/1.2 var(--display);letter-spacing:-.012em;margin:44px 0 6px}
+h2 + .sub{color:var(--muted);margin:0 0 14px;font-size:14.5px;max-width:80ch}
+h3{font-size:15.5px;font-weight:650;margin:20px 0 8px;display:flex;align-items:center;gap:8px}
 p{color:var(--ink2)}
+.muted{color:var(--muted)} .small{font-size:13.5px}
 
-/* ---------- surfaces ---------- */
-.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:14px 16px;margin:10px 0}
-.card:hover{border-color:var(--line2)}
-.panel{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:18px 20px;margin:16px 0;position:relative}
-.panel .ph{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px}
-.panel .ph .t{font-size:17px;font-weight:550}
-.ticks{position:relative}
-.ticks::before,.ticks::after{content:"";position:absolute;width:6px;height:6px;background:var(--accent);opacity:.9}
-.ticks::before{top:-1px;left:-1px}.ticks::after{bottom:-1px;right:-1px}
+/* first screen */
+.top{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:28px;align-items:end}
+.figs{display:grid;grid-template-columns:repeat(2,auto);gap:16px 28px;justify-content:end}
+.fig1 .v{line-height:0;color:var(--ink)} .fig1 .v.b{color:var(--blue)} .fig1 .v.r{color:var(--red)}
+.fig1 .l{font-size:13.5px;color:var(--muted);margin-top:8px}
+@container (max-width:860px){.top{grid-template-columns:1fr}.figs{justify-content:start;grid-template-columns:repeat(auto-fit,minmax(120px,max-content))}}
 
-/* ---------- dot-matrix tiles ---------- */
-.dots .off{opacity:.07}
-.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:0;background:var(--panel);border:1px solid var(--line);border-radius:var(--r);overflow:hidden;margin:18px 0}
-.tile{background:var(--panel);box-shadow:1px 0 0 var(--line),0 1px 0 var(--line);padding:16px 16px 13px;min-height:96px;display:flex;flex-direction:column;justify-content:space-between;gap:12px}
-.tile .tv{color:var(--ink);line-height:0}
-.tile .tv.hot{color:var(--accent)} .tile .tv.cool{color:var(--b2)}
-.tile .tl{font:11px var(--mono);text-transform:uppercase;letter-spacing:.1em;color:var(--muted)}
+/* panels and charts */
+.panel{background:var(--surf);border:1px solid var(--line);border-radius:18px;padding:22px 24px;margin:22px 0;box-shadow:0 1px 2px rgba(60,45,20,.04)}
+.panel .ph{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap}
+.panel .ph h2{margin:0}
+.panel .ph .sub{color:var(--muted);font-size:14px}
+.chartrow{display:grid;grid-template-columns:minmax(0,1fr) 250px;gap:26px;align-items:start;margin-top:10px}
+@container (max-width:900px){.chartrow{grid-template-columns:1fr}}
+.chart{min-height:200px}
+svg.iso{display:block;overflow:visible}
+svg.iso text{font:13px var(--sans);fill:var(--ink2);paint-order:stroke;stroke:var(--surf);stroke-width:4px}
+svg.iso text.cl{fill:var(--muted);font-size:12.5px}
+svg.iso .bar.c{cursor:pointer}
+svg.iso .bar.c:hover polygon{filter:brightness(1.12) saturate(1.1)}
+.rise{animation:rise .55s cubic-bezier(.2,.75,.25,1) both}
+@keyframes rise{from{opacity:0;transform:translateY(16px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.rise{animation:none}}
+.notes{display:grid;gap:16px;font-size:14px}
+.note .k{font-size:13px;color:var(--muted)}
+.note .n{line-height:0;margin:8px 0 6px}
+.note .t{color:var(--ink2)}
+.keyrow{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13.5px;color:var(--ink2);align-items:center}
+.sw{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:-1px;margin-right:6px;box-shadow:inset 0 -2px 0 rgba(0,0,0,.18)}
+.clist{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:6px}
+.clist button{width:100%;text-align:left;border:1px solid var(--red-line);background:var(--red-bg);border-radius:10px;padding:7px 10px;cursor:pointer;font-size:13.5px;color:var(--ink2)}
+.clist button b{color:var(--red);font-weight:650}
+.clist button:hover{border-color:var(--red)}
+.flatwrap{overflow-x:auto;margin-top:18px;padding-top:14px;border-top:1px dashed var(--line)}
+.flat{display:grid;gap:3px;align-items:center;width:max-content}
+.flat .fl{font-size:13px;color:var(--muted);padding-right:10px;white-space:nowrap}
+.flat .sq{width:14px;height:14px;border-radius:3px;background:#e6e0d5}
+.flat .sq.c{cursor:pointer;box-shadow:inset 0 -2px 0 rgba(0,0,0,.16)}
+.flat .sq.c:hover{outline:2px solid var(--ink);outline-offset:1px}
 
-/* ---------- honeycomb citation map ---------- */
-.map{display:grid;grid-template-columns:minmax(0,1fr) 210px;gap:16px}
-.bands{overflow:auto;padding-bottom:4px}
-.band{display:grid;grid-template-columns:140px minmax(0,1fr);align-items:center;gap:14px;padding:8px 0;border-bottom:1px dashed var(--line)}
+/* paper cards */
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}
+.pcard{background:var(--surf);border:1px solid var(--line);border-radius:16px;padding:16px;cursor:pointer;text-align:left;display:flex;flex-direction:column;gap:10px;transition:transform .15s,box-shadow .15s,border-color .15s}
+.pcard:hover{transform:translateY(-2px);border-color:var(--line2);box-shadow:0 6px 18px -10px rgba(60,45,20,.25)}
+.pcard .pn{font-weight:650;font-size:15.5px;line-height:1.25}
+.pcard .pid{font-size:12.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
+.pcard .st{display:flex;justify-content:space-between;font-size:13px;color:var(--muted);border-top:1px solid var(--line);padding-top:9px;margin-top:auto}
+.pcard .st b{color:var(--ink);font-variant-numeric:tabular-nums}
+.dec{font-weight:650;font-size:13.5px}
+.dec.r{color:var(--red)} .dec.b{color:var(--blue)}
+.sqs{display:flex;gap:3px;flex-wrap:wrap}
+.sqs i{width:14px;height:14px;border-radius:3px;box-shadow:inset 0 -2px 0 rgba(0,0,0,.18);cursor:pointer}
+
+/* honeycomb */
+.bands{overflow-x:auto}
+.band{display:grid;grid-template-columns:150px minmax(0,1fr);align-items:center;gap:16px;padding:9px 0;border-bottom:1px solid var(--line)}
 .band:last-child{border-bottom:0}
-.band .bl{font:12px var(--mono);color:var(--ink2);word-break:break-word;cursor:pointer}
-.band .bl small{display:block;color:var(--dim);font-size:11px;margin-top:2px}
-.band .bl:hover{color:var(--ink)}
-svg.hex polygon{stroke:var(--bg);stroke-width:1.2}
-svg.hex polygon.c{cursor:pointer;transition:filter .12s}
-svg.hex polygon.c:hover,svg.hex polygon.active{stroke:#fff;stroke-width:1.6;filter:brightness(1.25)}
-.legend{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:12px 12px 8px;align-self:start;font-size:12.5px}
-.legend .lt{font:11px var(--mono);text-transform:uppercase;letter-spacing:.1em;color:var(--muted);margin-bottom:8px}
-.legend .li{display:flex;align-items:center;gap:9px;padding:4px 0;color:var(--ink2)}
-.legend .li span:last-child{margin-left:auto;font:12px var(--mono);color:var(--muted)}
-.sw{width:11px;height:11px;border-radius:2.5px;flex:none}
-.hexi{display:inline-block;width:13px;height:15px;clip-path:polygon(50% 0,100% 25%,100% 75%,50% 100%,0 75%,0 25%);flex:none}
-.hexrow{display:inline-flex;gap:2px;flex-wrap:wrap;vertical-align:middle}
-.hexrow .hexi{cursor:pointer}
-.hexrow.big .hexi{width:22px;height:25px}
-.hexrow .hexi:hover{filter:brightness(1.3)}
+.band .bl{font-weight:600;font-size:14px;cursor:pointer}
+.band .bl small{display:block;font-weight:400;color:var(--muted);font-size:13px}
+svg.hex polygon.c{cursor:pointer}
+svg.hex polygon.c:hover{filter:brightness(1.15)}
 
-/* ---------- labels & badges ---------- */
-.badge{display:inline-flex;align-items:center;gap:6px;font:600 11.5px var(--mono);padding:2px 9px;border-radius:7px;white-space:nowrap;border:1px solid transparent}
-.badge::before{content:"";width:7px;height:7px;border-radius:1.5px;background:currentColor}
-.v-Verified{color:var(--b2);background:rgba(91,143,249,.12);border-color:rgba(91,143,249,.35)}
-.v-Contradicted{color:var(--accent);background:var(--accent-bg);border-color:var(--accent-line)}
-.v-Cannot{color:var(--na-ink);background:rgba(255,255,255,.04);border-color:var(--line2)}
-.sev-critical{color:#111;background:var(--accent);border-color:var(--accent)}
-.sev-critical::before{background:#111}
-.sev-major{color:var(--accent);background:var(--accent-bg);border-color:var(--accent-line)}
-.sev-minor{color:var(--na-ink);background:rgba(255,255,255,.04);border-color:var(--line2)}
-.pill{font:11px var(--mono);color:var(--muted);border:1px solid var(--line2);border-radius:6px;padding:0 7px;white-space:nowrap}
-.rec{font-size:15px;font-weight:600}
-.reccard{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
-.reccard .rv svg{max-width:100%;height:auto}
-.reccard .rv{line-height:0;color:var(--b2)} .reccard .rv.hot{color:var(--accent)}
-.reccard .rt{color:var(--ink2);font-size:13.5px}
+/* labels */
+.badge{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:650;padding:2px 10px 2px 8px;border-radius:999px;white-space:nowrap;border:1px solid transparent}
+.badge::before{content:"";width:8px;height:8px;border-radius:2px;background:currentColor}
+.v-Verified{color:var(--blue);background:var(--blue-bg);border-color:var(--blue-line)}
+.v-Contradicted{color:var(--red);background:var(--red-bg);border-color:var(--red-line)}
+.v-Cannot{color:#6f685c;background:var(--grey-bg);border-color:var(--line2)}
+.sev-critical{color:#fff;background:var(--red);border-color:var(--red)}
+.sev-critical::before{background:#fff}
+.sev-major{color:var(--red);background:var(--red-bg);border-color:var(--red-line)}
+.sev-minor{color:#6f685c;background:var(--grey-bg);border-color:var(--line2)}
+.pill{font-size:12.5px;color:var(--muted);border:1px solid var(--line2);border-radius:999px;padding:0 8px;white-space:nowrap;display:inline-block;margin:2px 2px 0 0}
+.pill.go{cursor:pointer;background:var(--surf)}.pill.go:hover{color:var(--blue);border-color:var(--blue)}
 
-/* ---------- citations ---------- */
+/* dossier sections */
+.card{background:var(--surf);border:1px solid var(--line);border-radius:14px;padding:16px 18px;margin:10px 0}
+.claim{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:22px}
+@container (max-width:860px){.claim{grid-template-columns:1fr}}
+.claim .hd{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px}
+.claim .id{font-weight:700;font-variant-numeric:tabular-nums}
+.claim .stmt{font-size:16px;color:var(--ink);margin:0 0 6px}
+.claim .rep{font-size:13.5px;color:var(--muted)}
+.claim .as{border-left:1px solid var(--line);padding-left:22px}
+@container (max-width:860px){.claim .as{border-left:0;padding-left:0;border-top:1px solid var(--line);padding-top:12px}}
+.ev{margin-top:10px;color:var(--ink2);font-size:14.5px}
+.cols3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+@container (max-width:900px){.cols3{grid-template-columns:1fr}}
+.cols2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+@container (max-width:760px){.cols2{grid-template-columns:1fr}}
+.colh{font-weight:650;display:flex;justify-content:space-between;align-items:center;margin:4px 0 6px}
+.kv{display:grid;grid-template-columns:120px minmax(0,1fr);gap:6px 14px;font-size:14.5px}
+.kv div:nth-child(odd){color:var(--muted)}
+.kv > div{min-width:0;overflow-wrap:anywhere}
+@container (max-width:480px){.kv{grid-template-columns:1fr;gap:2px}.kv div:nth-child(even){margin-bottom:10px}}
 .cites{margin:8px 0 0;padding:0;list-style:none}
-.cite{display:block;width:100%;text-align:left;border:1px solid var(--line);background:var(--panel2);border-radius:10px;padding:7px 11px;margin:6px 0;cursor:pointer;font:inherit;color:inherit;transition:border-color .12s}
-.cite:hover{border-color:var(--b4)}
-.cite.active{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent-line)}
-.cite .loc{font:11.5px var(--mono);color:var(--b2);display:flex;gap:6px;align-items:center}
-.cite .loc::before{content:"";width:6px;height:6px;border-radius:1px;background:var(--b3);flex:none}
-.cite .q{font-size:13px;color:var(--ink2);display:block;margin-top:3px}
-.nocite{font:11.5px var(--mono);color:var(--dim)}
+.cite{display:block;width:100%;text-align:left;border:1px solid var(--line);background:var(--surf2);border-radius:10px;padding:7px 11px;margin:6px 0;cursor:pointer}
+.cite:hover{border-color:var(--blue-line);background:#f6f8ff}
+.cite.active{border-color:var(--red);background:var(--red-bg)}
+.cite .loc{font-size:12.5px;color:var(--blue);font-weight:600;overflow-wrap:anywhere}
+.cite .q{font-size:14px;color:var(--ink2);display:block;margin-top:2px;overflow-wrap:anywhere}
+.nocite{font-size:13px;color:var(--muted);font-style:italic}
+.scroll{overflow-x:auto}
+table.grid{border-collapse:collapse;width:100%;font-size:14px}
+table.grid th,table.grid td{border-bottom:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:top}
+table.grid th{font-size:13px;color:var(--muted);font-weight:600}
+td.num{font-variant-numeric:tabular-nums;white-space:nowrap}
+ol.q{margin:0;padding-left:22px} ol.q li{margin:0 0 12px;color:var(--ink2)}
+.footer{color:var(--muted);font-size:13px;margin-top:44px;border-top:1px solid var(--line);padding-top:14px}
+.warn{border-color:var(--red-line);background:var(--red-bg)}
 
-/* ---------- tables ---------- */
-table.grid{border-collapse:separate;border-spacing:0;width:100%;font-size:13px;margin:6px 0}
-table.grid th,table.grid td{border-bottom:1px solid var(--line);padding:9px 10px;text-align:left;vertical-align:middle}
-table.grid th{font:11px var(--mono);text-transform:uppercase;letter-spacing:.08em;color:var(--dim)}
-table.grid tr:hover td{background:rgba(255,255,255,.015)}
-td.num,th.num{font-variant-numeric:tabular-nums;white-space:nowrap;font-family:var(--mono)}
-.kv{display:grid;grid-template-columns:120px 1fr;gap:6px 14px;font-size:13px}
-.kv div:nth-child(odd){font:11.5px var(--mono);text-transform:uppercase;letter-spacing:.06em;color:var(--dim);padding-top:2px}
-.kv div:nth-child(even){color:var(--ink2)}
-.footer{color:var(--dim);font:11.5px/1.6 var(--mono);margin-top:40px;border-top:1px solid var(--line);padding-top:12px}
-
-/* ---------- evidence panel ---------- */
-aside .head{position:sticky;top:0;background:rgba(21,22,26,.94);backdrop-filter:blur(6px);border-bottom:1px solid var(--line);padding:13px 18px;z-index:2}
-aside .head .t{font-weight:600;display:flex;align-items:center;gap:8px}
-aside .head .s{font:11.5px var(--mono);color:var(--b2);margin-top:3px;word-break:break-word}
+/* evidence */
+aside .head{position:sticky;top:0;background:rgba(255,253,249,.95);backdrop-filter:blur(6px);border-bottom:1px solid var(--line);padding:14px 18px;z-index:2;display:flex;gap:12px;align-items:flex-start}
+aside .head .t{font-weight:650}
+aside .head .s{font-size:13px;color:var(--blue);margin-top:2px;overflow-wrap:anywhere}
+aside .x{margin-left:auto;border:1px solid var(--line);background:var(--surf2);border-radius:10px;width:34px;height:34px;cursor:pointer;font-size:18px;line-height:1;flex:none}
+aside .x:hover{border-color:var(--ink)}
 aside .body{padding:16px 18px}
-.empty{color:var(--muted);padding:60px 24px;text-align:center}
-.empty .em{line-height:0;color:var(--line2);margin-bottom:18px}
-.pagewrap{position:relative;display:inline-block;width:100%;border:1px solid var(--line2);border-radius:10px;overflow:hidden;background:#fff}
+.quotebox{border:1px solid var(--red-line);border-left:3px solid var(--red);background:var(--red-bg);padding:10px 12px;margin:0 0 14px;font-size:14.5px;border-radius:4px 10px 10px 4px}
+.pagewrap{position:relative;width:100%;border:1px solid var(--line2);border-radius:10px;overflow:hidden;background:#fff;box-shadow:0 10px 30px -18px rgba(60,45,20,.4)}
 .pagewrap img{display:block;width:100%;height:auto}
-.hl{position:absolute;background:rgba(255,106,26,.30);mix-blend-mode:multiply;border-radius:2px;outline:1.5px solid rgba(255,106,26,.9)}
-pre.code{margin:0;font:12.5px/1.6 var(--mono);background:var(--bg);border:1px solid var(--line);border-radius:10px;overflow:auto;padding:10px 0;color:var(--ink2)}
-pre.code .ln{display:block;padding:0 14px;white-space:pre;border-left:2px solid transparent}
-pre.code .ln.hit{background:var(--accent-bg);border-left-color:var(--accent);color:var(--ink)}
-pre.code .n{display:inline-block;width:44px;color:var(--dim);user-select:none}
-table.sheet{border-collapse:collapse;font:12px var(--mono);width:100%;color:var(--ink2)}
+.hl{position:absolute;background:rgba(240,71,26,.26);mix-blend-mode:multiply;border-radius:2px;outline:1.5px solid rgba(240,71,26,.85)}
+pre.code{margin:0;font:12.5px/1.6 var(--mono);background:var(--surf2);border:1px solid var(--line);border-radius:10px;overflow:auto;padding:10px 0}
+pre.code .ln{display:block;padding:0 14px;white-space:pre;border-left:3px solid transparent}
+pre.code .ln.hit{background:var(--red-bg);border-left-color:var(--red)}
+pre.code .n{display:inline-block;width:44px;color:#a39c90;user-select:none}
+table.sheet{border-collapse:collapse;font:12.5px var(--mono);width:100%}
 table.sheet td,table.sheet th{border:1px solid var(--line);padding:4px 7px;white-space:nowrap;max-width:220px;overflow:hidden;text-overflow:ellipsis}
-table.sheet th{background:var(--panel2);color:var(--dim);font-weight:500}
-table.sheet tr.hit td{background:var(--accent-bg);color:var(--ink)}
-table.sheet td.hitcell{background:var(--accent) !important;color:#111;font-weight:700}
-.quotebox{border:1px solid var(--line);border-left:3px solid var(--accent);background:var(--panel2);padding:10px 12px;margin:0 0 14px;font-size:13px;border-radius:4px 10px 10px 4px;color:var(--ink)}
+table.sheet th{background:var(--surf2);color:var(--muted);font-weight:500}
+table.sheet tr.hit td{background:var(--red-bg)}
+table.sheet td.hitcell{background:var(--red) !important;color:#fff;font-weight:700}
 
-/* ---------- tooltip ---------- */
-#tip{position:fixed;z-index:50;pointer-events:none;max-width:340px;background:#0a0b0d;border:1px solid var(--line2);border-radius:10px;
-  padding:9px 11px;font-size:12.5px;color:var(--ink2);box-shadow:0 10px 30px rgba(0,0,0,.5);opacity:0;transition:opacity .08s}
+/* tooltip */
+#tip{position:fixed;z-index:50;pointer-events:none;max-width:340px;background:var(--surf);border:1px solid var(--line2);border-radius:12px;
+  padding:10px 12px;font-size:13.5px;color:var(--ink2);box-shadow:0 14px 34px -14px rgba(40,30,10,.35);opacity:0;transition:opacity .08s}
 #tip.on{opacity:1}
-#tip .tt{font:11.5px var(--mono);color:var(--ink);display:flex;align-items:center;gap:7px;margin-bottom:4px}
+#tip .tt{font-weight:650;color:var(--ink);margin-bottom:3px;display:flex;align-items:center;gap:6px}
 
-@container (max-width:820px){.map{grid-template-columns:1fr !important}.legend.side{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:0 14px}.legend.side .lt{grid-column:1/-1}}
-@media (max-width:1100px){.app{grid-template-columns:210px 1fr}aside{display:none}
-  .app.ev aside{display:flex;position:fixed;inset:58px 0 0 26%;z-index:5;box-shadow:-12px 0 30px rgba(0,0,0,.5)}
-  .map{grid-template-columns:1fr}}
+.dots .off{opacity:.07}
+@media (max-width:1000px){
+  body{overflow:auto}
+  .app{display:block;height:auto}
+  nav{border-right:0;border-bottom:1px solid var(--line);display:flex;gap:6px;overflow-x:auto;padding:10px}
+  nav .sep{display:none} nav button{flex:none;width:auto;max-width:240px}
+  main{overflow:visible}
+  aside{position:fixed;inset:0 0 0 auto;width:min(560px,94vw);z-index:20;box-shadow:-20px 0 40px rgba(40,30,10,.25)}
+  .app:not(.ev) aside{display:none}
+  header .hint{display:none}
+  header .coll{min-width:0}
+}
+@media (max-width:560px){header .coll{display:none}}
 </style>
 </head>
 <body>
 <header>
-  <div class="brand">
-    <div class="mark" aria-hidden="true"><i></i><i class="e"></i><i class="o"></i><i class="e"></i><i></i><i class="e"></i><i></i><i class="e"></i><i></i></div>
-    <span id="wordmark"></span>
-    <span class="coll" id="coll"></span>
-  </div>
-  <div class="stats" id="stats"></div>
+  <div class="mark" aria-hidden="true"><i></i><i class="e"></i><i class="o"></i><i class="e"></i><i></i><i class="e"></i><i></i><i class="e"></i><i></i></div>
+  <span id="wordmark"></span>
+  <span class="coll" id="coll"></span>
+  <span class="hint">Click any block, hexagon or quote to open its source</span>
 </header>
 <div class="app" id="app">
   <nav id="nav"></nav>
@@ -410,18 +450,21 @@ table.sheet td.hitcell{background:var(--accent) !important;color:#111;font-weigh
 const D = __DATA__;
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const CITES = [];  // index -> citation object
-const vclass = v => "v-" + String(v || "").split(" ")[0];
+const CITES = [];  // index -> citation object of the current view
 const RUBRIC = {"Supported": "Verified", "Not supported": "Contradicted", "Cannot be assessed": "Cannot be assessed"};
 const label = e => (e && (e.label || RUBRIC[e.verdict] || e.verdict)) || "";  // rubric label (pipeline.assign_rubric_labels)
-const LCOL = {"Verified": "var(--b3)", "Contradicted": "var(--accent)", "Cannot be assessed": "var(--na)"};
-const badge = e => { const l = label(e) || "—", v = (e && e.verdict) || "";
+const LCOL = {"Verified": "#2a55e5", "Contradicted": "#f0471a", "Cannot be assessed": "#c8c0b1"};
+const lcol = l => LCOL[l] || LCOL["Cannot be assessed"];
+const vclass = v => "v-" + String(v || "").split(" ")[0];
+const badge = e => { const l = label(e) || "Cannot be assessed", v = (e && e.verdict) || "";
   return `<span class="badge ${vclass(l)}" title="${esc(e && e.label_basis || "")}">${esc(l)}</span>` +
-         (v && RUBRIC[v] !== l ? ` <span class="meta">(detail: ${esc(v)})</span>` : ""); };
+         (v && RUBRIC[v] !== l ? ` <span class="muted small">detail: ${esc(v)}</span>` : ""); };
 const sev = s => `<span class="badge sev-${esc(s)}">${esc(s)}</span>`;
 const hot = d => /reject|major/i.test(d || "");
+const short = d => { const p = d.paper_id.replace(/^\d+[_ -]*/, "").split(/[_ ]+/); return (p.slice(0, 2).join(" ") || d.paper_id); };
+const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
-// ---- 5x7 dot-matrix font (each glyph: 7 rows of 5 pixels)
+// ---- 5x7 dot-matrix font
 const FONT = (() => {
   const g = {
     "0":"01110 10001 10011 10101 11001 10001 01110","1":"00100 01100 00100 00100 00100 00100 01110",
@@ -446,26 +489,24 @@ const FONT = (() => {
     "$":"00100 01111 10100 01110 00101 11110 00100","%":"11000 11001 00010 00100 01000 10011 00011",
     "/":"00000 00001 00010 00100 01000 10000 00000","-":"00000 00000 00000 11111 00000 00000 00000",
     ":":"00000 01100 01100 00000 01100 01100 00000","+":"00000 00100 00100 11111 00100 00100 00000",
-    "×":"00000 10001 01010 00100 01010 10001 00000"," ":"00000 00000 00000 00000 00000 00000 00000"};
+    " ":"00000 00000 00000 00000 00000 00000 00000"};
   for (const k in g) g[k] = g[k].split(" ");
   return g;
 })();
-function dots(str, cell = 4, ghost = true){
+function dots(str, cell = 5, ghost = true){
   str = String(str ?? "").toUpperCase();
   let x = 0, out = "";
   for (const ch of str){
     const g = FONT[ch] || FONT[" "];
     for (let r = 0; r < 7; r++) for (let c = 0; c < 5; c++){
       const on = g[r][c] === "1";
-      if (on || ghost) out += `<rect x="${x + c*cell}" y="${r*cell}" width="${cell-1}" height="${cell-1}" rx="${cell > 3 ? 1 : .5}"${on ? "" : ' class="off"'}/>`;
+      if (on || ghost) out += `<rect x="${x + c*cell}" y="${r*cell}" width="${cell-1}" height="${cell-1}" rx="${cell > 3 ? 1.2 : .5}"${on ? "" : ' class="off"'}/>`;
     }
     x += 6 * cell;
   }
   const w = Math.max(1, x - cell);
   return `<svg class="dots" viewBox="0 0 ${w} ${7*cell}" width="${w}" height="${7*cell}" fill="currentColor" role="img" aria-label="${esc(str)}">${out}</svg>`;
 }
-const tile = (v, l, cls = "", cell = 4) => `<div class="tile"><div class="tv ${cls}">${dots(v, cell)}</div><div class="tl">${esc(l)}</div></div>`;
-const fmtN = n => (n >= 10000 ? Math.round(n / 1000) + "K" : String(n));
 
 // ---- citations
 function key(c){ return `${c.paper_id||""}|${c.source||""}|${c.page||0}|${c.quote||""}`; }
@@ -476,7 +517,7 @@ function locText(c){
   return p.filter(Boolean).join(" · ");
 }
 function citeList(cs, showPid){
-  if (!cs || !cs.length) return `<div class="nocite">— no verifiable source location</div>`;
+  if (!cs || !cs.length) return `<div class="nocite">No verifiable source location</div>`;
   return `<ul class="cites">` + cs.map(c => {
     const i = CITES.push(c) - 1;
     const q = (c.quote || "").length > 230 ? c.quote.slice(0, 227) + "…" : (c.quote || "");
@@ -492,16 +533,14 @@ function allCites(o, out){
   }
   return out;
 }
+const uniq = cs => { const s = new Set(), out = []; for (const c of cs){ const k = key(c); if (c.source && !s.has(k)){ s.add(k); out.push(c); } } return out; };
 const TABLE_EXT = /\.(csv|tsv|xlsx|xls|xlsm|ods|dta|sav|parquet|feather|rda|rdata|rds)$/i;
-const KINDS = [["paper", "Paper text", "var(--b1)"], ["supp", "Supplement (PDF)", "var(--b2)"],
-               ["data", "Data table", "var(--b3)"], ["repro", "Reproduction script / output", "var(--b4)"],
-               ["other", "Code / text file", "var(--b5)"]];
+const KINDS = [["paper", "Paper text", "#2a55e5"], ["supp", "Supplementary PDF", "#8fa9f6"],
+               ["data", "Data table", "#14318f"], ["repro", "Reproduction script or output", "#f0a23a"],
+               ["other", "Code or text file", "#a99f8e"]];
 const KCOL = Object.fromEntries(KINDS.map(k => [k[0], k[2]]));
 function paperCites(d){
-  const seen = new Set(), cs = [];
-  for (const c of allCites({claims: d.claims, review: d.review, automated_checks: (d.automated_checks || []).map(a => a.citation)}, [])){
-    const k = key(c); if (seen.has(k) || !c.source) continue; seen.add(k); cs.push(c);
-  }
+  const cs = uniq(allCites({claims: d.claims, review: d.review, automated_checks: (d.automated_checks || []).map(a => a.citation)}, []));
   const pdfN = {};
   for (const c of cs) if (/\.pdf$/i.test(c.source)) pdfN[c.source] = (pdfN[c.source] || 0) + 1;
   const main = Object.keys(pdfN).sort((a, b) => (b === "paper.pdf") - (a === "paper.pdf") || pdfN[b] - pdfN[a])[0];
@@ -512,232 +551,399 @@ function paperCites(d){
   const order = Object.fromEntries(KINDS.map((k, i) => [k[0], i]));
   return cs.sort((a, b) => order[a._k] - order[b._k] || (a.page || 0) - (b.page || 0));
 }
-
-// ---- honeycomb: one hexagon per verified citation, padded with empty cells into a band
-function honeycomb(cs, rows = 5, R = 7.5){
-  const W = Math.sqrt(3) * R, H = 1.5 * R, n = cs.length;
-  const cols = Math.max(6, Math.ceil(n / rows) + 2);
-  const hex = (cx, cy) => [0,1,2,3,4,5].map(i => { const a = Math.PI / 180 * (60 * i - 90);
-    return `${(cx + (R - .6) * Math.cos(a)).toFixed(1)},${(cy + (R - .6) * Math.sin(a)).toFixed(1)}`; }).join(" ");
-  let out = "";
-  for (let col = 0; col < cols; col++) for (let r = 0; r < rows; r++){
-    const idx = col * rows + r, cx = W / 2 + col * W + (r % 2) * W / 2, cy = R + r * H;
-    if (idx < n){
-      const c = cs[idx], i = CITES.push(c) - 1;
-      out += `<polygon class="c" data-i="${i}" data-tipc="${i}" points="${hex(cx, cy)}" fill="${KCOL[c._k]}"/>`;
-    } else out += `<polygon points="${hex(cx, cy)}" fill="var(--hexoff)"/>`;
-  }
-  const w = cols * W + W / 2, h = 2 * R + (rows - 1) * H;
-  return `<svg class="hex" width="${w.toFixed(0)}" height="${h.toFixed(0)}" viewBox="0 0 ${w.toFixed(1)} ${h.toFixed(1)}">${out}</svg>`;
-}
-function claimHexes(d, big){
-  const ev = {}; for (const e of ((d.review || {}).evidence_check || [])) ev[e.claim_id] = e;
-  return `<span class="hexrow${big ? " big" : ""}">` + (d.claims || []).map(c => {
-    const l = label(ev[c.id]) || "Cannot be assessed";
-    return `<span class="hexi" style="background:${LCOL[l] || "var(--na)"}" data-claim="${esc(c.id)}" data-pid="${esc(d.paper_id)}" ` +
-           `data-tip="${esc(c.id + " · " + l)}" data-tipb="${esc(c.statement || "")}"></span>`;
-  }).join("") + `</span>`;
-}
+function evMap(d){ const m = {}; for (const e of ((d.review || {}).evidence_check || [])) m[e.claim_id] = e; return m; }
 function counts(d){
   const ev = (d.review || {}).evidence_check || [];
   const n = v => ev.filter(e => label(e) === v).length;
   return {V:n("Verified"), X:n("Contradicted"), C:n("Cannot be assessed"), T:ev.length};
 }
+function claimQuotes(d, id){
+  const r = d.review || {}, cl = (d.claims || []).find(c => c.id === id) || {}, e = evMap(d)[id] || {};
+  const cs = [...(cl.citations || [])];
+  for (const x of (e.evidence || [])) cs.push(...(x.citations || []));
+  for (const p of (r.documented_problems || [])) if ((p.claim_ids || []).includes(id)) cs.push(...(p.citations || []));
+  const dcc = r.data_code_check || {};
+  for (const x of [...(dcc.verified || []), ...(dcc.failed || [])]) if ((x.claim_ids || []).includes(id)) cs.push(...(x.citations || []));
+  return uniq(cs);
+}
+function flaggedKeys(d){
+  const r = d.review || {}, s = new Set(), add = cs => (cs || []).forEach(c => s.add(key(c)));
+  for (const p of (r.documented_problems || [])) if (p.severity !== "minor") add(p.citations);
+  for (const x of ((r.data_code_check || {}).failed || [])) add(x.citations);
+  for (const e of (r.evidence_check || [])) for (const x of (e.evidence || [])) if (x.effect === "contradicts") add(x.citations);
+  return s;
+}
+
+// ---- isometric bars (GitHub-style skyline); rows run down-left, columns down-right
+const FLOOR = "#e7e1d6";
+function mix(hex, f){
+  const n = parseInt(hex.slice(1), 16), ch = [n >> 16, (n >> 8) & 255, n & 255].map(x => Math.round(f < 0 ? x * (1 + f) : x + (255 - x) * f));
+  return `rgb(${ch[0]},${ch[1]},${ch[2]})`;
+}
+const pts = a => a.map(p => p[0].toFixed(1) + "," + p[1].toFixed(1)).join(" ");
+function isoSVG(W, o, anim){
+  const rows = o.rows.length, cols = Math.max(1, o.cols), pad = 12;
+  const labelW = Math.min(170, Math.max(80, W * .17));
+  const tw = Math.max(14, Math.min(o.maxTw || 64, (W - labelW - 2 * pad) / ((cols + rows) / 2)));
+  const th = tw / 2, hw = tw / 2 * .86, hh = th / 2 * .86;
+  const maxV = Math.max(1, ...o.cells.map(c => c.v || 0));
+  const maxH = Math.max(70, Math.min(o.maxH || 180, W * .3));
+  const hOf = c => c.v ? Math.max(6, c.v / maxV * maxH) : (c.color ? 3 : 0);
+  const top = Math.max(20, ...o.cells.map(hOf)) + 8;
+  const gridW = (cols + rows) * tw / 2 + labelW;
+  const ox = pad + rows * tw / 2 + Math.max(0, (W - 2 * pad - gridW) / 2), oy = top + pad;
+  const H = Math.ceil(oy + (cols + rows) * th / 2 + 30);
+  const cells = [...o.cells].sort((a, b) => (a.c + a.r) - (b.c + b.r) || a.r - b.r);
+  let out = "";
+  cells.forEach((c, k) => {
+    const x = ox + (c.c - c.r) * tw / 2, y = oy + (c.c + c.r) * th / 2 + th / 2, h = hOf(c);
+    if (!h){ out += `<polygon points="${pts([[x, y - hh], [x + hw, y], [x, y + hh], [x - hw, y]])}" fill="${FLOOR}"/>`; return; }
+    const cy = y - h, col = c.color;
+    out += `<g class="bar${c.attrs ? " c" : ""}${anim ? " rise" : ""}" style="animation-delay:${Math.min(800, k * 9)}ms" ${c.attrs || ""}>` +
+      `<polygon points="${pts([[x - hw, cy], [x, cy + hh], [x, y + hh], [x - hw, y]])}" fill="${mix(col, -.12)}"/>` +
+      `<polygon points="${pts([[x, cy + hh], [x + hw, cy], [x + hw, y], [x, y + hh]])}" fill="${mix(col, -.26)}"/>` +
+      `<polygon points="${pts([[x, cy - hh], [x + hw, cy], [x, cy + hh], [x - hw, cy]])}" fill="${col}"/></g>`;
+  });
+  // row names at the far end of each row, column names along the front edge
+  const gap = Math.max(th / 2, 15);  // keep row names apart when the chart is small
+  o.rows.forEach((lab, r) => {
+    const x = ox + (cols - .15 - r) * tw / 2, y = oy + (cols - .15) * th / 2 + r * gap + th / 2 + 5;
+    out += `<text x="${x.toFixed(1)}" y="${y.toFixed(1)}">${esc(lab)}</text>`;
+  });
+  (o.colLabels || []).forEach((lab, c) => { if (!lab) return;
+    const x = ox + (c - rows + 1) * tw / 2 - hw * .55, y = oy + (c + rows - 1) * th / 2 + th / 2 + hh + 15;
+    out += `<text class="cl" x="${x.toFixed(1)}" y="${y.toFixed(1)}" text-anchor="middle">${esc(lab)}</text>`; });
+  return `<svg class="iso" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(o.aria || "")}">${out}</svg>`;
+}
+function flatGrid(o){
+  let h = `<div class="flat" style="grid-template-columns:auto repeat(${o.cols},14px)">`;
+  [...o.rows.keys()].reverse().forEach(r => {  // front row of the 3D chart on top, as it is read
+    h += `<div class="fl">${esc(o.rows[r])}</div>`;
+    for (let c = 0; c < o.cols; c++){
+      const cell = o.cells.find(x => x.r === r && x.c === c);
+      h += cell && cell.v ? `<span class="sq c" style="background:${cell.color}" ${cell.attrs || ""}></span>` :
+           cell && cell.color ? `<span class="sq" style="background:${cell.color};opacity:.55" ${cell.attrs || ""}></span>` : `<span class="sq"></span>`;
+    }
+  });
+  return h + `</div>`;
+}
+// charts are drawn at their real width and redrawn when it changes
+let OBS = [];
+function mountCharts(){
+  document.querySelectorAll("[data-chart]").forEach(el => {
+    const spec = CHARTS[el.dataset.chart]; let first = true, lastW = 0;
+    const ro = new ResizeObserver(() => { const W = Math.floor(el.clientWidth); if (!W || W === lastW) return; lastW = W;
+      el.innerHTML = isoSVG(W, spec, first); first = false; });
+    ro.observe(el); OBS.push(ro);
+  });
+}
+const CHARTS = {};
+
+// ---- honeycomb: one hexagon per verified quote
+function honeycomb(cs, rows = 4, R = 12){
+  const W = Math.sqrt(3) * R, H = 1.5 * R, n = cs.length, cols = Math.max(8, Math.ceil(n / rows) + 2);
+  const hex = (cx, cy) => [0,1,2,3,4,5].map(i => { const a = Math.PI / 180 * (60 * i - 90);
+    return `${(cx + (R - .7) * Math.cos(a)).toFixed(1)},${(cy + (R - .7) * Math.sin(a)).toFixed(1)}`; }).join(" ");
+  let out = "";
+  for (let col = 0; col < cols; col++) for (let r = 0; r < rows; r++){
+    const idx = col * rows + r, cx = W / 2 + col * W + (r % 2) * W / 2, cy = R + r * H;
+    if (idx < n){
+      const c = cs[idx], i = CITES.push(c) - 1, f = KCOL[c._k];
+      out += `<polygon points="${hex(cx, cy + 2)}" fill="${mix(f, -.3)}"/><polygon class="c" data-i="${i}" data-tipc="${i}" points="${hex(cx, cy)}" fill="${f}"/>`;
+    } else out += `<polygon points="${hex(cx, cy)}" fill="${FLOOR}"/>`;
+  }
+  const w = cols * W + W / 2, h = 2 * R + (rows - 1) * H + 3;
+  return `<svg class="hex" width="${w.toFixed(0)}" height="${h.toFixed(0)}" viewBox="0 0 ${w.toFixed(1)} ${h.toFixed(1)}">${out}</svg>`;
+}
+function claimSquares(d){
+  const ev = evMap(d);
+  return `<span class="sqs">` + (d.claims || []).map(c => { const l = label(ev[c.id]) || "Cannot be assessed";
+    return `<i style="background:${lcol(l)}" data-claim="${esc(c.id)}" data-pid="${esc(d.paper_id)}" data-tip="${esc(c.id + " · " + l)}" data-tipb="${esc(c.statement || "")}"></i>`; }).join("") + `</span>`;
+}
 
 // ---- views
 function renderNav(active){
-  let h = `<button data-v="summary" class="${active==="summary"?"active":""}"><div class="pid">Collection overview</div>` +
-          `<div class="sub">${D.dossiers.length} papers · citation map</div></button><div class="sep">Papers</div>`;
-  D.dossiers.forEach((d, i) => {
+  let h = `<button data-v="summary" class="${active==="summary"?"active":""}"><div class="pn">Collection</div>` +
+          `<div class="ps">${plural(D.dossiers.length, "paper")} · claim landscape</div></button><div class="sep">Papers</div>`;
+  for (const d of D.dossiers){
     const r = (d.review||{}).recommendation || {};
-    h += `<button data-v="${esc(d.paper_id)}" class="${active===d.paper_id?"active":""}"><div class="pid"><span class="n">${String(i+1).padStart(2,"0")}</span>${esc(d.paper_id)}</div>` +
-         `<div class="sub">${claimHexes(d)}<span style="color:${hot(r.decision) ? "var(--accent)" : "var(--b2)"}">${esc(r.decision||"")}</span></div></button>`;
-  });
+    h += `<button data-v="${esc(d.paper_id)}" class="${active===d.paper_id?"active":""}"><div class="pn">${esc(short(d))}</div>` +
+         `<div class="ps">${claimSquares(d)}<span class="dec ${hot(r.decision) ? "r" : "b"}">${esc(r.decision||"")}</span></div></button>`;
+  }
   $("#nav").innerHTML = h;
-  document.querySelectorAll("nav button").forEach(b => b.onclick = () => show(b.dataset.v));
 }
 
 function renderSummary(){
   const S = (D.collection || {}).summary || {};
   const run = (D.run||{}).run || (D.collection||{}).run || {};
-  const tot = {V:0, X:0, C:0, T:0, P:0, cit:0, rej:0};
+  const tot = {V:0, X:0, C:0, T:0, cit:0, rej:0};
   for (const d of D.dossiers){
     const c = counts(d); for (const k of ["V","X","C","T"]) tot[k] += c[k];
-    tot.P += ((d.review||{}).documented_problems||[]).filter(p => p.severity === "major" || p.severity === "critical").length;
     tot.cit += (d.run||{}).citations_verified || 0; tot.rej += (d.run||{}).citations_rejected || 0;
   }
-  let h = `<div class="eyebrow">Collection · ${esc(D.collection_name)}</div>` +
-          `<h2>Every finding, traced<span class="soft">to a verified line of its source.</span></h2>`;
-  h += `<div class="tiles ticks">` + tile(D.dossiers.length, "Papers reviewed") + tile(fmtN(tot.cit), "Verified citations", "cool") +
-       tile(tot.rej, "Citations rejected") + tile(tot.X + "/" + tot.T, "Claims contradicted", tot.X ? "hot" : "") +
-       tile(tot.P, "Major problems", tot.P ? "hot" : "") +
-       (run.seconds && !(run.reused_dossiers||[]).length ? tile(Math.round(run.seconds), "Wall-clock · seconds") : "") +
-       (run.cost_usd ? tile("$" + Number(run.cost_usd).toFixed(2), "Est. cost") : "") + `</div>`;
+  const fresh = run.seconds && !(run.reused_dossiers||[]).length;
+  let h = `<div class="top"><div><h1>${tot.X ? `${tot.X} of ${tot.T} claims contradicted` : tot.T ? `No claim contradicted` : `No claims assessed`}<span class="soft"> across ${plural(D.dossiers.length, "paper")}</span></h1>` +
+    `<p class="lede">${tot.cit} quotes checked word for word against the source files, ${tot.rej ? `${tot.rej} rejected` : "none rejected"}. ` +
+    `${tot.V} claims verified and ${tot.C} that the supplied material cannot settle.${fresh ? ` Reviewed in ${Math.round(run.seconds)} s for about $${Number(run.cost_usd || 0).toFixed(2)}.` : ""}</p></div>` +
+    `<div class="figs"><div class="fig1"><div class="v b">${dots(tot.cit)}</div><div class="l">verified quotes</div></div>` +
+    `<div class="fig1"><div class="v${tot.rej ? " r" : ""}">${dots(tot.rej)}</div><div class="l">rejected</div></div>` +
+    (fresh ? `<div class="fig1"><div class="v">${dots(Math.round(run.seconds))}</div><div class="l">seconds</div></div>` +
+             `<div class="fig1"><div class="v">${dots("$" + Number(run.cost_usd || 0).toFixed(2))}</div><div class="l">estimated cost</div></div>` : "") + `</div></div>`;
 
-  // citation map
+  // claim landscape: papers x claims, height = verified quotes behind the claim, colour = label
+  const cells = [], contra = [];
+  let cols = 0, best = null;
+  D.dossiers.forEach((d, r) => {
+    const ev = evMap(d); cols = Math.max(cols, (d.claims || []).length);
+    const n = (d.run || {}).citations_verified || 0; if (!best || n > best.n) best = {d, n};
+    (d.claims || []).forEach((cl, c) => {
+      const l = label(ev[cl.id]) || "Cannot be assessed", q = claimQuotes(d, cl.id).length;
+      if (l === "Contradicted") contra.push({d, cl});
+      cells.push({r, c, v: q, color: lcol(l), attrs: `data-claim="${esc(cl.id)}" data-pid="${esc(d.paper_id)}" ` +
+        `data-tip="${esc(`${short(d)} · ${cl.id} · ${l} · ${plural(q, "quote")}`)}" data-tipb="${esc(cl.statement || "")}"`});
+    });
+  });
+  D.dossiers.forEach((d, r) => { for (let c = (d.claims || []).length; c < cols; c++) cells.push({r, c, v: 0}); });
+  CHARTS.land = {rows: D.dossiers.map(short), cols, cells, colLabels: [...Array(cols).keys()].map(i => "C" + (i + 1)), maxTw: 96, maxH: 230,
+                 aria: "Claim landscape: one block per claim, height is the number of verified quotes, colour is the label"};
+  if (!cols) h += `<div class="card" style="margin-top:22px">No claims were extracted from any paper, so there is no claim landscape to draw. Each paper's page says why.</div>`;
+  else h += `<div class="panel"><div class="ph"><h2>Claim landscape</h2><span class="sub">One block per claim. Height: verified quotes behind its assessment. Colour: the judging label.</span></div>` +
+    `<div class="chartrow"><div class="chart" data-chart="land"></div><div class="notes">` +
+    `<div class="keyrow">${Object.entries(LCOL).map(([l, c]) => `<span><span class="sw" style="background:${c}"></span>${l}</span>`).join("")}</div>` +
+    (best ? `<div class="note"><div class="k">Most evidence</div><div class="t"><b>${esc(short(best.d))}</b>, ${best.n} verified quotes</div></div>` : "") +
+    `<div class="note"><div class="k">Contradicted claims</div>${contra.length ? `<ul class="clist">` + contra.map(x =>
+        `<li><button data-claim="${esc(x.cl.id)}" data-pid="${esc(x.d.paper_id)}"><b>${esc(short(x.d))} ${esc(x.cl.id)}</b> ${esc((x.cl.statement || "").slice(0, 90))}${(x.cl.statement || "").length > 90 ? "…" : ""}</button></li>`).join("") + `</ul>`
+        : `<div class="t">None</div>`}</div>` +
+    `</div></div><div class="flatwrap">${flatGrid(CHARTS.land)}</div></div>`;
+
+  // paper cards
+  h += `<h2>Papers</h2><div class="cards">`;
+  for (const d of D.dossiers){
+    const r = (d.review||{}).recommendation || {}, c = counts(d), run = d.run || {}, probs = (d.review||{}).documented_problems || [];
+    h += `<button class="pcard" data-go="${esc(d.paper_id)}"><div><div class="pn">${esc(short(d))}</div><div class="pid">${esc(d.paper_id)}</div></div>` +
+         `<span class="dec ${hot(r.decision) ? "r" : "b"}">${esc(r.decision || "")} <span class="muted" style="font-weight:400">· ${esc(r.confidence || "")} confidence</span></span>` +
+         `${claimSquares(d)}<div class="small muted">${c.V} verified · ${c.X} contradicted · ${c.C} cannot be assessed</div>` +
+         `<div class="st"><span><b>${run.citations_verified || 0}</b> quotes</span><span><b>${probs.filter(p => p.severity !== "minor").length}</b> major problems</span></div></button>`;
+  }
+  h += `</div>`;
+
+  // honeycomb of quotes
   const kindN = Object.fromEntries(KINDS.map(k => [k[0], 0]));
   let bands = "";
   for (const d of D.dossiers){
     const cs = paperCites(d); for (const c of cs) kindN[c._k]++;
-    bands += `<div class="band"><div class="bl" data-go="${esc(d.paper_id)}">${esc(d.paper_id)}<small>${cs.length} unique quotes</small></div>` +
-             `<div>${honeycomb(cs)}</div></div>`;
+    bands += `<div class="band"><div class="bl" data-go="${esc(d.paper_id)}">${esc(short(d))}<small>${plural(cs.length, "distinct quote")}</small></div><div>${honeycomb(cs)}</div></div>`;
   }
-  h += `<div class="panel"><div class="ph"><span class="t">Citation map</span>` +
-       `<span class="chip">${tot.rej ? `<b>${tot.rej}</b> rejected` : `<span class="dot"></span>All citations verified`}</span>` +
-       `<span class="meta" style="margin-left:auto">one hexagon = one verbatim quote, located in its file · click to open the evidence</span></div>` +
-       `<div class="map"><div class="bands">${bands}</div><div class="legend side"><div class="lt">Source of the quote</div>` +
-       KINDS.map(k => `<div class="li"><span class="sw" style="background:${k[2]}"></span><span>${k[1]}</span><span>${kindN[k[0]]}</span></div>`).join("") +
-       `<div class="li"><span class="sw" style="background:var(--hexoff);outline:1px solid var(--line2)"></span><span>empty</span><span></span></div></div></div></div>`;
+  h += `<div class="panel"><div class="ph"><h2>Where the quotes come from</h2><span class="sub">One hexagon per distinct verified quote, by the kind of file it was found in.</span></div>` +
+       `<div class="keyrow" style="margin:12px 0 6px">${KINDS.filter(k => kindN[k[0]]).map(k => `<span><span class="sw" style="background:${k[2]}"></span>${k[1]} <span class="muted">${kindN[k[0]]}</span></span>`).join("")}</div>` +
+       `<div class="bands">${bands}</div></div>`;
 
-  // labels table
-  h += `<h3><span class="no">01</span> Papers and claim labels</h3><table class="grid"><tr><th>Paper</th><th>Recommendation</th><th>Claims (one hexagon each)</th><th class="num">Verified / Contradicted / Cannot</th><th class="num">Problems</th><th class="num">Citations</th></tr>`;
-  for (const d of D.dossiers){
-    const r = (d.review||{}).recommendation || {}, c = counts(d), run = d.run || {};
-    h += `<tr><td><a href="#" data-go="${esc(d.paper_id)}">${esc(d.paper_id)}</a></td><td><span class="rec" style="font-size:13px;color:${hot(r.decision) ? "var(--accent)" : "var(--b2)"}">${esc(r.decision||"")}</span> <span class="meta">(${esc(r.confidence||"")})</span></td>` +
-         `<td>${claimHexes(d)}</td><td class="num">${c.V} / ${c.X} / ${c.C}</td><td class="num">${((d.review||{}).documented_problems||[]).length}</td>` +
-         `<td class="num">${run.citations_verified ?? ""} ✓${run.citations_rejected ? " / " + run.citations_rejected + " ✗" : ""}</td></tr>`;
-  }
-  h += `</table><div class="legend" style="display:inline-flex;gap:18px;margin-top:10px;padding:8px 12px">` +
-       Object.entries(LCOL).map(([l, col]) => `<div class="li" style="padding:0"><span class="hexi" style="background:${col}"></span><span>${l}</span></div>`).join("") + `</div>`;
-  if (S.overview) h += `<h3><span class="no">02</span> Overview</h3><p>${esc(S.overview)}</p>`;
-  let no = S.overview ? 3 : 2;
-  const sec = (title, items, f) => {
-    h += `<h3><span class="no">${String(no++).padStart(2, "0")}</span> ${title}</h3>`;
-    if (!items || !items.length){ h += `<div class="meta">None identified.</div>`; return; }
-    for (const x of items) h += `<div class="card">${f(x)}${citeList(x.citations, true)}</div>`;
-  };
-  sec("Conflicting findings across papers", S.conflicting_findings, x => `${esc(x.description)} <span class="pill">${esc((x.paper_ids||[]).join(", "))}</span>`);
-  sec("Studies that share data or resources", S.shared_data, x => `<b>${esc(x.resource)}</b> — ${esc(x.evidence)} <span class="pill">${esc((x.paper_ids||[]).join(", "))}</span>`);
+  // collection findings
+  const box = (title, items, f) => `<div class="card"><h3>${title}</h3>` + (items && items.length ? items.map(x => `<div style="margin-bottom:12px">${f(x)}${citeList(x.citations, true)}</div>`).join("") : `<div class="muted">None identified.</div>`) + `</div>`;
+  const pidShort = p => { const d = D.dossiers.find(x => x.paper_id === p); return d ? short(d) : p; };
+  const pidPills = list => (list || []).map(p => `<span class="pill go" data-go="${esc(p)}" title="${esc(p)}">${esc(pidShort(p))}</span>`).join(" ");
+  const ids = x => pidPills(x.paper_ids);
+  if (S.overview) h += `<h2>What the collection shows</h2><p style="max-width:80ch;font-size:16px">${esc(S.overview)}</p>`;
   const ov = (D.collection||{}).overlaps || {}, oc = S.overlap_citations || {};
-  h += `<h4>Deterministic overlap detection</h4>`;
-  if (!Object.keys(ov).length) h += `<div class="meta">No data file (by SHA-256), cohort name or accession ID appears in more than one paper.</div>`;
-  for (const [k, v] of Object.entries(ov)) h += `<div class="card"><b>${esc(k)}</b> <span class="pill">${esc(v.join(", "))}</span>${citeList(oc[k], true)}</div>`;
-  sec("Common weaknesses", S.common_weaknesses, x => `${esc(x.issue)} <span class="pill">${esc((x.paper_ids||[]).join(", "))}</span>`);
-  sec("Further evidence needed", S.further_evidence_needed, x => `${esc(x.need)} <span class="pill">${esc((x.paper_ids||[]).join(", "))}</span>`);
-  h += `<div class="footer">Run: ${esc(run.seconds)} s · est. cost $${Number(run.cost_usd||0).toFixed(3)} · ${esc(run.papers)} papers · models ${esc(Object.entries(run.models_used||{}).map(([m,n])=>m+" ×"+n).join(", ") || run.model || "")}</div>`;
-  $("#main").innerHTML = h;
+  h += `<div class="cols2">` +
+    box("Conflicting findings across papers", S.conflicting_findings, x => `${esc(x.description)} ${ids(x)}`) +
+    box("Studies that share data or resources", S.shared_data, x => `<b>${esc(x.resource)}</b>: ${esc(x.evidence)} ${ids(x)}`) +
+    box("Common weaknesses", S.common_weaknesses, x => `${esc(x.issue)} ${ids(x)}`) +
+    box("Further evidence needed", S.further_evidence_needed, x => `${esc(x.need)} ${ids(x)}`) + `</div>`;
+  h += `<div class="card"><h3>Overlap detection by file hash, cohort name and accession ID</h3>` +
+    (Object.keys(ov).length ? Object.entries(ov).map(([k, v]) => `<div><b>${esc(k)}</b> ${pidPills(v)}${citeList(oc[k], true)}</div>`).join("")
+      : `<div class="muted">No data file, cohort name or accession ID appears in more than one paper.</div>`) + `</div>`;
+  h += `<div class="footer">Run: ${esc(run.seconds)} s · estimated cost $${Number(run.cost_usd||0).toFixed(3)} · ${plural(run.papers || D.dossiers.length, "paper")} · ${esc(Object.entries(run.models_used||{}).map(([m,n])=>m+" ×"+n).join(", ") || run.model || "")}</div>`;
+  $("#main").innerHTML = `<div class="wrap">${h}</div>`;
+}
+
+function skyline(d){
+  // rows: the paper's pages (back, the tallest), supplementary PDF pages, data tables, reproduction steps, other files (front)
+  const cs = paperCites(d), flag = flaggedKeys(d);
+  const groups = Object.fromEntries(KINDS.map(k => [k[0], new Map()]));
+  const mainSrc = (cs.find(c => c._k === "paper") || {}).source;
+  let N = 0;
+  if (mainSrc) for (const [k, p] of Object.entries(D.pages || {})) if (k.startsWith(d.paper_id + "|" + mainSrc + "|")) N = Math.max(N, p.n || 0);
+  N = Math.max(N, ...cs.filter(c => c._k === "paper").map(c => c.page || 0), 0);
+  for (let p = 1; p <= N; p++) groups.paper.set("p" + p, {lab: "page " + p, cs: []});
+  for (const s of (d.reproduction_steps || [])) groups.repro.set("s" + (+s.step), {lab: "step " + s.step, cs: []});
+  for (const c of cs){
+    let k, lab;
+    if (c._k === "paper"){ k = "p" + (c.page || 1); lab = "page " + (c.page || 1); }
+    else if (c._k === "supp"){ k = c.source + "|" + (c.page || 0); lab = c.source.split("/").pop() + " p. " + (c.page || ""); }
+    else if (c._k === "data"){ const m = /sheet\s*['"]?([^'",]+)/i.exec(c.locator || ""); k = c.source + "|" + (m ? m[1].trim() : ""); lab = c.source.split("/").pop() + (m ? ", sheet " + m[1].trim() : ""); }
+    else if (c._k === "repro"){ const m = /step_(\d+)/.exec(c.source); k = m ? "s" + (+m[1]) : c.source; lab = m ? "step " + (+m[1]) : c.source; }
+    else { k = c.source; lab = c.source.split("/").pop(); }
+    const g = groups[c._k]; if (!g.has(k)) g.set(k, {lab, cs: []}); g.get(k).cs.push(c);
+  }
+  const RB = ["#b9cafb", "#7d9cf3", "#3d63ea", "#1d3fc2"], RO = ["#ffc2ab", "#ff8a5c", "#f0471a", "#c2330c"];
+  const lv = v => v === 1 ? 0 : v <= 3 ? 1 : v <= 6 ? 2 : 3;
+  const ROWN = {paper: "Paper", supp: "Supplement", data: "Data", repro: "Reproduction", other: "Other files"};
+  const kinds = ["paper", "supp", "data", "repro", "other"].filter(k => groups[k].size);  // back to front
+  let cols = 0; const cells = [], stats = {top: null, flagged: 0, pagesWith: 0, pages: N};
+  kinds.forEach((k, r) => {
+    [...groups[k].values()].forEach((g, c) => {
+      const v = g.cs.length, fl = g.cs.some(x => flag.has(key(x)));
+      if (v && (!stats.top || v > stats.top.v)) stats.top = {v, lab: (k === "paper" ? "" : ROWN[k] + ", ") + g.lab};
+      if (fl) stats.flagged++;
+      if (k === "paper" && v) stats.pagesWith++;
+      const i = v ? CITES.push(g.cs[0]) - 1 : -1;
+      cells.push({r, c, v, color: v ? (fl ? RO : RB)[lv(v)] : null,
+        attrs: v ? `data-i="${i}" data-tip="${esc(`${ROWN[k]}, ${g.lab} · ${plural(v, "quote")}${fl ? " · flagged" : ""}`)}" data-tipb="${esc((g.cs[0].quote || "").slice(0, 170))}"` : ""});
+    });
+    cols = Math.max(cols, groups[k].size);
+  });
+  kinds.forEach((k, r) => { for (let c = groups[k].size; c < cols; c++) cells.push({r, c, v: 0}); });
+  const colLabels = [...Array(cols).keys()].map(c => groups.paper.size && c < groups.paper.size && (c === 0 || (c + 1) % (cols > 16 ? 5 : 2) === 0) ? String(c + 1) : "");
+  return {spec: {rows: kinds.map(k => ROWN[k]), cols, cells, colLabels, maxTw: 84, maxH: 200,
+                 aria: "Evidence skyline: one block per page, sheet or script, height is the number of verified quotes"},
+          stats, total: cs.length, RB, RO};
 }
 
 function renderPaper(d){
   const r = d.review || {}, st = d.study || {}, rec = r.recommendation || {}, c = counts(d), run = d.run || {};
   const dcc = r.data_code_check || {}, probs0 = r.documented_problems || [];
-  const idx = D.dossiers.indexOf(d) + 1;
-  let h = `<div class="eyebrow">Paper ${String(idx).padStart(2, "0")} / ${String(D.dossiers.length).padStart(2, "0")} · review dossier · ${esc(d.paper_id)}</div><h2>${esc(d.paper_id.replace(/_/g, " ").replace(/^\d+ /, ""))}</h2>`;
-  if (d.error) h += `<div class="card" style="border-color:var(--accent)"><b>Pipeline error:</b> ${esc(d.error)}</div>`;
-  for (const w of (d.ingest_warnings || [])) h += `<div class="card" style="border-color:var(--accent-line)"><b>Warning:</b> ${esc(w)}</div>`;
-  h += `<div class="panel ticks reccard"><div class="rv ${hot(rec.decision) ? "hot" : ""}">${dots(rec.decision || "—", 4)}</div>` +
-       `<div class="rt"><div class="eyebrow" style="margin-bottom:4px">Recommendation · confidence ${esc(rec.confidence || "")}</div>${esc(rec.rationale||"")}</div></div>`;
-  h += `<div class="tiles">` + tile(c.V, "Verified", "cool") + tile(c.X, "Contradicted", c.X ? "hot" : "") + tile(c.C, "Cannot be assessed") +
-       tile((dcc.verified || []).length + "/" + ((dcc.verified || []).length + (dcc.failed || []).length), "Reproduced") +
-       tile(probs0.filter(p => p.severity === "major" || p.severity === "critical").length, "Major problems", "") +
-       tile(run.citations_verified || 0, "Verified citations", "cool") + `</div>`;
-  h += `<div class="panel"><div class="ph"><span class="t">Claims</span><span class="meta">${claimHexes(d, true)}</span>` +
-       `<span class="meta" style="margin-left:auto">click a hexagon to jump to the claim</span></div>` +
-       `<div class="map" style="grid-template-columns:minmax(0,1fr) 210px"><div class="bands"><div class="band" style="grid-template-columns:110px minmax(0,1fr)"><div class="bl">Citation map<small>${paperCites(d).length} unique quotes</small></div><div>${honeycomb(paperCites(d), 4)}</div></div></div>` +
-       `<div class="legend side"><div class="lt">Source of the quote</div>${KINDS.map(k => `<div class="li"><span class="sw" style="background:${k[2]}"></span><span>${k[1]}</span></div>`).join("")}</div></div></div>`;
-  h += `<h3><span class="no">01</span> Summary</h3><p>${esc(d.summary)}</p><div class="kv"><div>Design</div><div>${esc(st.design)}</div><div>Sample</div><div>${esc(st.population_and_sample_size)}</div><div>Data sources</div><div>${esc((st.data_sources||[]).join("; "))}</div></div>`;
-  const ev = {}; for (const e of (r.evidence_check||[])) ev[e.claim_id] = e;
-  h += `<h3><span class="no">02–03</span> Main claims and evidence check</h3>`;
+  const nv = (dcc.verified || []).length, nf = (dcc.failed || []).length, major = probs0.filter(p => p.severity !== "minor").length;
+  let h = `<div class="top"><div><div class="muted small" style="margin-bottom:8px">${esc(d.paper_id)}</div>` +
+    `<h1>${esc(short(d))}<span class="soft">: ${c.X ? `${c.X} of ${c.T} claims contradicted` : c.T ? `no claim contradicted` : `no claims assessed`}</span></h1>` +
+    `<p class="lede">${c.T ? `${c.V} verified, ${c.C} cannot be assessed. ` : "No claims were extracted. "}${nv + nf ? `${nv} of ${nv + nf} reproductions matched the paper. ` : ""}${major ? `${plural(major, "major problem")} documented, each with its source.` : "No major problem documented."}</p></div>` +
+    `<div class="figs" style="grid-template-columns:auto"><div class="fig1"><div class="v ${hot(rec.decision) ? "r" : "b"}">${dots(rec.decision || "-", 5)}</div><div class="l">Recommendation, ${esc((rec.confidence || "").toLowerCase())} confidence</div></div></div></div>`;
+  if (d.error) h += `<div class="card warn"><b>Pipeline error:</b> ${esc(d.error)}</div>`;
+  for (const w of (d.ingest_warnings || [])) h += `<div class="card warn"><b>Warning:</b> ${esc(w)}</div>`;
+  if (rec.rationale) h += `<p style="font-size:16px;max-width:85ch;margin:16px 0 0">${esc(rec.rationale)}</p>`;
+
+  const sk = skyline(d); CHARTS.sky = sk.spec;
+  if (!sk.total) h += `<div class="card" style="margin-top:22px">No verified quote for this paper, so there is no evidence skyline to draw.</div>`;
+  else h += `<div class="panel"><div class="ph"><h2>Evidence skyline</h2><span class="sub">One block per page, data sheet or reproduction step. Height: verified quotes found there. Orange: cited by a problem, a failed check or contradicting evidence.</span></div>` +
+    `<div class="chartrow"><div class="chart" data-chart="sky"></div><div class="notes">` +
+    `<div class="note"><div class="k">Distinct quotes verified</div><div class="n" style="color:var(--blue)">${dots(sk.total, 4)}</div></div>` +
+    (sk.stats.top ? `<div class="note"><div class="k">Most cited</div><div class="t"><b>${esc(sk.stats.top.lab)}</b>, ${plural(sk.stats.top.v, "quote")}</div></div>` : "") +
+    (sk.stats.pages ? `<div class="note"><div class="k">Pages of the paper with evidence</div><div class="t"><b>${sk.stats.pagesWith}</b> of ${sk.stats.pages}</div></div>` : "") +
+    `<div class="note"><div class="k">Flagged locations</div><div class="t"><b style="color:var(--red)">${sk.stats.flagged}</b></div></div>` +
+    `<div class="keyrow">${sk.RB.map(x => `<span class="sw" style="background:${x};margin:0"></span>`).join("")}<span class="muted">1 to 7+ quotes</span></div>` +
+    `<div class="keyrow">${sk.RO.map(x => `<span class="sw" style="background:${x};margin:0"></span>`).join("")}<span class="muted">flagged</span></div>` +
+    `</div></div><div class="flatwrap">${flatGrid(sk.spec)}</div></div>`;
+
+  h += `<h2>Summary</h2><div class="cols2"><p style="margin:0;font-size:16px">${esc(d.summary)}</p><div class="card" style="margin:0"><div class="kv"><div>Design</div><div>${esc(st.design)}</div><div>Sample</div><div>${esc(st.population_and_sample_size)}</div><div>Data sources</div><div>${esc((st.data_sources||[]).join("; "))}</div></div></div></div>`;
+
+  const ev = evMap(d);
+  h += `<h2>Main claims and evidence check</h2><div class="sub">Each claim with the passage that states it, and the assessment with the evidence behind its label.</div>`;
   for (const cl of (d.claims||[])){
     const e = ev[cl.id] || {};
-    h += `<div class="card" id="claim-${esc(cl.id)}"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b style="font-family:var(--mono)">${esc(cl.id)}</b> <span class="pill">${esc(cl.importance)}</span> ${badge(e)} <span class="meta">${esc(e.confidence||"")} confidence</span></div>` +
-         `<div style="margin:8px 0;font-size:14.5px">${esc(cl.statement)}</div><div class="meta">Reported: ${esc(cl.reported_numbers)}</div>${citeList(cl.citations)}`;
-    if (e.rationale) h += `<h4>Assessment</h4><div style="color:var(--ink2)">${esc(e.rationale)}</div>`;
-    for (const x of (e.evidence||[])) h += `<div style="margin-top:10px;color:var(--ink2)"><span class="pill">${esc(x.effect)}</span> ${esc(x.finding)}</div>${citeList(x.citations)}`;
-    h += `</div>`;
+    h += `<div class="card claim" id="claim-${esc(cl.id)}"><div><div class="hd"><span class="id">${esc(cl.id)}</span>${badge(e)}<span class="pill">${esc(cl.importance)}</span><span class="muted small">${esc(e.confidence||"")} confidence</span></div>` +
+         `<p class="stmt">${esc(cl.statement)}</p><div class="rep">Reported: ${esc(cl.reported_numbers)}</div>${citeList(cl.citations)}</div>` +
+         `<div class="as">${e.rationale ? `<div style="color:var(--ink2)">${esc(e.rationale)}</div>` : `<div class="muted">No assessment.</div>`}` +
+         (e.evidence || []).map(x => `<div class="ev"><span class="pill">${esc(x.effect)}</span> ${esc(x.finding)}</div>${citeList(x.citations)}`).join("") + `</div></div>`;
   }
-  h += `<h3><span class="no">04</span> Data and code check</h3>`;
-  for (const [k, t] of [["verified","Verified (reproduced)"],["failed","Failed / mismatched"],["not_run","Could not be run or checked"]]){
+
+  h += `<h2>Data and code check</h2><div class="sub">Analyses re-run in Python from the supplied files; every script and its output is saved and citable.</div><div class="cols3">`;
+  for (const [k, t] of [["verified","Reproduced"],["failed","Failed or mismatched"],["not_run","Could not be run"]]){
     const items = dcc[k] || [];
-    h += `<h4>${t} <span class="pill">${items.length}</span></h4>`;
-    if (!items.length) h += `<div class="meta">none</div>`;
+    h += `<div><div class="colh"><span>${t}</span><span class="pill">${items.length}</span></div>`;
+    if (!items.length) h += `<div class="muted small">None.</div>`;
     for (const x of items){
       h += `<div class="card">${esc(x.description)}`;
-      if (k !== "not_run") h += `<div class="meta" style="margin-top:4px">reported <code>${esc(x.reported_value)}</code> · reproduced <code>${esc(x.reproduced_value)}</code></div>`;
-      else h += `<div class="meta">reason: ${esc(x.reason)}</div>`;
+      if (k !== "not_run") h += `<div class="small muted" style="margin-top:6px">Reported <code>${esc(x.reported_value)}</code> · reproduced <code>${esc(x.reproduced_value)}</code></div>`;
+      else h += `<div class="small muted" style="margin-top:4px">${esc(x.reason)}</div>`;
       h += citeList(x.citations) + `</div>`;
     }
+    h += `</div>`;
   }
+  h += `</div>`;
   const steps = d.reproduction_steps || [];
   if (steps.length){
-    h += `<h4>Reproduction steps <span class="pill">${steps.length}</span></h4><table class="grid"><tr><th>#</th><th>Purpose</th><th>Script</th></tr>`;
+    h += `<h3>Reproduction scripts <span class="pill">${steps.length}</span></h3><div class="scroll"><table class="grid"><tr><th>Step</th><th>Purpose</th><th>Script</th></tr>`;
     for (const s of steps){
       const i = CITES.push({paper_id:d.paper_id, source:s.file, page:0, locator:"", quote:""}) - 1;
       h += `<tr><td class="num">${s.step}</td><td>${esc(s.purpose)} ${s.ok?"":'<span class="badge sev-minor">error</span>'}</td><td><button class="cite" data-i="${i}" style="margin:0;padding:3px 9px"><span class="loc">${esc(s.file)}</span></button></td></tr>`;
     }
-    h += `</table>`;
+    h += `</table></div>`;
   }
-  h += `<h3><span class="no">05</span> Reporting gaps</h3><h4>Documented problems</h4>`;
+
+  h += `<h2>Reporting gaps</h2><div class="sub">Problems documented in the paper, most serious first, then information that is missing.</div>`;
   const order = {critical:0, major:1, minor:2};
   const probs = [...probs0].sort((a,b) => (order[a.severity]??3) - (order[b.severity]??3));
-  if (!probs.length) h += `<div class="meta">none documented</div>`;
-  for (const p of probs) h += `<div class="card"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px">${sev(p.severity)} <b>${esc(p.category)}</b>${p.claim_ids&&p.claim_ids.length?` <span class="pill">affects ${esc(p.claim_ids.join(", "))}</span>`:""}</div><div style="color:var(--ink2)">${esc(p.problem)}</div>${citeList(p.citations)}</div>`;
+  if (!probs.length) h += `<div class="muted">None documented.</div>`;
+  for (const p of probs) h += `<div class="card"><div class="hd" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px">${sev(p.severity)}<b>${esc(p.category)}</b>${p.claim_ids&&p.claim_ids.length?`<span class="pill">affects ${esc(p.claim_ids.join(", "))}</span>`:""}</div><div style="color:var(--ink2)">${esc(p.problem)}</div>${citeList(p.citations)}</div>`;
   if ((d.automated_checks||[]).length){
-    h += `<h4>Automated numeric checks</h4>`;
+    h += `<h3>Automated numeric checks</h3>`;
     for (const a of d.automated_checks) h += `<div class="card"><span class="pill">${esc(a.check)}</span> ${esc(a.detail)}${citeList([a.citation])}</div>`;
   }
-  h += `<h4>Missing information</h4>`;
-  if (!(r.missing_information||[]).length) h += `<div class="meta">none noted</div>`;
-  for (const m of (r.missing_information||[])) h += `<div class="card">${esc(m.item)}<div class="meta" style="margin-top:4px">Why it matters: ${esc(m.why_it_matters)}</div>${(m.citations||[]).length?citeList(m.citations):""}</div>`;
-  h += `<h3><span class="no">06</span> Questions for the authors</h3>`;
-  (r.questions_for_authors||[]).forEach((q, i) => h += `<div class="card"><b style="font-family:var(--mono);color:var(--accent)">${String(i+1).padStart(2,"0")}</b> ${esc(q.question)}${(q.citations||[]).length?citeList(q.citations):""}</div>`);
-  h += `<h3><span class="no">07</span> Recommendation</h3><div class="card"><div class="rec" style="color:${hot(rec.decision) ? "var(--accent)" : "var(--b2)"}">${esc(rec.decision||"")} <span class="meta">— confidence ${esc(rec.confidence||"")}</span></div><div style="color:var(--ink2);margin-top:4px">${esc(rec.rationale||"")}</div></div>`;
-  h += `<div class="footer">${run.citations_verified||0} citations verified verbatim against the source files, ${run.citations_rejected||0} rejected and removed. ` +
-       `Page numbers are PDF page indices. Run: ${esc(run.seconds)} s · est. $${Number((run.usage||{}).cost_usd||0).toFixed(3)} · ` +
+  h += `<h3>Missing information</h3>`;
+  if (!(r.missing_information||[]).length) h += `<div class="muted">None noted.</div>`;
+  h += `<div class="cols2">` + (r.missing_information||[]).map(m => `<div class="card" style="margin:0">${esc(m.item)}<div class="small muted" style="margin-top:4px">Why it matters: ${esc(m.why_it_matters)}</div>${(m.citations||[]).length?citeList(m.citations):""}</div>`).join("") + `</div>`;
+  h += `<h2>Questions for the authors</h2><ol class="q">` + (r.questions_for_authors||[]).map(q => `<li>${esc(q.question)}${(q.citations||[]).length?citeList(q.citations):""}</li>`).join("") + `</ol>`;
+  h += `<h2>Recommendation</h2><div class="card"><div class="dec ${hot(rec.decision) ? "r" : "b"}" style="font-size:17px">${esc(rec.decision||"")} <span class="muted" style="font-weight:400">· ${esc(rec.confidence||"")} confidence</span></div><p style="margin:6px 0 0">${esc(rec.rationale||"")}</p></div>`;
+  h += `<div class="footer">${run.citations_verified||0} citations verified word for word against the source files, ${run.citations_rejected||0} rejected and removed. ` +
+       `Page numbers are PDF page indices. Run: ${esc(run.seconds)} s · estimated $${Number((run.usage||{}).cost_usd||0).toFixed(3)} · ` +
        `${esc(Object.entries(run.models_used||{}).map(([m,n])=>m+" ×"+n).join(", "))}` +
        `${(d.postprocessing_notes||[]).length ? "<br>Post-processing: " + esc(d.postprocessing_notes.join("; ")) : ""}</div>`;
-  $("#main").innerHTML = h;
+  $("#main").innerHTML = `<div class="wrap">${h}</div>`;
 }
 
-function emptyAside(){
-  $("#aside").innerHTML = `<div class="empty"><div class="em">${dots("TRACE", 6)}</div>Click any citation or hexagon<br>to open the evidence in its source file.</div>`;
+function closeEvidence(){
+  $("#app").classList.remove("ev");
+  document.querySelectorAll(".cite.active, .active-src").forEach(b => b.classList.remove("active", "active-src"));
 }
 function showEvidence(c, btn){
-  document.querySelectorAll(".cite.active, polygon.active").forEach(b => b.classList.remove("active"));
-  if (btn) btn.classList.add("active");
+  document.querySelectorAll(".cite.active").forEach(b => b.classList.remove("active"));
+  if (btn && btn.classList.contains("cite")) btn.classList.add("active");
   $("#app").classList.add("ev");
   const e = D.evidence[key(c)];
   let body = c.quote ? `<div class="quotebox">“${esc(c.quote)}”</div>` : "";
   if (!e || e.kind === "missing"){
-    body += `<div class="empty">Source preview not available${e && e.error ? " (" + esc(e.error) + ")" : ""}.</div>`;
+    body += `<div class="muted" style="padding:30px 4px">Source preview not available${e && e.error ? " (" + esc(e.error) + ")" : ""}.</div>`;
   } else if (e.kind === "pdf"){
     const p = D.pages[e.page];
     body += `<div class="pagewrap"><img src="${esc(p.img)}" alt="page ${esc(c.page)}">` +
       e.rects.map(r => `<div class="hl" style="left:${r[0]*100}%;top:${r[1]*100}%;width:${r[2]*100}%;height:${r[3]*100}%"></div>`).join("") + `</div>`;
-    if (!e.rects.length) body += `<div class="meta" style="margin-top:8px">The passage was verified in the page text, but its exact position could not be drawn on the image.</div>`;
+    if (!e.rects.length) body += `<div class="muted small" style="margin-top:8px">The passage was verified in the page text, but its exact position could not be drawn on the image.</div>`;
   } else if (e.kind === "text"){
     const txt = D.files[e.file] || "", off = e.offset || 0, hits = new Set(e.lines || []);
     body += `<pre class="code">` + txt.split("\n").map((l, i) => `<span class="ln${hits.has(i+1)?" hit":""}"><span class="n">${i+1+off}</span>${esc(l)}</span>`).join("") + `</pre>`;
   } else if (e.kind === "table"){
-    if (!e.rows || !e.rows.length) body += `<div class="meta">${esc(e.note || "")}</div>`;
+    if (!e.rows || !e.rows.length) body += `<div class="muted">${esc(e.note || "")}</div>`;
     else {
-      body += `<div class="meta" style="margin-bottom:8px;font-family:var(--mono)">sheet '${esc(e.sheet)}' · ${e.nrows} rows</div><div style="overflow:auto"><table class="sheet"><tr><th></th>${e.header.map(x=>`<th>${esc(x)}</th>`).join("")}</tr>` +
+      body += `<div class="muted small" style="margin-bottom:8px">Sheet '${esc(e.sheet)}', ${e.nrows} rows</div><div class="scroll"><table class="sheet"><tr><th></th>${e.header.map(x=>`<th>${esc(x)}</th>`).join("")}</tr>` +
         e.rows.map(row => `<tr class="${row[0]===e.row?"hit":""}"><th>${row[0]}</th>${row.slice(1).map((v,j)=>`<td class="${row[0]===e.row&&j===e.col?"hitcell":""}" title="${esc(v)}">${esc(v)}</td>`).join("")}</tr>`).join("") + `</table></div>`;
     }
   }
-  $("#aside").innerHTML = `<div class="head"><div class="t"><span class="sw" style="background:var(--accent)"></span>${esc(c.paper_id)}</div><div class="s">${esc(locText(c))}${c.section && c.section !== "Front matter" ? " · § " + esc(c.section) : ""}</div></div><div class="body">${body}</div>`;
+  $("#aside").innerHTML = `<div class="head"><div><div class="t">${esc(c.paper_id)}</div><div class="s">${esc(locText(c))}${c.section && c.section !== "Front matter" ? " · § " + esc(c.section) : ""}</div></div><button class="x" id="closeev" aria-label="Close the evidence">×</button></div><div class="body">${body}</div>`;
+  $("#aside").scrollTop = 0;
   const first = document.querySelector("#aside .hl, #aside .ln.hit, #aside tr.hit");
   const go = () => first && first.scrollIntoView({block:"center"});
   const img = document.querySelector("#aside img");
-  if (img && !img.complete) img.onload = go; else go();  // the page image must be laid out before scrolling to the quote
+  if (img && !img.complete) img.onload = go; else setTimeout(go, 260);  // after the column has opened
 }
 
 let CURRENT = null;
 function show(v){
-  CITES.length = 0;
-  if (v !== CURRENT){ emptyAside(); $("#app").classList.remove("ev"); CURRENT = v; }
+  CITES.length = 0; OBS.forEach(o => o.disconnect()); OBS = [];
+  if (v !== CURRENT){ closeEvidence(); CURRENT = v; }
   renderNav(v);
   if (v === "summary") renderSummary(); else renderPaper(D.dossiers.find(d => d.paper_id === v));
-  document.querySelectorAll("[data-i]").forEach(b => b.onclick = () => showEvidence(CITES[+b.dataset.i], b));
-  document.querySelectorAll("[data-go]").forEach(a => a.onclick = e => { e.preventDefault(); show(a.dataset.go); });
-  document.querySelectorAll("main [data-claim]").forEach(x => x.onclick = () => {
-    if (x.dataset.pid !== v) show(x.dataset.pid);
-    const t = document.getElementById("claim-" + x.dataset.claim); if (t) t.scrollIntoView({behavior:"smooth", block:"start"}); });
-  $("#main").scrollTop = 0;
+  mountCharts();
+  $("#main").scrollTop = 0; window.scrollTo(0, 0);
   if (decodeURIComponent(location.hash.slice(1)) !== v) history.replaceState(null, "", "#" + encodeURIComponent(v));
 }
 
-// tooltip for hexagons
+// one delegated handler for every clickable thing
+document.addEventListener("click", ev => {
+  const t = ev.target.closest("[data-i],[data-claim],[data-go],[data-v],#closeev");
+  if (!t) return;
+  if (t.id === "closeev") return closeEvidence();
+  if (t.dataset.v) return show(t.dataset.v);
+  if (t.dataset.go){ ev.preventDefault(); return show(t.dataset.go); }
+  if (t.dataset.i !== undefined) return showEvidence(CITES[+t.dataset.i], t);
+  if (t.dataset.claim){
+    if (t.dataset.pid !== CURRENT) show(t.dataset.pid);
+    const el = document.getElementById("claim-" + t.dataset.claim);
+    if (el){ el.scrollIntoView({behavior:"smooth", block:"start"}); el.animate([{boxShadow:"0 0 0 3px rgba(240,71,26,.5)"},{boxShadow:"0 0 0 3px rgba(240,71,26,0)"}], {duration:1400}); }
+  }
+});
+document.addEventListener("keydown", ev => { if (ev.key === "Escape") closeEvidence(); });
+
+// tooltip
 const tip = $("#tip");
 document.addEventListener("mouseover", ev => {
   const t = ev.target.closest("[data-tipc],[data-tip]");
@@ -757,13 +963,6 @@ document.addEventListener("mousemove", ev => {
 (function init(){
   $("#wordmark").innerHTML = dots("TRACEABLE REVIEW", 3, false);
   $("#coll").textContent = D.collection_name;
-  const tot = D.dossiers.reduce((a, d) => a + ((d.run||{}).citations_verified||0), 0);
-  const rej = D.dossiers.reduce((a, d) => a + ((d.run||{}).citations_rejected||0), 0);
-  const run = (D.run||{}).run || {};
-  $("#stats").innerHTML = `<span class="chip"><b>${D.dossiers.length}</b> papers</span><span class="chip">${rej ? "" : '<span class="dot"></span>'}<b>${tot}</b> verified citations${rej ? ` · <b>${rej}</b> rejected` : ""}</span>` +
-    (run.seconds && !(run.reused_dossiers||[]).length ? `<span class="chip"><b>${Math.round(run.seconds)}</b> s</span>` : "") +
-    (run.cost_usd ? `<span class="chip">est. <b>$${Number(run.cost_usd).toFixed(2)}</b></span>` : "");
-  emptyAside();
   const fromHash = () => { const h = decodeURIComponent(location.hash.slice(1)); return D.dossiers.some(d => d.paper_id === h) ? h : "summary"; };
   show(fromHash());
   window.addEventListener("hashchange", () => show(fromHash()));
