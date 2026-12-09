@@ -1,4 +1,4 @@
-# Traceable Paper Reviewer — Writeup
+# Provenance — a traceable paper reviewer (write-up)
 
 > Draft for the Kaggle *Writeups* tab. Links: GitHub repository (*Project links*) and video.
 
@@ -117,14 +117,17 @@ models through Ollama. The main lesson: **a second, independent reading is worth
 alone found 7/8 on v3; Haiku plus a parallel Haiku error hunt finds 8/8 for about $0.01 more per paper; Sonnet as
 hunter and verifier cost 6× more and found 7/8, because its stricter verifier discarded a real error.
 
-**Starter collection (5 papers): 180 s and $0.197 in total, about $0.04 per paper** in the documented run; later
-runs with the fully parallel pipeline took 132–167 s and $0.12–0.19. 343 citations verified and 0 rejected in the
-dossiers. Highlights, all with verified verbatim locations:
+**Starter collection (5 papers), final run of the submitted code: 120 s and $0.225 in total, about $0.045 per
+paper.** 358 citations verified in the dossiers; 4 that did not verify were removed. The 28 main claims came out
+15 Verified, 7 Contradicted and 6 Cannot be assessed. Earlier runs took 120–180 s and $0.12–0.23; the best kept 343
+citations and rejected none. In the final validation run the v3 planted set scored 7/8 (H8 missed), against 8/8 in
+earlier runs of the same settings: single runs vary a little. Highlights across our runs, all with verified verbatim
+locations:
 
 * **Strittmatter 1993:** the reported Z = 2.44 (P = 0.014) cannot be reproduced. The paper's own means and standard
   errors give Z ≈ 5.1, and the Table 1 counts give Z ≈ 7.1. Graded critical and confirmed by the second referee.
 * **Cohen 2018 (CancerSEEK):** the text says 47% of the 805 cancers had two mutations; counting the supplied
-  Table S2 gives about 27%.
+  Table S2 gives about 27% (found in one of nine Haiku runs, so not reliably).
 * **Mathys 2019:** the authors' correction (swapped columns) is flagged, and the gene counts do not reproduce
   exactly.
 * **Meigs 2008:** the Fig. 1B counts and the Table 3 C statistics were reproduced from the CSV files.
@@ -173,9 +176,13 @@ full run. We added a fallback chain of models, then moved to Claude Haiku, which
 * Provider: Anthropic API via `anthropic` 2.17.0. Environment variable: `ANTHROPIC_API_KEY`.
 * Model: **`claude-haiku-5-5`** for every stage. Medium effort for the final review and the error hunt, low for
   extraction and intermediate steps. At most 8 Python executions per paper.
-* Starter collection: **180 s** wall-clock for the 5 papers in parallel in the documented run (88–154 s per paper);
-  later runs 132–167 s.
-* Cost: **$0.197 per collection, $0.039 per paper** at list prices in the documented run; later runs $0.12–0.19.
+* Starter collection: **120 s** wall-clock for the 5 papers in parallel in the final run (82–111 s per paper),
+  40 calls.
+* Cost: **$0.225 per collection, $0.045 per paper** at list prices (range $0.027–0.073); earlier runs $0.12–0.20.
 * Alternatives: Google Gemini (`gemini-4-hydrogen`, about $0.60 per paper at list price); a local Ollama model for
   offline testing only.
-* No web search or external retrieval. The sandbox has no network.
+* No web search, and the model never touches the network; the sandbox has none. The only outside material is what
+  the paper itself cites (rule 5(a)(ii), as the organisers clarified): code finds the accession numbers, repositories,
+  archives and supplements a paper names, lists them in its dossier with the page where they are named, and, for a
+  paper whose folder holds only its PDF, downloads the public ones from the archive the paper names
+  (`--fetch-cited`, size-capped; `off` disables it). Nothing looks for other people's assessments (rule 5(b)).

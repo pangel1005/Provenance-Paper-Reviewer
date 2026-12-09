@@ -15,11 +15,12 @@ def detect_overlaps(dossiers: list) -> dict:
     for d in dossiers:
         sig = d.get("shared_resource_signals") or {}
         for f in d.get("files", []):
-            by_hash[f["sha256"]].add(f"{d['paper_id']}:{f['path']}")
+            if f.get("bytes", 1):  # empty files (an empty __init__.py) are identical everywhere and mean nothing
+                by_hash[f["sha256"]].add(f"{d['paper_id']}:{f['path']}")
         for c in sig.get("cohorts_or_resources", []):
             by_cohort[c].add(d["paper_id"])
         for k, vals in sig.items():
-            if k in ("cohorts_or_resources", "data_file_sha256", "DOI"):
+            if k in ("cohorts_or_resources", "data_file_sha256", "DOI", "locations") or not isinstance(vals, list):
                 continue
             for v in vals:
                 by_acc[f"{k} {v}"].add(d["paper_id"])
@@ -93,6 +94,8 @@ def summarise_collection(dossiers: list, collection_dir: Path, llm, log=print, e
     def verify(c, where):
         pid = c.get("paper_id", "")
         folder = collection_dir / pid
+        if pid and not folder.is_dir() and collection_dir.name == pid:
+            folder = collection_dir  # --collection pointed at one paper folder
         if not pid or not folder.is_dir():
             audit.append({"where": where, "claimed": c, "ok": False, "status": "unknown paper_id"})
             return None

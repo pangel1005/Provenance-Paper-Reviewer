@@ -22,6 +22,7 @@ from .locate import _load_sheets
 from .locate import compact
 
 ZOOM = 1.6
+READER_PAGES = 60  # pages of a paper's own PDF shown whole in the reader
 
 
 def _walk_citations(obj, found: list):
@@ -46,15 +47,19 @@ def _safe(s: str) -> str:
 _TEXTPAGES: dict = {}
 
 
-def _quote_rects(page, quote: str) -> list:
+def _quote_rects(doc, pno: int, quote: str) -> list:
     """Rectangles of the quoted passage on a PDF page (searched in 4-word chunks, tolerant of line breaks)."""
     words = [w for w in re.split(r"\s+", quote.replace("...", " ").strip()) if w]
     rects, seen = [], set()
     if not words:
         return rects
-    tp = _TEXTPAGES.get(id(page))
-    if tp is None:  # building a page's text layer is the slow part of search_for: do it once per page
-        tp = _TEXTPAGES[id(page)] = page.get_textpage()
+    # Building a page's text layer is the slow part of search_for: do it once per page. The page object is kept
+    # with it: a text layer whose page was freed raises, and the citation would be shown as missing evidence.
+    key = (id(doc), pno)
+    if key not in _TEXTPAGES:
+        pg = doc[pno - 1]
+        _TEXTPAGES[key] = (pg, pg.get_textpage())
+    page, tp = _TEXTPAGES[key]
     chunks = [" ".join(words[i:i + 4]) for i in range(0, len(words), 4)] if len(words) > 4 else [" ".join(words)]
     for ch in chunks:
         if len(ch) < 4:
@@ -203,7 +208,7 @@ def _build_data(out_root: Path, collection_dir: Path, assets_name: str = "viewer
                         doc[pno - 1].get_pixmap(matrix=pymupdf.Matrix(ZOOM, ZOOM)).save(str(img), jpg_quality=72)
                     pages[pk] = {"img": f"{assets_name}/{img.name}", "w": doc[pno - 1].rect.width,
                                  "h": doc[pno - 1].rect.height, "n": doc.page_count}
-                rects = _quote_rects(pdf_cache[path][pno - 1], quote) if path in pdf_cache else []
+                rects = _quote_rects(pdf_cache[path], pno, quote) if path in pdf_cache else []
                 evidence[k] = {"kind": "pdf", "page": pk, "rects": rects}
             else:
                 path = collection_dir / pid / src
@@ -226,12 +231,43 @@ def _build_data(out_root: Path, collection_dir: Path, assets_name: str = "viewer
                 else:
                     evidence[k] = {"kind": "missing"}
         except Exception as e:  # never let the viewer break a run
-            evidence[k] = {"kind": "missing", "error": f"{type(e).__name__}: {e}"}
+            evidence[k] = {"kind": "missing", "error": type(e).__name__}  # no message: it can hold a local path
+    # the reader shows each paper's own PDF whole, with the review's notes beside the passages they cite
+    reading = {}
+    for dz in dossiers:
+        pid, n = dz.get("paper_id", ""), {}
+        own: list = []
+        _walk_citations({"claims": dz.get("claims"), "review": dz.get("review")}, own)
+        for c in own:
+            src = c.get("source", "")
+            if src.lower().endswith(".pdf"):
+                n[src] = n.get(src, 0) + 1
+        if not n:
+            continue
+        main = sorted(n, key=lambda x: (x != "paper.pdf", -n[x]))[0]  # the same choice as mainPdf() in the page
+        path = collection_dir / pid / main
+        try:
+            if path not in pdf_cache:
+                pdf_cache[path] = pymupdf.open(path)
+            doc, keys = pdf_cache[path], []
+            for pno in range(1, min(doc.page_count, READER_PAGES) + 1):
+                pk = f"{pid}|{main}|{pno}"
+                if pk not in pages:
+                    img = assets / f"{_safe(pid)}__{_safe(main)}__p{pno}.jpg"
+                    if not img.exists():
+                        doc[pno - 1].get_pixmap(matrix=pymupdf.Matrix(ZOOM, ZOOM)).save(str(img), jpg_quality=72)
+                    pages[pk] = {"img": f"{assets_name}/{img.name}", "w": doc[pno - 1].rect.width,
+                                 "h": doc[pno - 1].rect.height, "n": doc.page_count}
+                keys.append(pk)
+            reading[pid] = {"src": main, "pages": keys, "n": doc.page_count}
+        except Exception:  # a PDF that cannot be opened leaves the reader out for that paper, nothing else
+            continue
+    _TEXTPAGES.clear()
     for d in pdf_cache.values():
         d.close()
 
     return {"dossiers": dossiers, "collection": coll, "run": run_report, "evidence": evidence, "files": files,
-            "pages": pages, "collection_name": collection_dir.name}
+            "pages": pages, "reading": reading, "collection_name": collection_dir.name}
 
 
 TEMPLATE = r"""<!DOCTYPE html>
@@ -240,65 +276,76 @@ TEMPLATE = r"""<!DOCTYPE html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>__TITLE__</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23c9b6ff'/%3E%3Cstop offset='.55' stop-color='%23a9b8ff'/%3E%3Cstop offset='1' stop-color='%239fe3c8'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M16 3.2 27 9.6v12.8L16 28.8 5 22.4V9.6z' fill='url(%23g)' stroke='url(%23g)' stroke-width='3' stroke-linejoin='round'/%3E%3Cpath d='M12.4 22V10.2h5a4 4 0 0 1 0 8h-5' fill='none' stroke='%23111218' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='12.4' cy='22.3' r='2.3' fill='%23111218'/%3E%3C/svg%3E">
 <style>
 /* VOICE work: the audit a referee hands to an editor, every statement traceable
    IDEA one instrument, many specimens: the page is a fixed mold, and switching paper re-sets its figures, blocks and sections in place
-   PICTURE a colour band whose hue is the verdict (cobalt: publishable soon, vermilion: major revision or reject), a glass card with the
-           recommendation, white figure cards, an isometric claim landscape that re-forms into each paper's evidence skyline
+   PICTURE a honeycomb of white cells around one big isometric claim map: the verdict above it, tinted by its colour (cobalt: publishable
+           soon, vermilion: major revision or reject), contradicted claims and quotes on the left, summary and reproductions on the right,
+           questions below; a paper lights its own row of the map, which can re-form into that paper's evidence skyline
    COLOUR plain milk-white ground, near-black ink, cobalt for verified evidence, vermilion for contradicted or flagged, warm greys for unknown
    TYPE system display sans 600 for titles, big 500 figures whose secondary part (decimals, "/ total") is lighter, system sans for text
-   LAYOUT laptop: paper tabs in the band, finding left and recommendation right, chart card beside four figure cards, then section cards */
-@property --g1{syntax:"<color>";inherits:true;initial-value:#2d313a}
-@property --g2{syntax:"<color>";inherits:true;initial-value:#5b6372}
-@property --g3{syntax:"<color>";inherits:true;initial-value:#c3c8d0}
-@property --tint{syntax:"<color>";inherits:true;initial-value:#e6e8ee}
-@property --acc{syntax:"<color>";inherits:true;initial-value:#4b5263}
+   LAYOUT laptop: paper tabs in the bar, the finding with time and cost beside it, the honeycomb (side cells offset by half a cell),
+          then section cards; two columns on a tablet, one on a phone */
+@property --g1{syntax:"<color>";inherits:true;initial-value:#8f8ca3}
+@property --g2{syntax:"<color>";inherits:true;initial-value:#b4b0c6}
+@property --g3{syntax:"<color>";inherits:true;initial-value:#dcd9e8}
+@property --tint{syntax:"<color>";inherits:true;initial-value:#1d1e26}
+@property --acc{syntax:"<color>";inherits:true;initial-value:#c9b6ff}
 :root{
-  --bg:#f2f3f7; --surf:#fff; --surf2:#f5f6f9; --surf3:#eceef3; --line:#e7e9ef; --line2:#d8dbe3; --ink:#141721; --ink2:#3a3f4c; --muted:#6b7282; --faint:#a3a9b5;
-  --blue:#2a55e5; --blue-bg:#edf1ff; --blue-line:#c9d5fb; --red:#e8430f; --red-bg:#fff1ea; --red-line:#ffc9b3;
-  --grey:#c8c2b6; --grey-bg:#eceef2;
+  /* night ground, pastel ink: periwinkle for verified evidence, coral for contradicted or flagged, lilac for the instrument itself */
+  --bg:#09090c; --surf:#131419; --surf2:#1a1b22; --surf3:#23242d; --line:rgba(255,255,255,.075); --line2:rgba(255,255,255,.14);
+  --ink:#eeecf4; --ink2:#c8c5d4; --muted:#9592a6; --faint:#5f5c70; --on:#111218;
+  --blue:#a9b8ff; --blue-bg:rgba(169,184,255,.12); --blue-line:rgba(169,184,255,.34); --red:#ffab91; --red-bg:rgba(255,171,145,.12); --red-line:rgba(255,171,145,.36);
+  --grey:#8d8899; --grey-bg:#22232b; --lilac:#c9b6ff; --mint:#9fe3c8; --butter:#f6dc9a;
   --sans:"Segoe UI Variable Text","SF Pro Text",Inter,system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
-  --display:"Segoe UI Variable Display","SF Pro Display",Inter,system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  --display:"Iowan Old Style","Palatino Linotype","Book Antiqua",Palatino,"URW Palladio L",Georgia,serif;
   --mono:ui-monospace,"Cascadia Mono","SFMono-Regular",Consolas,monospace;
   --ease:cubic-bezier(.22,.8,.24,1);
   --r:20px; --gap:24px;
-  --sh1:0 1px 2px rgba(16,22,40,.06);
-  --shc:0 1px 2px rgba(16,22,40,.04),0 18px 40px -30px rgba(16,22,40,.28);
-  --sh3:0 26px 50px -24px rgba(16,22,40,.3);
-  color-scheme:light;
+  --sh1:0 1px 2px rgba(0,0,0,.4);
+  --shc:0 1px 0 rgba(255,255,255,.04) inset,0 10px 24px -12px rgba(0,0,0,.7),0 30px 60px -34px rgba(0,0,0,.9);
+  --sh3:0 1px 0 rgba(255,255,255,.05) inset,0 18px 34px -16px rgba(0,0,0,.8),0 44px 80px -34px rgba(0,0,0,.95);
+  --glass:rgba(22,23,30,.88); --edge:rgba(255,255,255,.07);
+  color-scheme:dark;
 }
-.tone-b{--g1:#1c46c4;--g2:#2f7ad8;--g3:#a8d1f4;--tint:#dce5ff;--acc:#2a55e5}
-.tone-r{--g1:#7a1007;--g2:#cf3a0e;--g3:#f5a45e;--tint:#ffe2d4;--acc:#e0400e}
-.tone-g{--g1:#2d313a;--g2:#5b6372;--g3:#c3c8d0;--tint:#e6e8ee;--acc:#4b5263}
+.tone-b{--g1:#8ea1ff;--g2:#b2c0ff;--g3:#dbe2ff;--tint:#1a1d2c;--acc:#a9b8ff}
+.tone-r{--g1:#ff9273;--g2:#ffb39b;--g3:#ffd9cc;--tint:#2a1d1a;--acc:#ffab91}
+.tone-g{--g1:#b39cff;--g2:#cbbcff;--g3:#e6defe;--tint:#1f1b2c;--acc:#c9b6ff}
 *{box-sizing:border-box;min-width:0}
 html,body{margin:0;height:100%}
 body{font:15px/1.55 var(--sans);color:var(--ink);background:var(--bg);overflow:hidden;-webkit-font-smoothing:antialiased}
 a{color:var(--blue);text-decoration:none} a:hover{text-decoration:underline}
 button{font:inherit;color:inherit}
 code{font:13px var(--mono);background:var(--surf2);border:1px solid var(--line);border-radius:5px;padding:0 5px;overflow-wrap:anywhere}
-::selection{background:#ffd9c9}
+::selection{background:rgba(201,182,255,.34)}
 [hidden]{display:none !important}
 kbd{font:600 11.5px var(--mono);border:1px solid var(--line2);border-bottom-width:2px;border-radius:5px;padding:0 5px;background:var(--surf);color:var(--ink2)}
 
 /* layout: the evidence column exists only while a source is open */
 .app{display:grid;grid-template-columns:minmax(0,1fr) 0;height:100%;transition:grid-template-columns .42s var(--ease)}
 .app.ev{grid-template-columns:minmax(0,1fr) minmax(380px,42%)}
-main{overflow:auto;container-type:inline-size;background:radial-gradient(1300px 520px at 50% -220px,var(--tint),transparent 70%) var(--bg);background-attachment:local;
-  transition:--g1 .9s var(--ease),--g2 .9s var(--ease),--g3 .9s var(--ease),--tint .9s var(--ease),--acc .9s var(--ease)}
-aside{border-left:1px solid var(--line);background:var(--surf);overflow:auto;display:flex;flex-direction:column;box-shadow:-24px 0 50px -40px rgba(16,22,40,.5)}
+/* the ground: colour lights painted once into the page itself. They scroll with it, so scrolling stays on the compositor, and each has a
+   fixed size and a place measured from the top, so a page that grows or shrinks repaints nothing; two lights take the verdict's colour */
+main{overflow:auto;container-type:inline-size;background-color:var(--bg);background-attachment:local;background-repeat:no-repeat;
+  background-image:radial-gradient(closest-side,rgba(169,184,255,.16),transparent),radial-gradient(closest-side,rgba(201,182,255,.13),transparent),
+    radial-gradient(closest-side,rgba(255,171,145,.08),transparent),radial-gradient(closest-side,rgba(159,227,200,.07),transparent);
+  background-image:radial-gradient(closest-side,color-mix(in srgb,var(--g2) 17%,transparent),transparent),radial-gradient(closest-side,rgba(201,182,255,.12),transparent),
+    radial-gradient(closest-side,rgba(255,171,145,.075),transparent),radial-gradient(closest-side,rgba(159,227,200,.065),transparent);
+  background-size:96vmax 96vmax,80vmax 80vmax,80vmax 80vmax,84vmax 84vmax;
+  background-position:left -44vmax top calc(-20px - 50vmax),right -38vmax top calc(260px - 40vmax),left -40vmax top calc(1300px - 40vmax),right -40vmax top calc(2300px - 42vmax)}
+aside{border-left:1px solid var(--line);background:var(--surf);overflow:auto;display:flex;flex-direction:column;box-shadow:-24px 0 50px -30px rgba(0,0,0,.9)}
 .app:not(.ev) aside{visibility:hidden}
 .in{max-width:1320px;margin:0 auto;padding-left:clamp(18px,3vw,44px);padding-right:clamp(18px,3vw,44px)}
-
 /* the top bar: brand, paper tabs, language; light and quiet */
-.bar{position:sticky;top:0;z-index:8;background:rgba(242,243,247,.8);backdrop-filter:saturate(1.5) blur(14px);-webkit-backdrop-filter:saturate(1.5) blur(14px);
-  box-shadow:0 1px 0 rgba(16,22,40,.06);color:var(--ink)}
+.bar{position:sticky;top:0;z-index:8;background:rgba(10,10,14,.74);backdrop-filter:saturate(1.5) blur(14px);-webkit-backdrop-filter:saturate(1.5) blur(14px);
+  box-shadow:inset 0 -1px 0 rgba(255,255,255,.06),0 14px 30px -24px rgba(0,0,0,.9);color:var(--ink)}
 .bar .in{height:66px;display:flex;align-items:center;gap:18px}
-.brand{display:flex;align-items:center;gap:11px;flex:none;font:650 16px var(--display);letter-spacing:-.01em;white-space:nowrap}
-.mark{display:grid;grid-template-columns:repeat(3,6px);gap:2px;flex:none}
-.mark i{width:6px;height:6px;border-radius:1.5px;background:var(--ink)}
-.mark i.o{background:var(--red);animation:blink 2.4s steps(1) infinite} .mark i.e{background:transparent}
-@keyframes blink{50%{background:var(--blue)}}
-nav{position:relative;display:flex;margin:0 auto;padding:4px;overflow-x:auto;scrollbar-width:none;border-radius:999px;flex:0 1 auto;background:#e5e7ed}
+.brand{display:flex;align-items:center;gap:11px;flex:none;font:600 19px var(--display);letter-spacing:.01em;white-space:nowrap;cursor:pointer}
+.mark{width:28px;height:28px;flex:none;display:block;filter:drop-shadow(0 6px 14px rgba(169,184,255,.32));transition:transform .5s var(--ease)}
+.brand:hover .mark{transform:rotate(-8deg) scale(1.06)}
+.intro .mark{width:32px;height:32px}
+nav{position:relative;display:flex;margin:0 auto;padding:4px;overflow-x:auto;scrollbar-width:none;border-radius:999px;flex:0 1 auto;background:rgba(255,255,255,.05)}
 nav::-webkit-scrollbar{display:none}
 #navlist{display:contents}
 nav button{flex:none;border:0;background:none;color:var(--muted);padding:8px 16px;border-radius:999px;font:500 14px/1.2 var(--sans);cursor:pointer;
@@ -306,102 +353,219 @@ nav button{flex:none;border:0;background:none;color:var(--muted);padding:8px 16p
 nav button:hover,nav button.active{color:var(--ink)}
 nav .dot{width:7px;height:7px;border-radius:50%;background:var(--faint);flex:none}
 nav .dot.r{background:var(--red)} nav .dot.b{background:var(--blue)}
-nav .ind{position:absolute;left:0;top:0;z-index:0;border-radius:999px;background:#fff;box-shadow:0 1px 2px rgba(16,22,40,.08),0 6px 14px -8px rgba(16,22,40,.3);
+nav .ind{position:absolute;left:0;top:0;z-index:0;border-radius:999px;background:var(--surf3);box-shadow:inset 0 1px 0 rgba(255,255,255,.06),0 6px 14px -8px rgba(0,0,0,.8);
   pointer-events:none;transition:transform .5s var(--ease),width .5s var(--ease),height .5s var(--ease)}
 .tools{display:flex;gap:10px;align-items:center;flex:none}
-.lang{display:flex;background:#e5e7ed;border-radius:999px;padding:3px}
+.lang{display:flex;background:rgba(255,255,255,.05);border-radius:999px;padding:3px}
 .lang button{border:0;background:none;color:var(--muted);border-radius:999px;padding:5px 11px;font:600 12px var(--sans);cursor:pointer;transition:background .25s,color .25s,box-shadow .25s}
-.lang button.on{background:#fff;color:var(--ink);box-shadow:0 1px 2px rgba(16,22,40,.12)}
+.lang button.on{background:var(--surf3);color:var(--ink);box-shadow:inset 0 1px 0 rgba(255,255,255,.06)}
 
-/* the message: what the review found, in plain words, and the recommendation beside it */
-.top{padding:38px 0 34px}
-.hero{display:grid;grid-template-columns:minmax(0,1fr) clamp(300px,31%,390px);gap:48px;align-items:center}
-@container (max-width:860px){.hero{grid-template-columns:1fr;gap:34px}}
-.kicker{display:inline-flex;align-items:center;gap:8px;max-width:100%;font:600 12.5px/1.3 var(--sans);color:var(--ink2);background:#fff;border:1px solid var(--line);
-  border-radius:999px;padding:6px 13px 6px 11px;margin-bottom:18px;box-shadow:var(--sh1);overflow-wrap:anywhere}
+/* the message: what the review found, in plain words, and what it took (time, cost) beside it */
+.top{padding:28px 0 24px}
+.hero{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:22px 40px;align-items:end}
+.hero .side{display:flex;flex-direction:column;align-items:flex-end;gap:14px}
+@container (max-width:860px){.hero{grid-template-columns:1fr}.hero .side{align-items:flex-start}}
+.kicker{display:inline-flex;align-items:center;gap:8px;max-width:100%;font:600 12.5px/1.3 var(--sans);color:var(--ink2);background:rgba(255,255,255,.04);border:1px solid var(--edge);
+  border-radius:999px;padding:6px 13px 6px 11px;margin-bottom:14px;box-shadow:var(--sh1);overflow-wrap:anywhere}
 .kicker::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--acc);flex:none}
-h1{font:650 clamp(32px,3.7vw,52px)/1.05 var(--display);letter-spacing:-.035em;margin:0;color:var(--ink)}
-h1 .soft{color:var(--faint);display:block}
-.acts{display:flex;gap:10px;margin-top:26px;flex-wrap:wrap}
-.pbtn{height:44px;border-radius:999px;border:1px solid var(--line2);background:#fff;color:var(--ink);padding:0 20px;font:500 14.5px var(--sans);display:inline-flex;gap:9px;
+h1{font:500 clamp(30px,3.1vw,44px)/1.1 var(--display);letter-spacing:-.012em;margin:0;color:var(--ink)}
+h1 .soft{color:var(--muted);display:block;font-style:italic}
+.lede{margin:12px 0 0;max-width:76ch;font-size:14.5px;line-height:1.5;color:var(--muted)}
+.lede:empty{display:none}
+.acts{display:flex;gap:10px;flex-wrap:wrap;justify-content:flex-end}
+@container (max-width:860px){.acts{justify-content:flex-start}}
+.pbtn{height:42px;border-radius:999px;border:1px solid var(--line2);background:var(--surf2);color:var(--ink);padding:0 20px;font:500 14.5px var(--sans);display:inline-flex;gap:9px;
   align-items:center;cursor:pointer;white-space:nowrap;box-shadow:var(--sh1);transition:transform .2s var(--ease),box-shadow .2s,opacity .2s,background .2s}
 .pbtn:hover:not(:disabled){transform:translateY(-2px);box-shadow:0 14px 26px -16px rgba(16,22,40,.4)}
 .pbtn:active:not(:disabled){transform:translateY(1px)}
 .pbtn:disabled{opacity:.4;cursor:default}
-.pbtn.dark{background:var(--ink);border-color:var(--ink);color:#fff}
-.pbtn.sq{width:44px;padding:0;justify-content:center;font-size:17px}
+.pbtn.dark{background:linear-gradient(135deg,var(--lilac),var(--blue));border-color:transparent;color:var(--on);font-weight:600;box-shadow:0 14px 24px -14px rgba(169,184,255,.5)}
+.pbtn.sq{width:42px;padding:0;justify-content:center;font-size:17px}
 .pbtn.sm{height:36px;padding:0 15px;font-size:13.5px;gap:7px}
 .pbtn svg{width:16px;height:16px;flex:none}
 .pbtn.sm svg{width:14px;height:14px}
-/* the recommendation: a small deck of cards; the top one names the verdict in its colour */
-.rec{position:relative;margin-top:22px}
-.rec::before,.rec::after{content:"";position:absolute;border-radius:22px;height:70px;pointer-events:none;background:#fff;border:1px solid var(--line)}
-.rec::before{left:10%;right:10%;top:-22px;opacity:.5}
-.rec::after{left:5%;right:5%;top:-11px;opacity:.8}
-.glass{position:relative;z-index:1;border-radius:22px;padding:20px 24px 24px;background:#fff;border:1px solid var(--line);box-shadow:0 34px 60px -38px rgba(16,22,40,.42)}
-.glass::before{content:"";position:absolute;left:26px;right:26px;top:-1px;height:3px;border-radius:0 0 3px 3px;background:var(--acc)}
-.glass .cap{display:flex;justify-content:space-between;gap:10px;font:600 11.5px var(--sans);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
-#dec{font:650 clamp(28px,2.7vw,36px)/1.08 var(--display);letter-spacing:-.03em;margin:20px 0 12px;text-align:center;min-height:1.08em;color:var(--acc)}
-#decsub{display:block;width:max-content;max-width:100%;margin:0 auto;padding:4px 13px;border-radius:999px;background:var(--tint);font-size:13px;color:var(--ink2)}
-#decsub:empty{display:none}
-#decdef{text-align:center;font-size:13.5px;color:var(--muted);margin-top:12px;line-height:1.45}
-#decdef:empty{display:none}
+/* time and cost: two small figure cards */
+.meter{display:flex;gap:12px}
+.mt{width:184px;background:var(--glass);border:1px solid var(--edge);border-radius:18px;padding:12px 16px 13px;box-shadow:var(--shc);display:flex;flex-direction:column}
+.mt .ml{display:flex;align-items:center;gap:7px;font:600 11.5px var(--sans);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.mt .ml svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.mt .fig{font-size:clamp(26px,2.3vw,30px);padding-top:8px}
+.mt .rs{font-size:12px;line-height:1.35;margin-top:4px;min-height:2.7em}
+@container (max-width:440px){.hero .side{align-items:stretch}.mt{flex:1 1 0;width:auto}}
 #alerts .card{background:var(--red-bg);color:var(--ink2);margin:16px 0 0}
 
-/* the dashboard: the chart in the middle, everything else around it */
+/* the honeycomb: the claim map in the middle and six cells around it; the side cells start halfway down the verdict and end halfway
+   down the questions, like the cells of a comb */
 @property --p{syntax:"<number>";inherits:false;initial-value:0}
-.wrap{padding-bottom:90px;position:relative}
-.dash3{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.34fr) minmax(0,1fr);grid-template-rows:auto 1fr;
-  grid-template-areas:"l c r" "l b r";gap:var(--gap);align-items:start}
-.dash3.pv{grid-template-areas:"l c r" "b b b"}
-.colL{grid-area:l} .colC{grid-area:c} .colR{grid-area:r} #sideB{grid-area:b}
-.colL,.colC,.colR{display:flex;flex-direction:column;gap:var(--gap);min-width:0}
-.colL > .slot,.colR > .slot,#sideB{display:flex;flex-direction:column;gap:var(--gap)}
-#sideB:empty{display:none}
-@container (max-width:1120px){.dash3,.dash3.pv{grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:auto;grid-template-areas:"c c" "l r" "b b"}}
-@container (max-width:720px){.dash3,.dash3.pv{grid-template-columns:1fr;grid-template-areas:"c" "r" "l" "b"}}
-.cardx,.sec{background:var(--surf);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shc);padding:24px 26px}
+.wrap{padding-bottom:90px;position:relative;display:flex;flex-direction:column}
+.panal{display:grid;gap:16px;grid-template-columns:minmax(0,1fr) minmax(0,1.7fr) minmax(0,1fr);
+  grid-template-rows:minmax(62px,auto) 86px minmax(180px,auto) minmax(180px,auto) 86px minmax(62px,auto);
+  grid-template-areas:". v ." "x v r" "x m r" "q m p" "q k p" ". k ."}
+#hxV{grid-area:v} #hxX{grid-area:x} #hxR{grid-area:r} #stage{grid-area:m} #hxQ{grid-area:q} #hxP{grid-area:p} #hxK{grid-area:k}
+@container (max-width:1120px){.panal{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:none;grid-template-areas:"v v" "m m" "x r" "q p" "k k"}}
+@container (max-width:720px){.panal{grid-template-columns:minmax(0,1fr);grid-template-areas:"v" "m" "x" "r" "q" "p" "k"}}
+.cardx,.sec{background:var(--glass);border:1px solid var(--edge);border-radius:var(--r);box-shadow:var(--shc);padding:24px 26px}
+.sec,.cardx,details.fold{scroll-margin-top:86px}
 .ph{display:flex;justify-content:space-between;gap:10px 16px;align-items:flex-start;flex-wrap:wrap}
-.ph h2{margin:0;font:650 17px/1.25 var(--display);color:var(--ink);letter-spacing:-.012em}
+.ph h2{margin:0;font:500 20px/1.25 var(--display);color:var(--ink);letter-spacing:0}
 .ph .sub{margin:4px 0 0;font-size:13px;color:var(--muted);max-width:60ch}
-.notice{display:flex;gap:14px;align-items:center;background:linear-gradient(180deg,#f4f7ff,#ebf0ff);border:1px solid var(--blue-line);box-shadow:var(--shc);
-  border-radius:18px;padding:13px 18px;color:#4a5a85;font-size:13px;line-height:1.4}
-.notice b{display:block;font:650 14px/1.3 var(--display);color:#1c2a52;margin-bottom:1px}
-.spark{flex:none;width:34px;height:34px;border-radius:50%;background:#fff;color:var(--blue);display:grid;place-items:center;font-size:15px;box-shadow:var(--sh1)}
+.hx{--a:var(--grey);position:relative;isolation:isolate;background:var(--glass);border:1px solid var(--edge);border-radius:var(--r);box-shadow:var(--shc);padding:17px 19px 18px;
+  background:radial-gradient(280px 160px at 0 0,color-mix(in srgb,var(--a) 14%,transparent),transparent 72%),var(--glass);
+  display:flex;flex-direction:column;gap:12px;min-width:0;transition:transform .26s var(--ease)}
+.hx:hover{transform:translateY(-3px)}
+/* the lifted shadow, in the cell's own colour, fades in (opacity only: nothing is repainted while it moves) */
+.hx::before{content:"";position:absolute;inset:0;border-radius:inherit;z-index:-1;pointer-events:none;opacity:0;transition:opacity .26s var(--ease);
+  box-shadow:0 16px 28px -16px rgba(22,28,80,.3),0 40px 64px -34px rgba(32,40,120,.5);
+  box-shadow:0 16px 28px -16px color-mix(in srgb,var(--a) 34%,rgba(22,28,80,.2)),0 40px 64px -34px color-mix(in srgb,var(--a) 48%,rgba(32,40,120,.45))}
+.hx:hover::before{opacity:1}
+.hk{display:flex;align-items:center;gap:10px;font:600 14px/1.25 var(--sans);letter-spacing:0;color:var(--ink);min-height:28px}
+.hk > i{flex:none;width:28px;height:28px;border-radius:9px;display:grid;place-items:center;color:var(--on);background:var(--a);
+  background:linear-gradient(135deg,color-mix(in srgb,var(--a) 70%,#fff),var(--a));box-shadow:0 8px 16px -10px var(--a),inset 0 1px 0 rgba(255,255,255,.35);
+  transition:transform .26s var(--ease)}
+.hk > i svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.hx:hover .hk > i{transform:scale(1.08) rotate(-5deg)}
+.hkr{margin-left:auto;font:500 12.5px var(--sans);color:var(--muted);white-space:nowrap}
+/* a cell shows one figure and one small picture; the round button opens the rest in place */
+.hop{margin-left:auto;flex:none;width:28px;height:28px;border-radius:50%;border:0;background:rgba(32,40,120,.07);color:var(--ink2);cursor:pointer;display:grid;place-items:center;
+  transition:background .2s,color .2s,transform .3s var(--ease)}
+.hkr + .hop{margin-left:8px}
+.hop svg{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round}
+.hop:hover{background:var(--a);color:var(--on)}
+.hx.open .hop{transform:rotate(135deg);background:var(--a);color:var(--on)}
+.hx.nod .hop{display:none}
+.hd{display:grid;grid-template-rows:0fr;margin-top:-12px;transition:grid-template-rows .32s var(--ease),margin-top .32s var(--ease)}
+.hd > .hdi{overflow:hidden;min-height:0;opacity:0;visibility:hidden;transition:opacity .2s,visibility 0s .32s}
+.hx.open:not(.nod) .hd{grid-template-rows:1fr;margin-top:0}
+.hx.open:not(.nod) .hd > .hdi{opacity:1;visibility:visible;transition:opacity .3s .08s,visibility 0s}
+.hdt{font:600 11px var(--sans);letter-spacing:.07em;text-transform:uppercase;color:var(--muted);border-top:1px dashed var(--line2);padding-top:12px;margin-bottom:8px}
+/* one square per claim: the contradicted ones in vermilion, the rest pale */
+.pips{display:flex;flex-wrap:wrap;gap:7px 9px;margin-bottom:12px}
+.pg{display:flex;flex-wrap:wrap;gap:3px}
+.pips i{width:15px;height:15px;border-radius:5px;background:#e2dfd8;cursor:pointer;transition:transform .16s var(--ease);
+  animation:pop .3s var(--ease) backwards;animation-delay:calc(var(--i) * 7ms + 60ms)}
+.pips i.v{background:#bccaf8}
+.pips i.x{background:var(--red);box-shadow:0 5px 9px -4px var(--red)}
+.pips i:hover{transform:translateY(-3px) scale(1.18)}
+.pips.big i{width:22px;height:22px;border-radius:7px}
+.pips.big .pg{gap:4px}
+@keyframes pop{from{opacity:0;transform:scale(.2)}}
+.hb{min-width:0}
+.hf{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;margin-top:auto}
+.hf .fig{padding-top:0;font-size:clamp(30px,2.6vw,38px)}
+.hf .rs{margin-top:5px;font-size:12.5px;line-height:1.4}
+.hnone,.hnote{font-size:13px;color:var(--muted)}
+.hnote{margin-bottom:8px}
+.hmore{font-size:12.5px;color:var(--muted);margin-top:8px}
+.hall{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 12px;margin-top:14px;padding-top:12px;border-top:1px dashed var(--line2);font-size:12.5px;color:var(--muted)}
+.hall .sqs i{width:16px;height:16px;border-radius:5px}
+.hrows{display:grid;gap:6px}
+.hrow{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px;align-items:start;width:100%;text-align:left;border:0;background:var(--surf2);border-radius:12px;
+  padding:8px 11px;cursor:pointer;font-size:13px;line-height:1.38;color:var(--ink2);transition:background .18s,transform .18s var(--ease)}
+.hrow:hover{background:var(--surf3);transform:translateX(2px)}
+.hrow > b{font:650 12px/1.6 var(--mono);color:var(--a);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hrow > span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.hrow.cl{grid-template-columns:minmax(0,1fr);gap:1px}
+.hrow.cl > small{grid-column:1;margin-top:3px}
+.hrow > small{grid-column:2;font-size:12.5px;line-height:1.4;color:var(--muted);display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
+.hrow .sd{width:8px;height:8px;border-radius:50%;margin-top:6px;background:var(--c)}
+.hgo{border:0;background:none;padding:0;font:600 12.5px var(--sans);color:var(--blue);cursor:pointer}
+.hgo:hover{text-decoration:underline}
+/* the verdict cell takes the verdict's colour */
+#hxV{--a:var(--acc);align-items:center;text-align:center;gap:0;color:var(--on);border-color:rgba(255,255,255,.3);
+  background:radial-gradient(420px 200px at 100% 0,rgba(255,255,255,.32),transparent 70%),linear-gradient(135deg,var(--g1) -10%,var(--g2) 46%,var(--g3) 125%);
+  box-shadow:0 24px 50px -26px color-mix(in srgb,var(--g1) 70%,transparent),inset 0 1px 0 rgba(255,255,255,.45)}
+#hxV::before{box-shadow:0 34px 60px -24px var(--g2)}
+#hxV .hk{align-self:stretch;text-align:left;color:var(--on)}
+#hxV .hk > i{background:rgba(17,18,24,.1);color:var(--on);box-shadow:inset 0 1px 0 rgba(255,255,255,.4)}
+#hxV .hkr{color:rgba(17,18,24,.66)}
+#dec{font:500 clamp(28px,2.5vw,36px)/1.08 var(--display);letter-spacing:-.01em;margin:8px 0 10px;min-height:1.08em;color:var(--on)}
+#decsub{display:block;width:max-content;max-width:100%;padding:4px 13px;border-radius:999px;background:rgba(255,255,255,.34);font-size:13px;color:var(--on)}
+#decsub:empty{display:none}
+#decdef{font-size:13px;color:rgba(17,18,24,.74);margin-top:10px;line-height:1.45;max-width:58ch}
+#decdef:empty{display:none}
+/* the claim map: the biggest cell, outlined */
+#stage{position:relative;isolation:isolate;border:2px solid transparent;border-radius:24px;padding:18px 20px 16px;display:flex;flex-direction:column;
+  background:linear-gradient(#121319,#121319) padding-box,linear-gradient(135deg,var(--blue),var(--lilac) 48%,var(--mint)) border-box;box-shadow:var(--shc)}
+#stage::after{content:"";position:absolute;inset:-2px;border-radius:inherit;z-index:-1;pointer-events:none;
+  box-shadow:0 0 0 7px rgba(169,184,255,.05),0 36px 80px -40px rgba(169,184,255,.32)}
+/* arriving: the cells settle in from the top of the comb down; on a switch of paper they take a short step */
+#hxV{--o:0} #hxX,#hxR{--o:1} #stage{--o:2} #hxQ,#hxP{--o:3} #hxK{--o:4}
+.panal.in0 .hx{animation:cellIn .5s var(--ease) backwards;animation-delay:calc(var(--o) * 50ms + 30ms)}
+.panal.in0 #stage{animation:stageIn .5s var(--ease) backwards;animation-delay:calc(var(--o) * 50ms + 30ms)}
+.panal.swa .hx,.panal.swa #stage{animation:cellSwA .62s var(--ease) backwards;animation-delay:calc(var(--o) * 45ms)}
+.panal.swb .hx,.panal.swb #stage{animation:cellSwB .62s var(--ease) backwards;animation-delay:calc(var(--o) * 45ms)}
+@keyframes cellIn{from{opacity:0;transform:translateY(20px) scale(.97)}}
+@keyframes stageIn{from{opacity:0;transform:translateY(20px)}}
+@keyframes cellSwA{from{transform:translateX(calc(var(--dir,1) * 16px)) scale(.985)}}
+@keyframes cellSwB{from{transform:translateX(calc(var(--dir,1) * 16px)) scale(.985)}}
+/* the title: each word rises out of its own line */
+.wm{display:inline-block;overflow:hidden;vertical-align:bottom;padding:0 .04em .1em;margin:0 -.04em -.1em}
+.wm > span{display:inline-block}
+.ghost{z-index:2}
+#stage .ph > div:first-child{flex:1 1 260px}
+#stage .ph .sub{max-width:54ch}
+#stage .chart{flex:1 1 auto;display:flex;flex-direction:column;justify-content:center}
+.seg{display:none;background:rgba(32,40,120,.07);border-radius:999px;padding:3px;gap:2px;flex:none}
+.panal.pv .seg{display:flex}
+.seg button{border:0;background:none;border-radius:999px;padding:5px 12px;font:600 12.5px var(--sans);color:var(--muted);cursor:pointer;transition:background .25s,color .25s,box-shadow .25s}
+.seg button.on{background:var(--surf3);color:var(--ink);box-shadow:inset 0 1px 0 rgba(255,255,255,.06)}
+.spark{flex:none;width:34px;height:34px;border-radius:50%;background:var(--surf3);color:var(--blue);display:grid;place-items:center;font-size:15px;box-shadow:var(--sh1)}
 .spark svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-.lstats{display:flex;flex-wrap:wrap;gap:8px 22px;margin-top:8px}
-.lstats > span{border-left:3px solid var(--c);padding:0 0 0 10px;font-size:13px;color:var(--muted);display:flex;gap:7px;align-items:baseline}
+.lstats{display:flex;flex-wrap:wrap;gap:8px 22px;margin-top:8px;align-items:center}
+.lstats > span:not(.hint){border-left:3px solid var(--c);padding:0 0 0 10px;font-size:13px;color:var(--muted);display:flex;gap:7px;align-items:baseline}
 .lstats b{font:500 22px/1.1 var(--display);letter-spacing:-.02em;color:var(--ink);font-variant-numeric:tabular-nums}
+.hint{margin-left:auto;display:inline-flex;align-items:center;gap:8px;font:600 12.5px var(--sans);color:#3c4d80;background:var(--blue-bg);border-radius:999px;padding:3px 12px 3px 3px;cursor:help}
+.hint .spark{width:24px;height:24px}
+.hint .spark svg{width:13px;height:13px}
 .lbar{display:flex;height:6px;border-radius:3px;background:var(--grey-bg);overflow:hidden;margin:14px 0 2px}
-.lbar i{flex:0 0 0;flex-grow:0;transition:flex-grow 1s var(--ease);box-shadow:inset -2px 0 0 var(--surf)}
+.lbar i{flex:0 0 0;flex-grow:0;transition:flex-grow .6s var(--ease);box-shadow:inset -2px 0 0 var(--surf)}
 .lbar .sv{background:var(--blue)} .lbar .sx{background:var(--red)} .lbar .sc{background:var(--grey)}
-.hlbox:has(.lede:empty){display:none}
-.lede{margin:0;font-size:13.5px;line-height:1.5;color:#24314f}
-.ros{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:16px}
-.ro{position:relative;border:1px solid var(--line);border-radius:16px;padding:12px 14px 14px;display:flex;flex-direction:column;min-height:120px;background:var(--surf)}
-.ro .lab{align-self:flex-start;font-size:12px;padding:2px 10px 2px 8px;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ro .fig{font-size:clamp(22px,1.9vw,28px);padding-top:14px}
-.ro .rs{font-size:12px;line-height:1.35;margin-top:4px;padding-right:30px}
-.ring{position:absolute;right:12px;bottom:13px;width:24px;height:24px;border-radius:50%;
-  background:conic-gradient(var(--blue) calc(var(--p) * 1%),var(--grey-bg) 0);transition:--p 1.1s var(--ease),opacity .3s;
-  -webkit-mask:radial-gradient(farthest-side,transparent calc(100% - 4.5px),#000 calc(100% - 4px));mask:radial-gradient(farthest-side,transparent calc(100% - 4.5px),#000 calc(100% - 4px))}
+/* a share as a dial */
+.ring{flex:none;width:42px;height:42px;border-radius:50%;margin-bottom:3px;
+  background:conic-gradient(var(--a,var(--blue)) calc(var(--p) * 1%),var(--grey-bg) 0);transition:--p .7s var(--ease),opacity .3s;
+  -webkit-mask:radial-gradient(farthest-side,transparent calc(100% - 6.5px),#000 calc(100% - 6px));mask:radial-gradient(farthest-side,transparent calc(100% - 6.5px),#000 calc(100% - 6px))}
 .ring.off{opacity:.25}
-.ro .mi{position:absolute;right:12px;bottom:11px;color:var(--faint)}
-.ro .mi svg,.who .av svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;display:block}
-.ic{width:40px;height:40px;border-radius:50%;background:var(--surf2);display:grid;place-items:center;color:var(--ink2);flex:none}
-.ic svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
-.ic.r{background:var(--red-bg);color:var(--red)} .ic.b{background:var(--blue-bg);color:var(--blue)}
-.fig{display:block;font:500 clamp(30px,2.9vw,40px)/1 var(--display);letter-spacing:-.035em;margin-top:auto;padding-top:18px;
+.fig{display:block;font:400 clamp(32px,3vw,42px)/1 var(--display);letter-spacing:-.01em;font-variant-numeric:lining-nums tabular-nums;margin-top:auto;padding-top:18px;
   font-variant-numeric:tabular-nums;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:color .4s}
 .fig .lt,.fig.g{color:var(--faint)}
 .rs{font-size:13px;color:var(--muted);margin-top:8px;min-height:1.4em}
 .up{color:var(--blue);font-weight:600} .dn{color:var(--red);font-weight:600}
-/* side cards */
-.who{display:flex;flex-direction:column;align-items:center;text-align:center;gap:2px;margin-bottom:6px}
-.who .av{width:54px;height:54px;border-radius:50%;background:linear-gradient(140deg,var(--g3),var(--g2) 45%,var(--g1));display:grid;place-items:center;color:#fff;margin-bottom:8px;
-  box-shadow:0 12px 22px -12px var(--g1)}
-.who b{font:600 17px/1.25 var(--display);overflow-wrap:anywhere}
-.who small{color:var(--muted);font-size:13px}
+/* where the quotes come from: a bar of file kinds, or the paper's own honeycomb */
+.kbar{display:flex;gap:3px;height:14px;margin:2px 0 14px}
+.kbar i{flex:var(--w) 1 0;min-width:5px;background:var(--c);border-radius:5px;box-shadow:0 6px 10px -6px var(--c);transform-origin:left;animation:grow .55s var(--ease) backwards}
+.kbar i:nth-child(2){animation-delay:.05s} .kbar i:nth-child(3){animation-delay:.1s} .kbar i:nth-child(4){animation-delay:.15s} .kbar i:nth-child(5){animation-delay:.2s}
+.klist{display:grid;gap:5px;font-size:12.5px;color:var(--ink2)}
+.klist div{display:grid;grid-template-columns:8px minmax(0,1fr) auto;gap:9px;align-items:center}
+.klist i{width:8px;height:8px;border-radius:50%;background:var(--c)}
+.klist span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.klist b{font:600 12.5px var(--sans);color:var(--ink);font-variant-numeric:tabular-nums}
+.hx svg.hex{margin:0 0 12px}
+/* the reproductions of each paper */
+.rrows{display:grid;gap:2px}
+.rrow{display:grid;grid-template-columns:minmax(0,1fr) minmax(56px,40%) 38px;gap:10px;align-items:center;width:100%;border:0;background:none;border-radius:10px;
+  padding:6px;cursor:pointer;text-align:left;font-size:13px;color:var(--ink2);transition:background .18s}
+.rrow:hover{background:var(--surf2)}
+.rrow > span:first-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}
+.rb{display:flex;gap:2px;height:8px;border-radius:4px;overflow:hidden;background:var(--grey-bg)}
+.rb i{flex:var(--w) 1 0;background:var(--c);transform-origin:left;animation:grow .55s var(--ease) backwards}
+.rb i:nth-child(2){animation-delay:.06s} .rb i:nth-child(3){animation-delay:.12s}
+.rb.big{height:14px;gap:3px;overflow:visible;background:none;margin:2px 0 14px}
+.rb.big i{border-radius:5px;box-shadow:0 6px 10px -6px var(--c)}
+.rrow b{font:600 12.5px var(--sans);text-align:right;font-variant-numeric:tabular-nums;color:var(--ink)}
+/* the questions cell: the count beside the first questions */
+#hxK{display:grid;grid-template-columns:minmax(120px,auto) minmax(0,1fr);grid-template-areas:"h h" "f b";gap:12px 24px;align-items:end}
+#hxK .hk{grid-area:h} #hxK .hf{grid-area:f;margin:0} #hxK .hb{grid-area:b;align-self:center}
+@container (max-width:560px){#hxK{grid-template-columns:minmax(0,1fr);grid-template-areas:"h" "b" "f"}}
+.hq{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.hq li{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px;font-size:13px;line-height:1.42;color:var(--ink2)}
+.hq .qn{font:650 11.5px/1.7 var(--mono);color:var(--a)}
+.hq li > span:last-child{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.hfirst{margin:0 0 10px;font-size:13px;line-height:1.45;color:var(--ink2);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.hchips{display:flex;flex-wrap:wrap;gap:6px}
+.hchip{border:0;background:var(--surf2);border-radius:999px;padding:4px 11px;font:500 12.5px var(--sans);color:var(--ink2);cursor:pointer;transition:background .18s,color .18s}
+.hchip b{font-weight:650;color:var(--a);margin-left:6px}
+.hchip:hover{background:var(--surf3);color:var(--ink)}
+/* the summary cell: the papers of the collection, or the paper's summary */
 .plist{display:grid;gap:2px}
 .prow2{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;text-align:left;border:0;background:none;border-radius:14px;padding:9px 10px;cursor:pointer;transition:background .18s,transform .18s var(--ease)}
 .prow2:hover{background:var(--surf2);transform:translateX(2px)}
@@ -410,9 +574,42 @@ h1 .soft{color:var(--faint);display:block}
 .dpill{font:600 12px var(--sans);border-radius:8px;padding:3px 9px;white-space:nowrap;background:var(--blue-bg);color:var(--blue)}
 .dpill.r{background:var(--red-bg);color:var(--red)}
 .sumt.sm{font-size:14.5px;line-height:1.6}
-.colL .kv,.colR .kv{grid-template-columns:1fr;gap:2px;font-size:13.5px}
-.colL .kv > div:nth-child(odd),.colR .kv > div:nth-child(odd){font-size:11.5px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;margin-top:10px}
-.colL .kv > div:first-child,.colR .kv > div:first-child{margin-top:0}
+.hx .tabbar{margin:0 -4px 0;padding:0}
+.hx .tab{padding:4px 10px 10px;font-size:13.5px}
+.hx .tp{padding-top:8px}
+.hx .prow2{padding:8px 9px}
+.hx .plist{max-height:236px;overflow:auto;scrollbar-width:thin}
+.hx .clamp p{margin:0}
+.hx .sumt.sm{font-size:14px;line-height:1.55}
+.hx details.fold{margin-top:10px}
+.hx .kv{grid-template-columns:1fr;gap:2px;font-size:13px}
+.hx .kv > div:nth-child(odd){font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;margin-top:10px}
+.hx .kv > div:first-child{margin-top:0}
+/* under the comb: the run (or, while a review runs, its progress, which goes above the comb), a paper's recommendation and questions */
+#sideB{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr));gap:var(--gap);align-items:start}
+#sideB > *{margin-top:var(--gap)}
+#sideB:empty{display:none}
+.wrap.lv #sideB{order:-1;margin:0 0 var(--gap)}
+.wrap.lv #sideB > *{margin-top:0}
+/* one panel at a time: the tabs choose which section of the review is on the table */
+#ptabs{position:relative;display:flex;gap:2px;align-self:center;max-width:100%;overflow-x:auto;scrollbar-width:none;margin-top:calc(var(--gap) + 8px);padding:5px;border-radius:999px;
+  background:rgba(255,255,255,.035);border:1px solid var(--edge);box-shadow:var(--shc)}
+#ptabs::-webkit-scrollbar{display:none}
+#ptl{display:contents}
+.wrap.lv #ptabs{display:none}
+.ptab{position:relative;z-index:1;flex:none;border:0;background:none;border-radius:999px;padding:9px 18px;font:600 14px/1.2 var(--sans);color:var(--muted);cursor:pointer;
+  display:flex;gap:8px;align-items:center;white-space:nowrap;transition:color .3s}
+.ptab:hover{color:var(--ink)}
+.ptab.on{color:var(--on)}
+.ptab .n{font:600 11.5px var(--sans);background:rgba(32,40,120,.09);border-radius:999px;padding:1px 8px;color:var(--ink2);transition:background .3s,color .3s}
+.ptab.on .n{background:rgba(17,18,24,.12);color:var(--on)}
+#pind{position:absolute;left:0;top:0;z-index:0;width:0;border-radius:999px;background:linear-gradient(135deg,var(--lilac),var(--blue));box-shadow:0 12px 22px -14px rgba(169,184,255,.6);pointer-events:none;
+  transition:transform .32s var(--ease),width .32s var(--ease),height .32s var(--ease)}
+[data-pane]{width:100%;max-width:1080px;margin-left:auto;margin-right:auto;animation:paneIn .3s var(--ease)}
+#sideB > [data-pane]{justify-self:center}
+@keyframes paneIn{from{opacity:0;transform:translateY(10px)}}
+#bodySum > section,#bodyPaper > section{margin-top:var(--gap)}
+#wrap[data-p="f"] [data-pane]:not([data-pane="f"]),#wrap[data-p="h"] [data-pane]:not([data-pane="h"]),#wrap[data-p="s"] [data-pane]:not([data-pane="s"]),#wrap[data-p="j"] [data-pane]:not([data-pane="j"]),#wrap[data-p="r"] [data-pane]:not([data-pane="r"]),#wrap[data-p="q"] [data-pane]:not([data-pane="q"]),#wrap[data-p="g"] [data-pane]:not([data-pane="g"]),#wrap[data-p="c"] [data-pane]:not([data-pane="c"]),#wrap[data-p="d"] [data-pane]:not([data-pane="d"]){display:none}
 .slot{display:flow-root}
 #body{margin-top:0}
 .sec{margin-top:var(--gap)}
@@ -423,6 +620,13 @@ h1 .soft{color:var(--faint);display:block}
 /* reading on demand: a long text shows its first lines, the rest opens in place */
 .clamp p{display:-webkit-box;-webkit-line-clamp:var(--l,6);-webkit-box-orient:vertical;overflow:hidden;margin:12px 0 0}
 .clamp.open p{display:block}
+.hx:has(.clamp.open){z-index:20}
+.hx .clamp.open{position:absolute;left:-1px;right:-1px;top:-1px;z-index:5;background:var(--surf2);border:1px solid var(--line2);border-radius:var(--r);
+  padding:50px 19px 20px;max-height:min(72vh,560px);overflow:auto;overscroll-behavior:contain;box-shadow:0 34px 70px -24px rgba(0,0,0,.85);
+  animation:popIn .32s var(--ease)}
+.hx .clamp.open p{margin:0}
+.hx .clamp.open + .more{position:absolute;z-index:6;top:16px;right:18px}
+@keyframes popIn{from{opacity:0;transform:translateY(-6px) scale(.985)}}
 .more{border:0;background:none;color:var(--blue);font:600 13px var(--sans);padding:6px 0 0;cursor:pointer}
 .more:hover{text-decoration:underline}
 /* how the review ran: one bar per paper (they run side by side), then the collection summary */
@@ -445,12 +649,13 @@ h1 .soft{color:var(--faint);display:block}
 @container (max-width:560px){.jy .stats{grid-template-columns:repeat(3,minmax(0,1fr));row-gap:14px}.gr,.gaxis{grid-template-columns:96px minmax(0,1fr) 92px;gap:10px}}
 /* questions for the authors: one tile each */
 .qgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px;margin-top:16px}
-.qt{background:var(--surf2);border-radius:16px;padding:14px 16px;font-size:14px;line-height:1.5;color:var(--ink2)}
+.qt{background:var(--surf2);border-radius:16px;padding:14px 16px;font-size:14px;line-height:1.5;color:var(--ink2);transition:transform .22s var(--ease),background .2s}
+.qt:hover{transform:translateY(-2px);background:var(--surf3)}
 .qt .qn{display:block;font:650 12px var(--mono);color:var(--acc);margin-bottom:6px}
 .qt .cites{margin-top:8px}
 
 /* type */
-h2{font:600 22px/1.2 var(--display);letter-spacing:-.015em;margin:0 0 6px;display:flex;align-items:center;flex-wrap:wrap;color:var(--ink)}
+h2{font:500 24px/1.2 var(--display);letter-spacing:0;margin:0 0 6px;display:flex;align-items:center;flex-wrap:wrap;color:var(--ink)}
 h2 .ix{font:600 11.5px var(--mono);color:var(--muted);background:var(--surf2);border-radius:999px;padding:3px 9px;margin-right:12px}
 h2 .cnt{font:600 13px var(--mono);color:var(--muted);margin-left:10px}
 .sub{color:var(--muted);margin:0 0 16px;font-size:14.5px;max-width:80ch}
@@ -464,26 +669,15 @@ p{color:var(--ink2)}
 .dash .s2{grid-column:span 2} .dash .s3{grid-column:1 / -1}
 @container (max-width:980px){.dash{grid-template-columns:1fr}.dash .s2,.dash .s3{grid-column:auto}}
 .ph .tag{font:600 12.5px var(--sans);border-radius:999px;padding:4px 12px;background:var(--surf2);color:var(--ink2);white-space:nowrap}
-.tag.r{background:var(--red);color:#fff} .tag.b{background:var(--blue);color:#fff}
-.hlbox{display:flex;gap:14px;align-items:flex-start;background:var(--blue-bg);border-radius:18px;padding:16px 18px;margin-top:16px}
-.hlbox .spark{flex:none;width:34px;height:34px;border-radius:50%;background:#fff;color:var(--blue);display:grid;place-items:center;font-size:16px}
-.hlbox .sumt{color:#24314f}
-.board{display:grid;gap:6px;margin-top:14px}
-.brow{display:grid;grid-template-columns:34px minmax(0,1fr) auto;gap:10px;align-items:center;text-align:left;border:0;background:none;border-radius:16px;padding:9px 10px;cursor:pointer;transition:background .18s,transform .18s var(--ease)}
-.brow:hover{background:var(--surf2);transform:translateX(2px)}
-.brow:first-child{background:var(--red-bg)}
-.brow .rk{font:600 13px var(--mono);color:var(--muted)}
-.brow b{display:block;font-weight:600;font-size:14px}
-.brow small{display:block;color:var(--muted);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.brow .q{font:600 12.5px var(--sans);color:var(--red);white-space:nowrap}
+.tag.r{background:var(--red);color:var(--on)} .tag.b{background:var(--blue);color:var(--on)}
 .kstats{display:flex;flex-wrap:wrap;gap:10px 24px;margin:14px 0 6px}
 .ks{border-left:3px solid var(--c);padding:1px 0 1px 10px;font-size:13px;color:var(--muted)}
 .ks b{font:500 20px/1.1 var(--display);letter-spacing:-.02em;color:var(--ink);margin-right:6px}
-.heat{display:grid;gap:5px;margin-top:16px;align-items:center}
+.heat{display:grid;gap:5px;margin-top:16px;align-items:center;max-width:820px}
 .heat .hc{font-size:12px;color:var(--muted);writing-mode:vertical-rl;transform:rotate(180deg);justify-self:center;align-self:end;white-space:nowrap;max-height:96px;overflow:hidden;text-overflow:ellipsis;cursor:pointer;padding:2px 0 4px}
 .heat .hc:hover{color:var(--blue)}
 .heat .hr{font-size:12px;line-height:1.2;color:var(--ink2);padding-right:6px;overflow-wrap:break-word}
-.hm{height:38px;border-radius:9px;background:#f1f2f6;display:grid;place-items:center;font:600 12.5px var(--sans);color:#fff;cursor:pointer;transition:transform .15s var(--ease),box-shadow .15s}
+.hm{height:38px;border-radius:9px;background:var(--surf3);display:grid;place-items:center;font:600 12.5px var(--sans);color:var(--on);cursor:pointer;transition:transform .15s var(--ease),box-shadow .15s}
 .hm:hover{transform:scale(1.06);box-shadow:0 8px 16px -10px rgba(0,0,0,.4)}
 .hm.e{cursor:default} .hm.e:hover{transform:none;box-shadow:none}
 .hm.v0{background:rgba(232,67,15,var(--a))} .hm.v1{background:rgba(255,128,80,var(--a))} .hm.v2{background:rgba(150,140,125,var(--a))}
@@ -497,15 +691,16 @@ p{color:var(--ink2)}
 .pills .tab{border-radius:999px;padding:7px 13px;background:var(--surf2);font-size:13px;transition:background .2s,color .2s}
 .pills .tab::after{display:none}
 .pills .tab:hover{color:var(--ink)}
-.pills .tab.on{background:var(--ink);color:#fff}
-.pills .tab.on .n{background:rgba(255,255,255,.2);color:#fff}
+.pills .tab.on{background:var(--ink);color:var(--on)}
+.pills .tab.on .n{background:rgba(17,18,24,.12);color:var(--on)}
 .tp{display:none;padding-top:12px} .tp.on{display:grid;gap:8px;animation:rise .45s var(--ease)}
 @keyframes rise{from{opacity:0;transform:translateY(8px)}}
-.tp .row{background:var(--surf2);border-radius:16px;padding:13px 16px;color:var(--ink2)}
+.tp .row{background:var(--surf2);border-radius:16px;padding:13px 16px;color:var(--ink2);transition:transform .25s var(--ease),background .2s}
+.tp .row:hover{transform:translateX(3px);background:var(--surf3)}
 .tp .row .cites{margin-top:8px}
 .lab{display:inline-flex;align-items:center;gap:7px;font:600 12.5px var(--sans);padding:3px 11px 3px 9px;border-radius:999px;background:var(--blue-bg);color:var(--blue)}
 .lab::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
-.lab.l-failed{background:var(--red-bg);color:var(--red)} .lab.l-not_run{background:var(--grey-bg);color:#6f685c}
+.lab.l-failed{background:var(--red-bg);color:var(--red)} .lab.l-not_run{background:var(--grey-bg);color:var(--muted)}
 .fig.sm{font-size:30px;padding:0;margin:0}
 
 /* charts */
@@ -513,29 +708,29 @@ p{color:var(--ink2)}
 .chartmsg{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:24px;color:var(--muted);opacity:0;transition:opacity .4s;pointer-events:none}
 .chartmsg.on{opacity:1}
 svg.iso{display:block;overflow:visible}
-svg.iso .tile{fill:#eceef3;stroke:#fff;stroke-width:1}
-svg.iso .shadows polygon{fill:rgba(40,30,15,.1)}
+svg.iso .tile{fill:#1c1d25;stroke:rgba(255,255,255,.05);stroke-width:1}
+svg.iso .shadows polygon{fill:rgba(0,0,0,.42)}
 svg.iso g.bar{transition:transform .22s var(--ease)}
 svg.iso g.bar polygon.top{stroke:rgba(255,255,255,.45);stroke-width:.8}
 svg.iso g.bar.c{cursor:pointer}
 svg.iso g.bar.c:hover{transform:translateY(-7px)}
 svg.iso g.bar.c:hover polygon{filter:brightness(1.12) saturate(1.1)}
-svg.iso text{font:13px var(--sans);fill:var(--ink2);paint-order:stroke;stroke:#fff;stroke-width:4px}
+svg.iso text{font:13px var(--sans);fill:var(--ink2);paint-order:stroke;stroke:#121319;stroke-width:4px}
 svg.iso text.cl{fill:var(--muted);font-size:12.5px}
 svg.iso .labset{transition:opacity .45s}
+svg.iso text.dim{opacity:.38}
+svg.iso text.hi{font-weight:650;fill:var(--ink)}
+svg.iso g.bar.dim{opacity:.16 !important}
+svg.iso g.bar.lift{transform:translateY(-9px)}
+svg.iso g.bar.lift polygon{filter:brightness(1.12) saturate(1.1)}
 .notes{display:flex;flex-wrap:wrap;gap:12px 26px;font-size:14px;margin-top:10px;padding-top:14px;border-top:1px solid var(--line);align-items:flex-start}
 .notes:empty{display:none}
 .note{flex:1 1 220px}
 .note .k{font-size:13px;color:var(--muted)}
 .note .t{color:var(--ink2)}
-.note .t.big{font:500 30px/1.1 var(--display);letter-spacing:-.03em;color:var(--ink)}
+.note .t.big{font:400 32px/1.1 var(--display);letter-spacing:-.01em;color:var(--ink)}
 .keyrow{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13.5px;color:var(--ink2);align-items:center}
 .sw{display:inline-block;width:10px;height:10px;border-radius:50%;vertical-align:0;margin-right:6px}
-.clist{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:6px}
-.clist button{width:100%;text-align:left;border:0;background:var(--red-bg);border-radius:14px;padding:8px 12px;cursor:pointer;font-size:13.5px;color:var(--ink2);
-  transition:transform .18s var(--ease),box-shadow .18s}
-.clist button b{color:var(--red);font-weight:650}
-.clist button:hover{transform:translateX(3px);box-shadow:0 8px 16px -12px rgba(232,67,15,.6)}
 
 /* paper cards */
 .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(186px,1fr));gap:14px}
@@ -571,11 +766,11 @@ svg.hex polygon.c:hover{filter:brightness(1.15);transform:scale(1.18)}
 .badge::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
 .v-Verified{color:var(--blue);background:var(--blue-bg)}
 .v-Contradicted{color:var(--red);background:var(--red-bg)}
-.v-Cannot{color:#6f685c;background:var(--grey-bg)}
-.sev-critical{color:#fff;background:var(--red)}
-.sev-critical::before{background:#fff}
+.v-Cannot{color:var(--muted);background:var(--grey-bg)}
+.sev-critical{color:var(--on);background:var(--red)}
+.sev-critical::before{background:var(--on)}
 .sev-major{color:var(--red);background:var(--red-bg)}
-.sev-minor{color:#6f685c;background:var(--grey-bg)}
+.sev-minor{color:var(--muted);background:var(--grey-bg)}
 .pill{font-size:12.5px;color:var(--muted);background:var(--surf);border:1px solid var(--line2);border-radius:999px;padding:0 9px;white-space:nowrap;display:inline-block;margin:2px 2px 0 0}
 .pill.go{cursor:pointer;transition:color .15s,border-color .15s}.pill.go:hover{color:var(--blue);border-color:var(--blue)}
 
@@ -617,8 +812,8 @@ svg.hex polygon.c:hover{filter:brightness(1.15);transform:scale(1.18)}
   transition:background .18s,color .18s,transform .18s var(--ease),box-shadow .18s}
 .cite::before{content:"";flex:none;width:6px;height:6px;border-radius:50%;background:currentColor;opacity:.75}
 .cite span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.cite:hover{background:var(--blue);color:#fff;transform:translateY(-1px);box-shadow:0 8px 16px -10px rgba(42,85,229,.7)}
-.cite.active{background:var(--red);color:#fff}
+.cite:hover{background:var(--blue);color:var(--on);transform:translateY(-1px);box-shadow:0 8px 16px -10px rgba(169,184,255,.6)}
+.cite.active{background:var(--red);color:var(--on)}
 .nocite{font-size:13px;color:var(--muted);font-style:italic;margin-top:8px}
 /* folded blocks */
 details.fold{margin:14px 0 0;border-radius:18px;background:var(--surf2)}
@@ -660,11 +855,11 @@ table.grid th,table.grid td{border-bottom:1px solid var(--line);padding:8px 10px
 table.grid th{font-size:13px;color:var(--muted);font-weight:600}
 td.num{font-variant-numeric:tabular-nums;white-space:nowrap}
 ol.q{margin:0;padding-left:22px} ol.q li{margin:0 0 12px;color:var(--ink2)}
-.footer{color:var(--muted);font-size:13px;margin:30px 4px 0;line-height:1.6}
+.footer{color:var(--muted);font-size:13px;margin:30px auto 0;max-width:1080px;line-height:1.6}
 .warn{background:var(--red-bg)}
 
 /* evidence */
-aside .head{position:sticky;top:0;background:rgba(255,255,255,.94);backdrop-filter:blur(8px);border-bottom:1px solid var(--line);padding:16px 20px;z-index:2;display:flex;gap:12px;align-items:flex-start}
+aside .head{position:sticky;top:0;background:rgba(19,20,25,.94);backdrop-filter:blur(8px);border-bottom:1px solid var(--line);padding:16px 20px;z-index:2;display:flex;gap:12px;align-items:flex-start}
 aside .head .t{font-weight:650}
 aside .head .s{font-size:13px;color:var(--blue);margin-top:2px;overflow-wrap:anywhere}
 aside .x{margin-left:auto;border:0;background:var(--surf2);border-radius:50%;width:36px;height:36px;cursor:pointer;font-size:18px;line-height:1;flex:none;transition:transform .18s var(--ease),background .15s}
@@ -683,7 +878,7 @@ table.sheet{border-collapse:collapse;font:12.5px var(--mono);width:100%}
 table.sheet td,table.sheet th{border:1px solid var(--line);padding:4px 7px;white-space:nowrap;max-width:220px;overflow:hidden;text-overflow:ellipsis}
 table.sheet th{background:var(--surf2);color:var(--muted);font-weight:500}
 table.sheet tr.hit td{background:var(--red-bg)}
-table.sheet td.hitcell{background:var(--red) !important;color:#fff;font-weight:700}
+table.sheet td.hitcell{background:var(--red) !important;color:var(--on);font-weight:700}
 
 /* tooltip: a dark bubble */
 #tip{position:fixed;z-index:50;pointer-events:none;max-width:340px;background:#141414;border-radius:14px;
@@ -703,13 +898,129 @@ table.sheet td.hitcell{background:var(--red) !important;color:#fff;font-weight:7
   .brand span{display:none}
 }
 @media (prefers-reduced-motion:reduce){*,*::before{transition:none !important;animation:none !important}}
+/* the intro: what the instrument is, in three steps, before the review itself */
+.intro{position:fixed;inset:0;z-index:60;overflow:auto;display:flex;color:var(--ink);background-color:#07070a;background-repeat:no-repeat;
+  background-image:radial-gradient(closest-side,rgba(169,184,255,.17),transparent),radial-gradient(closest-side,rgba(201,182,255,.13),transparent),
+    radial-gradient(closest-side,rgba(255,171,145,.09),transparent),radial-gradient(closest-side,rgba(159,227,200,.08),transparent);
+  background-size:76vmax 76vmax,64vmax 64vmax,60vmax 60vmax,56vmax 56vmax;
+  background-position:right -24vmax top -30vmax,left -26vmax top 10vh,left 40% bottom -34vmax,right -20vmax bottom -26vmax;
+  transition:opacity .55s var(--ease),transform .65s var(--ease),visibility 0s linear .65s}
+.intro.out{opacity:0;transform:translateY(-28px) scale(.99);visibility:hidden;pointer-events:none}
+.intro .iw{margin:auto;width:min(1120px,100%);padding:28px clamp(20px,5vw,64px) 52px}
+.intro .itop{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-bottom:clamp(36px,9vh,104px)}
+.intro .brand{cursor:default}
+.ik{font:600 12px/1.4 var(--sans);letter-spacing:.16em;text-transform:uppercase;color:var(--lilac)}
+.intro h1{font:400 clamp(42px,6.4vw,88px)/1.02 var(--display);letter-spacing:-.012em;margin:18px 0 24px;max-width:15ch}
+.intro h1 span{display:block}
+.intro h1 span + span{font-style:italic;background:linear-gradient(100deg,var(--blue),var(--lilac) 55%,var(--red));-webkit-background-clip:text;background-clip:text;color:transparent;padding-bottom:.08em}
+.il{font-size:clamp(16px,1.3vw,18.5px);line-height:1.62;color:var(--ink2);max-width:64ch;margin:0}
+.isteps{list-style:none;padding:0;margin:clamp(34px,6vh,56px) 0 0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.isteps li{border:1px solid var(--line);border-radius:22px;padding:22px 22px 20px;background:rgba(255,255,255,.025);box-shadow:var(--shc)}
+.isteps b{display:inline-grid;place-items:center;width:34px;height:34px;border-radius:11px;background:var(--c);color:var(--on);font:600 13px var(--mono)}
+.isteps h3{font:500 25px/1.15 var(--display);margin:16px 0 6px}
+.isteps p{margin:0;color:var(--muted);font-size:14px;line-height:1.55}
+.istats{display:flex;flex-wrap:wrap;gap:18px 46px;margin:clamp(30px,5vh,48px) 0 0;padding-top:24px;border-top:1px solid var(--line)}
+.istats:empty{display:none}
+.istats div{display:flex;flex-direction:column}
+.istats b{font:400 clamp(30px,2.6vw,40px)/1 var(--display);font-variant-numeric:tabular-nums lining-nums}
+.istats span{color:var(--muted);font-size:13px;margin-top:8px}
+.iacts{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-top:clamp(30px,5vh,46px)}
+.igo{height:54px;border:0;border-radius:999px;padding:0 28px;font:600 16px var(--sans);display:inline-flex;align-items:center;gap:12px;cursor:pointer;
+  background:linear-gradient(135deg,var(--lilac),var(--blue));color:var(--on);box-shadow:0 18px 34px -18px rgba(169,184,255,.7);transition:transform .25s var(--ease),box-shadow .25s}
+.igo:hover{transform:translateY(-2px);box-shadow:0 22px 40px -18px rgba(169,184,255,.8)}
+.igo.ghost{background:rgba(255,255,255,.04);color:var(--ink);border:1px solid var(--line2);box-shadow:none}
+.igo svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.inote{color:var(--faint);font-size:12.5px;margin-top:26px}
+.intro .rise{animation:iRise .9s var(--ease) backwards;animation-delay:calc(var(--d,0) * 85ms + 60ms)}
+@keyframes iRise{from{opacity:0;transform:translateY(22px)}}
+@media (max-width:820px){.isteps{grid-template-columns:1fr}}
+@media (prefers-reduced-motion:reduce){.intro,.intro .rise{transition:none;animation:none}}
+/* the annotated PDF: the paper's own pages, and beside each the review's notes on the passages it cites */
+.reader{position:fixed;inset:0;z-index:58;background:#07070a;overflow:auto;overscroll-behavior:contain;color:var(--ink);
+  transition:opacity .38s var(--ease),transform .5s var(--ease)}
+.reader.off{opacity:0;transform:translateY(26px)}
+.rhead{position:sticky;top:0;z-index:3;background:rgba(7,7,10,.86);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid var(--line)}
+.rhi{max-width:1280px;margin:0 auto;padding:14px clamp(16px,3vw,32px);display:flex;align-items:center;gap:14px 22px;flex-wrap:wrap}
+.rtt{flex:1 1 260px;min-width:0}
+.rk{font:600 11px var(--sans);letter-spacing:.14em;text-transform:uppercase;color:var(--lilac)}
+.rt{font:500 24px/1.2 var(--display);margin-top:3px}
+.rt .soft{color:var(--muted);font-style:italic;font-size:.8em}
+.rflt{display:flex;gap:6px;flex-wrap:wrap}
+.rflt button{height:32px;border-radius:999px;border:1px solid var(--line2);background:var(--surf2);color:var(--ink2);padding:0 13px;font:500 13px var(--sans);cursor:pointer;
+  display:inline-flex;align-items:center;gap:7px;transition:background-color .2s,color .2s,border-color .2s}
+.rflt button i{width:8px;height:8px;border-radius:3px;background:var(--c)}
+.rflt button em{font-style:normal;color:var(--faint);font-size:12px}
+.rflt button.on{background:var(--ink);color:var(--on);border-color:var(--ink)}
+.rflt button.on em{color:var(--on);opacity:.6}
+.rx{width:40px;height:40px;border-radius:12px;border:1px solid var(--line2);background:var(--surf2);color:var(--ink);cursor:pointer;display:grid;place-items:center}
+.rx svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round}
+.rx:hover{background:var(--surf3)}
+.rbody{max-width:1280px;margin:0 auto;padding:26px clamp(16px,3vw,32px) 80px}
+.rintro{color:var(--muted);font-size:13.5px;margin:0 auto 22px;max-width:1150px}
+.rdoc{display:grid;grid-template-columns:minmax(0,740px) minmax(290px,380px);justify-content:center;gap:30px;align-items:start}
+.rpages{display:flex;flex-direction:column;gap:30px;min-width:0}
+.rdpg{min-width:0}
+.rpage{position:relative;background:#fff;border-radius:6px;overflow:hidden;box-shadow:0 30px 60px -36px rgba(0,0,0,.9),0 0 0 1px rgba(255,255,255,.06)}
+.rpage img{display:block;width:100%;height:100%}
+.rpn{position:absolute;left:10px;bottom:8px;font:600 11px var(--mono);color:#555;background:rgba(255,255,255,.85);border-radius:6px;padding:2px 6px}
+.rhl{position:absolute;background:color-mix(in srgb,var(--c) 42%,transparent);border-radius:2px;mix-blend-mode:multiply;transition:background-color .25s,box-shadow .25s}
+.rpin{position:absolute;left:-2px;transform:translate(-50%,-30%);width:22px;height:22px;border-radius:50%;background:var(--c);color:var(--on);
+  font:700 11px/22px var(--sans);text-align:center;box-shadow:0 4px 10px -4px rgba(0,0,0,.5);transition:transform .25s var(--ease)}
+.rpage .rpin{left:14px}
+.rcol{position:relative}
+.rc{position:absolute;left:0;right:0;top:0;background:var(--surf);border:1px solid var(--line);border-left:3px solid var(--c);border-radius:14px;padding:11px 13px 12px;
+  transition:transform .5s var(--ease),opacity .3s,border-color .25s,background-color .25s}
+.rc .rch{display:flex;align-items:center;gap:8px;font:600 12px var(--sans);color:var(--ink2)}
+.rc .rch b{width:20px;height:20px;flex:none;border-radius:50%;background:var(--c);color:var(--on);font-size:10.5px;display:grid;place-items:center}
+.rc .rct{font:500 14px/1.35 var(--display);color:var(--ink);margin-top:7px}
+.rc p{margin:6px 0 0;font-size:12.8px;line-height:1.5;color:var(--muted)}
+.resl{display:grid;gap:8px}
+.resi{display:grid;grid-template-columns:10px minmax(0,1fr);gap:10px;align-items:start;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--surf)}
+.resi .dot{width:9px;height:9px;border-radius:50%;margin-top:5px;background:var(--grey)}
+.resi .dot.ok{background:var(--mint)} .resi .dot.no{background:var(--butter)} .resi .dot.lock{background:var(--red)}
+.resi b{font-weight:600}
+.resi code{font:11.5px var(--mono);color:var(--ink2)}
+.pill.warnp{background:color-mix(in srgb,var(--butter) 22%,transparent);color:var(--butter)}
+.rc:not(.open) .rq{display:none}
+.rc:not(.open) p{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.rc:not(.open) .rct{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.rc{cursor:pointer}
+.rc .rq{margin-top:8px;font:12px/1.45 var(--display);font-style:italic;color:var(--ink2);border-left:2px solid var(--line2);padding-left:8px}
+.rc.on{background:var(--surf2);border-color:var(--line2);border-left-color:var(--c)}
+.rhl.on{background:color-mix(in srgb,var(--c) 75%,transparent);box-shadow:0 0 0 2px var(--c)}
+.rpin.on{transform:translate(-50%,-30%) scale(1.2)}
+.rbody[data-f="prob"] [data-k]:not([data-k="prob"]),.rbody[data-f="claim"] [data-k]:not([data-k="claim"]),.rbody[data-f="q"] [data-k]:not([data-k="q"]){display:none}
+.rempty{color:var(--faint);font-size:12.5px;padding-top:6px}
+@media (max-width:860px){
+  .rdoc{grid-template-columns:1fr;gap:18px}
+  .rcol{display:grid;gap:10px;order:-1}
+  .rc{position:static;transform:none!important}
+}
+@media (prefers-reduced-motion:reduce){.reader,.rc{transition:none}}
 </style>
 </head>
 <body>
+<div class="intro" id="intro" role="dialog" aria-modal="true" aria-labelledby="iT" hidden>
+  <div class="iw">
+    <div class="itop rise"><div class="brand"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="pvA" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#c9b6ff"/><stop offset=".55" stop-color="#a9b8ff"/><stop offset="1" stop-color="#9fe3c8"/></linearGradient></defs><path d="M16 3.2 27 9.6v12.8L16 28.8 5 22.4V9.6z" fill="url(#pvA)" stroke="url(#pvA)" stroke-width="3" stroke-linejoin="round"/><path d="M12.4 22V10.2h5a4 4 0 0 1 0 8h-5" fill="none" stroke="#111218" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="12.4" cy="22.3" r="2.3" fill="#111218"/><circle cx="21.4" cy="14.2" r="1.1" fill="#111218" opacity=".55"/></svg><span>Provenance</span></div>
+      <div class="lang" role="group" aria-label="Language / Idioma"><button data-lang="es">ES</button><button data-lang="en">EN</button></div></div>
+    <div class="ik rise" style="--d:1" data-t="inK"></div>
+    <h1 id="iT" class="rise" style="--d:2"><span data-t="inT1"></span><span data-t="inT2"></span></h1>
+    <p class="il rise" style="--d:3" data-t="inL"></p>
+    <ol class="isteps">
+      <li class="rise" style="--d:4;--c:var(--blue)"><b>01</b><h3 data-t="in1"></h3><p data-t="in1s"></p></li>
+      <li class="rise" style="--d:5;--c:var(--lilac)"><b>02</b><h3 data-t="in2"></h3><p data-t="in2s"></p></li>
+      <li class="rise" style="--d:6;--c:var(--red)"><b>03</b><h3 data-t="in3"></h3><p data-t="in3s"></p></li>
+    </ol>
+    <div class="istats rise" style="--d:7" id="iStats"></div>
+    <div class="iacts rise" style="--d:8"><button class="igo" data-intro="go"><span data-t="inGo"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button><span id="iMore"></span></div>
+    <div class="inote rise" style="--d:9" data-t="inN"></div>
+  </div>
+</div>
 <div class="app" id="app">
   <main id="main" class="tone-g">
     <header class="bar"><div class="in">
-      <div class="brand"><div class="mark" aria-hidden="true"><i></i><i class="e"></i><i class="o"></i><i class="e"></i><i></i><i class="e"></i><i></i><i class="e"></i><i></i></div><span id="wordmark"></span></div>
+      <div class="brand"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="pvB" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#c9b6ff"/><stop offset=".55" stop-color="#a9b8ff"/><stop offset="1" stop-color="#9fe3c8"/></linearGradient></defs><path d="M16 3.2 27 9.6v12.8L16 28.8 5 22.4V9.6z" fill="url(#pvB)" stroke="url(#pvB)" stroke-width="3" stroke-linejoin="round"/><path d="M12.4 22V10.2h5a4 4 0 0 1 0 8h-5" fill="none" stroke="#111218" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="12.4" cy="22.3" r="2.3" fill="#111218"/><circle cx="21.4" cy="14.2" r="1.1" fill="#111218" opacity=".55"/></svg><span id="wordmark"></span></div>
       <nav id="nav"><div class="ind" id="navind"></div><div id="navlist"></div></nav>
       <div class="tools" id="tools"><div class="lang" role="group" aria-label="Language / Idioma"><button data-lang="es">ES</button><button data-lang="en">EN</button></div></div>
     </div></header>
@@ -717,54 +1028,75 @@ table.sheet td.hitcell{background:var(--red) !important;color:#fff;font-weight:7
       <div>
         <div class="kicker" id="kicker"></div>
         <h1 id="title"></h1>
+        <p class="lede" id="lede"></p>
         <div class="slot" id="alerts"></div>
+      </div>
+      <div class="side">
+        <div class="meter" id="meter"></div>
         <div class="acts" id="acts">
+          <button class="pbtn" id="readbtn" data-read="1" hidden><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M9 12h6M9 16h4"/><path d="M20.5 11.5v6" stroke="var(--red)"/></svg><span data-t="rdBtn"></span></button>
           <button class="pbtn sq" data-step="-1" id="prev">&larr;</button>
           <button class="pbtn dark" data-step="1" id="next"><span id="nextname"></span><span aria-hidden="true">&rarr;</span></button>
         </div>
       </div>
-      <div class="rec"><div class="glass">
-        <div class="cap"><span data-t="rec"></span><span id="pos"></span></div>
-        <div id="dec"></div>
-        <div id="decsub"></div>
-        <div id="decdef"></div>
-      </div></div>
     </section></div>
-    <div class="wrap in">
-      <div class="dash3">
-        <div class="colL"><div class="slot" id="sideL"></div></div>
-        <div class="colC">
-          <div class="notice"><span class="spark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3.5 18.5 10l-6 1.6-2.3 6.4z"/><path d="m13 13 5 5"/></svg></span><span><b data-t="tipT"></b><span data-t="tipHint"></span></span></div>
-          <section class="cardx" id="stage">
-            <div class="ph"><div><h2 id="stageT"></h2><div class="sub" id="stageS"></div></div></div>
-            <div class="chart" id="chart"><div class="chartmsg" id="chartmsg"></div></div>
-            <div class="lbar" aria-hidden="true"><i class="sv"></i><i class="sx"></i><i class="sc"></i></div>
-            <div class="lstats" id="ropanel">
-              <span style="--c:var(--blue)"><b id="nV">0</b><span data-t="lV"></span></span>
-              <span style="--c:var(--red)"><b id="nX">0</b><span data-t="lX"></span></span>
-              <span style="--c:var(--grey)"><b id="nC">0</b><span data-t="lC"></span></span>
-            </div>
-            <div class="notes slot" id="notes"></div>
-          </section>
-        </div>
-        <div class="colR">
-          <section class="cardx"><div class="ph"><div><h2 data-t="roT"></h2><div class="sub" data-t="roS"></div></div></div>
-            <div class="hlbox"><span class="spark">✦</span><p class="lede" id="lede"></p></div>
-            <div class="ros" id="ros"></div></section>
-          <div class="slot" id="sideR"></div>
-        </div>
-        <div class="slot" id="sideB"></div>
+    <div class="wrap in" id="wrap">
+      <div class="panal in0" id="panal">
+        <section class="hx" id="hxV">
+          <div class="hk"><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M7.5 20h9M5 8h14M5 8l-2.5 6a2.8 2.8 0 0 0 5 0zM19 8l-2.5 6a2.8 2.8 0 0 0 5 0z"/></svg></i><span data-t="rec"></span><span class="hkr" id="pos"></span></div>
+          <div id="dec"></div><div id="decsub"></div><div id="decdef"></div>
+        </section>
+        <section class="hx" id="hxX" style="--a:var(--red)">
+          <div class="hk"><i><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="m9.2 9.2 5.6 5.6M14.8 9.2l-5.6 5.6"/></svg></i><span data-t="lX"></span><button class="hop" data-open="X" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>
+          <div class="hb slot" id="hbX"></div>
+          <div class="hd"><div class="hdi slot" id="hdX"></div></div>
+          <div class="hf"><div><span class="fig" id="fX"></span><div class="rs" id="sX"></div></div></div>
+        </section>
+        <section class="hx" id="hxR" style="--a:#b8b4c9">
+          <div class="hk"><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4M10 12h5M10 16h5"/></svg></i><span data-t="hSum"></span><span class="hkr" id="tR"></span><button class="hop" data-open="R" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>
+          <div class="hb slot" id="hbR"></div>
+          <div class="hd"><div class="hdi slot" id="hdR"></div></div>
+        </section>
+        <section class="cardx" id="stage">
+          <div class="ph"><div><h2 id="stageT"></h2><div class="sub" id="stageS"></div></div>
+            <div class="seg" id="mapseg" role="group"><button data-map="claims" data-t="mapC"></button><button data-map="evidence" data-t="mapE"></button></div></div>
+          <div class="chart" id="chart"><div class="chartmsg" id="chartmsg"></div></div>
+          <div class="lbar" aria-hidden="true"><i class="sv"></i><i class="sx"></i><i class="sc"></i></div>
+          <div class="lstats" id="ropanel">
+            <span style="--c:var(--blue)"><b id="nV">0</b><span data-t="lV"></span></span>
+            <span style="--c:var(--red)"><b id="nX">0</b><span data-t="lX"></span></span>
+            <span style="--c:var(--grey)"><b id="nC">0</b><span data-t="lC"></span></span>
+            <span class="hint" id="hint"><span class="spark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3.5 18.5 10l-6 1.6-2.3 6.4z"/><path d="m13 13 5 5"/></svg></span><span data-t="tipT"></span></span>
+          </div>
+          <div class="notes slot" id="notes"></div>
+        </section>
+        <section class="hx" id="hxQ" style="--a:var(--blue)">
+          <div class="hk"><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 7h4v4c0 3-1.3 5-4 6M14 7h4v4c0 3-1.3 5-4 6"/></svg></i><span id="rol-q"></span></div>
+          <div class="hb slot" id="hbQ"></div>
+          <div class="hf"><div><span class="fig" id="ro-q"></span><div class="rs" id="rs-q"></div></div><span class="ring" id="rg-q"></span></div>
+        </section>
+        <section class="hx" id="hxP" style="--a:#9fe3c8">
+          <div class="hk"><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.4-5.7M20 4v5h-5"/><path d="m8.5 12 2.4 2.4 4.6-4.8"/></svg></i><span id="rol-p"></span><button class="hop" data-open="P" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>
+          <div class="hb slot" id="hbP"></div>
+          <div class="hd"><div class="hdi slot" id="hdP"></div></div>
+          <div class="hf"><div><span class="fig" id="ro-p"></span><div class="rs" id="rs-p"></div></div><span class="ring" id="rg-p"></span></div>
+        </section>
+        <section class="hx" id="hxK" style="--a:#c9b6ff">
+          <div class="hk"><i><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M9.6 9.7a2.5 2.5 0 1 1 3.6 2.2c-.8.5-1.2 1-1.2 1.9M12 16.7v.1"/></svg></i><span id="lK"></span><span class="hkr" id="gK"></span></div>
+          <div class="hf"><div><span class="fig" id="fK"></span><div class="rs" id="sK"></div></div></div>
+          <div class="hb slot" id="hbK"></div>
+        </section>
       </div>
+      <div id="ptabs" role="tablist"><i id="pind"></i><span id="ptl"></span></div>
+      <div class="slot" id="sideB"></div>
       <div class="slot" id="body">
         <div id="bodySum" hidden></div>
         <div id="bodyPaper" hidden>
-          <div class="lower">
-            <section class="sec"><h2><span class="ix">01</span><span data-t="hGaps"></span><span class="cnt" id="cntGaps"></span></h2>
-              <div class="sub" data-t="sGaps"></div><div class="slot" data-slot="probs"></div></section>
-            <section class="sec"><h2><span class="ix">02</span><span data-t="hClaims"></span><span class="cnt" id="cntClaims"></span></h2>
-              <div class="sub" data-t="sClaims"></div><div class="slot" data-slot="claims"></div></section>
-          </div>
-          <section class="sec"><h2><span class="ix">03</span><span data-t="hData"></span><span class="cnt" id="cntData"></span></h2>
+          <section class="sec" data-pane="g"><h2><span data-t="hGaps"></span><span class="cnt" id="cntGaps"></span></h2>
+            <div class="sub" data-t="sGaps"></div><div class="slot" data-slot="probs"></div></section>
+          <section class="sec" data-pane="c"><h2><span data-t="hClaims"></span><span class="cnt" id="cntClaims"></span></h2>
+            <div class="sub" data-t="sClaims"></div><div class="slot" data-slot="claims"></div></section>
+          <section class="sec" id="secData" data-pane="d"><h2><span data-t="hData"></span><span class="cnt" id="cntData"></span></h2>
             <div class="sub" data-t="sData"></div><div class="slot" data-slot="data"></div></section>
           <div class="slot" data-slot="foot"></div>
         </div>
@@ -772,6 +1104,14 @@ table.sheet td.hitcell{background:var(--red) !important;color:#fff;font-weight:7
     </div>
   </main>
   <aside id="aside"></aside>
+</div>
+<div class="reader" id="reader" role="dialog" aria-modal="true" aria-labelledby="rdT" hidden>
+  <div class="rhead"><div class="rhi">
+    <div class="rtt"><div class="rk" id="rdK"></div><div class="rt" id="rdT"></div></div>
+    <div class="rflt" id="rdF" role="group"></div>
+    <button class="rx" data-rd="close" id="rdX"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+  </div></div>
+  <div class="rbody" id="rdB"></div>
 </div>
 <div id="tip"></div>
 <script>
@@ -784,7 +1124,26 @@ const CITES = [];  // append-only: index -> citation object, so markup built ear
 const pl = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const I18N = {
   es: {
-    brand: "Revisión trazable", doc: n => `Dossiers de revisión · ${n}`,
+    resT: "Recursos que cita el artículo", resMiss: n => `${n} sin encontrar en la carpeta`,
+    resS: "Datos, código y materiales que el propio artículo nombra (números de acceso, repositorios, suplementos), encontrados por código en su texto, y si la carpeta los tiene. Los que faltan y son públicos se pueden descargar con --fetch-cited (regla 5(a)(ii)).",
+    RST: {"in folder": "En la carpeta", "fetched": "Descargado del archivo público que cita el artículo", "not found by name": "Ningún archivo de la carpeta lleva su nombre", "not supplied": "No aportado"},
+    RKIND: {"On request": "A petición", "Supplementary": "Suplementos"}, resReq: "datos o código a petición de los autores", resSup: n => `${n} menciones en el texto`,
+    RACC: {public: "público", controlled: "acceso controlado", registration: "requiere cuenta", "on request": "a petición", publisher: "editorial"},
+    stGrid: "Mapa de afirmaciones", ssGrid: "Una fila por afirmación; columnas: de dónde salen sus citas y sus problemas. Altura: cuántas. Color: su etiqueta.",
+    GCOL: {paper: "Texto", supp: "Supl.", data: "Datos", repro: "Repro.", prob: "Problemas"},
+    tipGrid: (id, k, l, v) => `${id} · ${k} · ${l} · ${pl(v, "cita", "citas")}`, tipGridP: (id, v) => `${id} · ${pl(v, "problema documentado", "problemas documentados")}`,
+    rdBtn: "PDF anotado", rdK: s => `PDF anotado · ${s}`, rdN: (k, n) => `${pl(k, "nota", "notas")} en ${pl(n, "página", "páginas")}`,
+    rdNone: "Ninguna cita de la revisión cae en este PDF.", rdF: {all: "Todo", prob: "Problemas", claim: "Afirmaciones", q: "Preguntas"}, rdQ1: "Pregunta para los autores",
+    rdIntro: "Cada nota está a la altura del pasaje que cita, resaltado en la página con su color. Pasa el cursor por una nota para ver su pasaje; haz clic en ella para leerla entera, o en un número de la página para ir a su nota. Esc cierra.",
+    inK: "Revisión de artículos científicos · AI Robotix Hackathon",
+    inT1: "Cada afirmación,", inT2: "hasta su fuente.",
+    inL: "Provenance lee cada artículo junto con sus datos y su código, vuelve a correr los análisis y califica cada afirmación principal como Verificada, Contradicha o No evaluable. Cada hallazgo lleva una cita literal que se puede comprobar: las que no aparecen en la fuente se descartan.",
+    in1: "Lee", in1s: "El PDF, los suplementos, las tablas y el código de cada artículo. Nada fuera de la colección entregada.",
+    in2: "Reproduce", in2s: "Escribe y corre Python sobre los datos entregados, en un entorno aislado y sin acceso a la red.",
+    in3: "Verifica", in3s: "Busca cada cita palabra por palabra en su fuente, y un segundo revisor confirma cada problema.",
+    inGo: "Ver la revisión", inN: "Todo en este equipo: la página funciona sin conexión y no envía datos a ningún lado.",
+    inSP: "artículos revisados", inSC: "afirmaciones evaluadas", inSQ: "citas verificadas al pie de la letra", inST: "costo de la corrida", inBack: "Introducción",
+    brand: "Provenance", doc: n => `Provenance · ${n}`,
     hint: `<kbd>←</kbd> <kbd>→</kbd> cambiar de artículo · clic en un bloque o una cita para ver su fuente`,
     rec: "Recomendación", coll: "Colección", papers: "Artículos", prev: "Anterior", nextA: "Siguiente",
     navColl: n => `${pl(n, "artículo", "artículos")} · mapa de afirmaciones`,
@@ -814,7 +1173,7 @@ const I18N = {
     rsC: c => c ? "Estimado según los tokens usados" : `<span class="up">Gratis</span> · modelo local`,
     rsNone: "Sin datos de esta ejecución", pcX: "afirmaciones contradichas",
     tipHint: "Haz clic en un bloque o en una cita: se abre la página del PDF con el pasaje resaltado.",
-    roT: "La revisión en cifras", roS: "Qué se comprobó y cuánto costó.", colTabs: ["Artículos", "Panorama"],
+    colTabs: ["Artículos", "Panorama"],
     pcRow: (x, tt, q) => `${x} de ${tt} contradichas · ${q} citas`, collSub: (n, q) => `${pl(n, "artículo", "artículos")} · ${q} citas verificadas`,
     noOverview: "No hay resumen de la colección en esta ejecución.",
     heatT: "Problemas por categoría", heatS: "Problemas documentados en cada artículo. Color: el más grave.",
@@ -877,10 +1236,38 @@ const I18N = {
     tipT: "Todo es trazable", more: "Leer más", less: "Leer menos", studyF: "Diseño, muestra y fuentes de datos", assess: "Evaluación",
     qS: "Lo que el revisor pide aclarar, cada pregunta con la página que la motiva.",
     jT: "Recorrido de la revisión", jS: n => n === 1 ? "El artículo se revisa y después se escribe el resumen." : `Los ${n} artículos se revisan en paralelo; al final se escribe el resumen de la colección.`,
+    hxK: "Preguntas", hxKc: "Hallazgos", hxKs: "preguntas para los autores", hxKsC: "hallazgos entre artículos",
+    hxKgo: n => `Ver las ${n}`, hxKgoC: "Ver los hallazgos", hxXs: m => `contradichas · ${pl(m, "problema grave", "problemas graves")}`,
+    hxMore: n => `y ${n} más en el mapa`, hxMoreP: n => `y ${n} más en Datos y código`, hxNoX: "Ninguna afirmación contradicha.",
+    hxAll: "Todas sus afirmaciones", hxNoT: "Todavía no hay afirmaciones evaluadas.", hxNoQ: "Todavía no hay citas verificadas.",
+    hxNoP: "No había números que reproducir con los archivos entregados.", nArt: n => pl(n, "artículo", "artículos"),
+    ptC: ["Hallazgos", "Problemas", "Fuentes", "Recorrido"], ptP: ["Recomendación", "Preguntas", "Problemas", "Afirmaciones", "Datos y código"],
+    dOpen: "Ver el detalle", dShut: "Ocultar el detalle", ovT: "Panorama del editor", hxRest: "Las demás contradichas", hxEach: "Cada reproducción",
+    repVsT: (a, b) => `reportado ${a} · reproducido ${b}`, mapC: "Afirmaciones", mapE: "Evidencia",
+    ssRow: s => `Resaltada la fila de ${s}. Altura: citas que sostienen cada afirmación. Color: su etiqueta.`,
     jP: "Artículos", jC: "Afirmaciones", jQ: "Citas verificadas", jSum: "Resumen de la colección", jNone: "Esta ejecución no guardó tiempos."
   },
   en: {
-    brand: "TRACEABLE REVIEW", doc: n => `Review dossiers · ${n}`,
+    resT: "Resources the paper cites", resMiss: n => `${n} not found in the folder`,
+    resS: "Data, code and materials the paper itself names (accession numbers, repositories, supplements), found by code in its text, and whether the folder holds them. Public ones that are missing can be downloaded with --fetch-cited (rule 5(a)(ii)).",
+    RST: {"in folder": "In the folder", "fetched": "Downloaded from the public archive the paper cites", "not found by name": "No file in the folder carries its name", "not supplied": "Not supplied"},
+    RKIND: {}, resReq: "data or code on request from the authors", resSup: n => `${n} mention(s) in the text`,
+    RACC: {public: "public", controlled: "controlled access", registration: "account required", "on request": "on request", publisher: "publisher"},
+    stGrid: "Claim map", ssGrid: "One row per claim; columns: where its quotes come from, and its problems. Height: how many. Colour: its label.",
+    GCOL: {paper: "Text", supp: "Supp.", data: "Data", repro: "Re-run", prob: "Problems"},
+    tipGrid: (id, k, l, v) => `${id} · ${k} · ${l} · ${pl(v, "quote", "quotes")}`, tipGridP: (id, v) => `${id} · ${pl(v, "documented problem", "documented problems")}`,
+    rdBtn: "Annotated PDF", rdK: s => `Annotated PDF · ${s}`, rdN: (k, n) => `${pl(k, "note", "notes")} on ${pl(n, "page", "pages")}`,
+    rdNone: "No citation of the review falls in this PDF.", rdF: {all: "All", prob: "Problems", claim: "Claims", q: "Questions"}, rdQ1: "Question for the authors",
+    rdIntro: "Each note sits at the height of the passage it cites, highlighted on the page in its colour. Point at a note to see its passage; click it to read it whole, or click a number on the page to go to its note. Esc closes.",
+    inK: "Scientific paper review · AI Robotix Hackathon",
+    inT1: "Every claim,", inT2: "traced to its source.",
+    inL: "Provenance reads each paper together with its data and code, re-runs the analyses and labels every main claim Verified, Contradicted or Cannot be assessed. Every finding carries a verbatim, checkable citation: quotes that cannot be found in the source are dropped.",
+    in1: "Read", in1s: "The PDF, supplements, tables and code of each paper. Nothing outside the supplied collection.",
+    in2: "Reproduce", in2s: "Writes and runs Python on the supplied data, in an isolated sandbox with no network access.",
+    in3: "Verify", in3s: "Finds every quote word for word in its source, and a second referee confirms each problem.",
+    inGo: "Open the review", inN: "Everything stays on this computer: the page works offline and sends no data anywhere.",
+    inSP: "papers reviewed", inSC: "claims assessed", inSQ: "citations verified word for word", inST: "run cost", inBack: "Introduction",
+    brand: "Provenance", doc: n => `Provenance · ${n}`,
     hint: `<kbd>←</kbd> <kbd>→</kbd> switch paper · click a block or a citation to open its source`,
     rec: "Recommendation", coll: "Collection", papers: "Papers", prev: "Previous", nextA: "Next",
     navColl: n => `${pl(n, "paper", "papers")} · claim landscape`,
@@ -910,7 +1297,7 @@ const I18N = {
     rsC: c => c ? "Estimated from the tokens used" : `<span class="up">Free</span> · local model`,
     rsNone: "No data for this run", pcX: "claims contradicted",
     tipHint: "Click a block or a quote: the PDF page opens with the passage highlighted.",
-    roT: "The review in figures", roS: "What was checked and what it cost.", colTabs: ["Papers", "Overview"],
+    colTabs: ["Papers", "Overview"],
     pcRow: (x, tt, q) => `${x} of ${tt} contradicted · ${q} quotes`, collSub: (n, q) => `${pl(n, "paper", "papers")} · ${q} verified quotes`,
     noOverview: "This run has no collection summary.",
     heatT: "Problems by category", heatS: "Documented problems in each paper. Colour: the most severe.",
@@ -973,6 +1360,15 @@ const I18N = {
     tipT: "Everything is traceable", more: "Read more", less: "Show less", studyF: "Design, sample and data sources", assess: "Assessment",
     qS: "What the referee asks the authors to clarify, each with the page behind it.",
     jT: "How the review ran", jS: n => n === 1 ? "The paper is reviewed, then the summary is written." : `The ${n} papers are reviewed in parallel; the collection summary is written last.`,
+    hxK: "Questions", hxKc: "Findings", hxKs: "questions for the authors", hxKsC: "findings across papers",
+    hxKgo: n => `See all ${n}`, hxKgoC: "See the findings", hxXs: m => `contradicted · ${pl(m, "major problem", "major problems")}`,
+    hxMore: n => `and ${n} more on the map`, hxMoreP: n => `and ${n} more under Data and code`, hxNoX: "No claim contradicted.",
+    hxAll: "All its claims", hxNoT: "No claims assessed yet.", hxNoQ: "No verified quotes yet.",
+    hxNoP: "There were no numbers to reproduce from the files supplied.", nArt: n => pl(n, "paper", "papers"),
+    ptC: ["Findings", "Problems", "Sources", "Run"], ptP: ["Recommendation", "Questions", "Problems", "Claims", "Data and code"],
+    dOpen: "Show the detail", dShut: "Hide the detail", ovT: "Editor's overview", hxRest: "The other contradicted claims", hxEach: "Each reproduction",
+    repVsT: (a, b) => `reported ${a} · reproduced ${b}`, mapC: "Claims", mapE: "Evidence",
+    ssRow: s => `${s}'s row is lit. Height: quotes behind each claim. Colour: its label.`,
     jP: "Papers", jC: "Claims", jQ: "Verified quotes", jSum: "Collection summary", jNone: "This run kept no timings."
   }
 };
@@ -1006,7 +1402,7 @@ function fillLabels(data){
   return data;
 }
 fillLabels(D);
-const LCOL = {"Verified": "#2a55e5", "Contradicted": "#f0471a", "Cannot be assessed": "#c8c0b1"};
+const LCOL = {"Verified": "#a9b8ff", "Contradicted": "#ff9e80", "Cannot be assessed": "#6f6b7d"};
 const lcol = l => LCOL[l] || LCOL["Cannot be assessed"];
 const vclass = v => "v-" + String(v || "").split(" ")[0];
 const decT = d => d && d !== "-" ? tm("DEC", d) : "-";
@@ -1037,34 +1433,72 @@ function sv(tag, attrs, parent){ const e = document.createElementNS(NS, tag); fo
 const rgb = hex => { const n = parseInt(String(hex).slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; };
 const shade = (c, f) => `rgb(${c.map(x => Math.round(f < 0 ? x * (1 + f) : x + (255 - x) * f)).join(",")})`;
 const mix = (hex, f) => shade(rgb(hex), f);
+const dim = hex => { const a = rgb(hex), b = rgb(FLOOR_HEX); return "#" + a.map((x, i) => Math.round(b[i] + (x - b[i]) * .32).toString(16).padStart(2, "0")).join(""); };
+const FLOOR_HEX = "#1c1d25";
+const tint = (hex, f) => "#" + rgb(hex).map(x => Math.round(x + (255 - x) * f).toString(16).padStart(2, "0")).join("");
 const pts = a => a.map(p => p[0].toFixed(1) + "," + p[1].toFixed(1)).join(" ");
 
+// Switching paper moves the way you go: SWDIR is +1 going forward, -1 going back, 0 for a plain refresh (language, a live run).
+// The old content stays a moment as a copy over the new and leaves the other way while the new one slides in: the two cross.
+let SWDIR = 0;
+// every place is measured in one read before anything is written, so making the copies never forces the page to lay out again
+const GHOSTABLE = "#kicker,#title,#lede,#dec,#decsub,#decdef,#stageT,#stageS,#notes,#alerts,#panal .slot,#sX,#sK,#gK,#tR,#lK,[id^='rs-']";
+function premeasure(){
+  if (!SWDIR || REDUCED) return;
+  for (const el of document.querySelectorAll(GHOSTABLE)) el._geo = [el.offsetLeft, el.offsetTop, el.offsetWidth, el.offsetHeight];
+}
+function ghost(el){
+  const m = el._geo; el._geo = null;
+  if (!SWDIR || REDUCED || !m || !el.firstChild || !m[2] || m[3] > 380) return;
+  if (el._ghost){ el._ghost.remove(); el._ghost = null; }
+  const g = el.cloneNode(true);
+  g.setAttribute("aria-hidden", "true"); g.classList.add("ghost"); g.querySelectorAll("[id]").forEach(x => x.removeAttribute("id"));
+  Object.assign(g.style, {position: "absolute", left: m[0] + "px", top: m[1] + "px", width: m[2] + "px", margin: 0, pointerEvents: "none"});
+  el.after(g); el._ghost = g;
+  g.animate([{opacity: 1, transform: "none"}, {opacity: 0, transform: `translateX(${-SWDIR * 22}px)`}], {duration: 260, easing: "cubic-bezier(.4,0,1,1)", fill: "forwards"})
+    .onfinish = () => { g.remove(); if (el._ghost === g) el._ghost = null; };
+}
+const enterKF = () => SWDIR ? [{opacity: 0, transform: `translateX(${SWDIR * 26}px)`}, {opacity: 1, transform: "none"}]
+                            : [{opacity: 0, transform: "translateY(8px)"}, {opacity: 1, transform: "none"}];
 // a text block whose content is replaced in place: it fades and settles (opacity and transform only: no blur, no layout)
 function swapText(el, html, delay = 0){
-  if (el._h === html) return; el._h = html; el.innerHTML = html;
-  if (REDUCED) return;
+  if (el._h === html) return;
+  const live = !REDUCED && (el._geo ? el._geo[2] > 0 : el.offsetParent !== null);  // a measured place needs no new read
+  if (live) ghost(el);
+  el._h = html; el.innerHTML = html;
+  if (!live) return;
   if (el._sw) el._sw.cancel();
-  el._sw = el.animate([{opacity: 0, transform: "translateY(6px)"}, {opacity: 1, transform: "none"}],
-                      {duration: 380, delay, easing: EASE_CSS, fill: "backwards"});
+  el._sw = el.animate(enterKF(), {duration: SWDIR ? 480 : 380, delay: delay + (SWDIR ? 90 : 0), easing: EASE_CSS, fill: "backwards"});
 }
-// sections of the mold: new content is poured in and each section stretches or shrinks to it.
-// All sections are measured together (read all, write all, read all) so a switch costs two layouts, not two per section.
+// the title: the old one slides away and the new one rises word by word, each out of its own mask
+function revealTitle(el, html){
+  if (el._h === html) return;
+  const live = !REDUCED && (el._geo ? el._geo[2] > 0 : el.offsetParent !== null);  // a measured place needs no new read
+  if (live) ghost(el);
+  el._h = html; el.innerHTML = html;
+  if (!live) return;
+  const walk = n => { for (const c of [...n.childNodes]){
+    if (c.nodeType === 3){ const f = document.createDocumentFragment();
+      for (const w of c.textContent.split(/(\s+)/)){ if (!w) continue;
+        if (/^\s+$/.test(w)){ f.append(w); continue; }
+        const o = document.createElement("span"), i = document.createElement("span"); o.className = "wm"; i.textContent = w; o.append(i); f.append(o); }
+      c.replaceWith(f); }
+    else if (c.nodeType === 1) walk(c); } };
+  walk(el);
+  el.querySelectorAll(".wm > span").forEach((w, i) => w.animate([{transform: "translateY(108%)", opacity: 0}, {transform: "none", opacity: 1}],
+    {duration: 640, delay: (SWDIR ? 110 : 40) + i * 36, easing: EASE_CSS, fill: "backwards"}));
+}
+// sections of the mold: new content is poured in and fades up. Nothing animates a height: a height animation lays out and
+// repaints the whole page on every frame, so the section takes its new size at once and what sits below glides (flipPlay).
+// Only opacity and transform move, which the compositor does without touching layout.
 function fillAll(list){
   list = list.filter(([el, html]) => el && el._h !== html);
-  const live = list.map(([el]) => !REDUCED && el.offsetParent !== null);
-  const h0 = list.map(([el], i) => live[i] ? el.getBoundingClientRect().height : 0);
-  // cancel only the animations this code started: getAnimations() would force a style pass per section
-  for (const [el, html] of list){ (el._anims || []).forEach(a => a.cancel()); el._anims = []; el._h = html; el.innerHTML = html; }
-  const h1 = list.map(([el], i) => live[i] ? el.getBoundingClientRect().height : 0);
-  list.forEach(([el, , delay = 0], i) => {
-    if (!live[i]) return;
-    if (Math.abs(h1[i] - h0[i]) > 1){
-      el.style.overflow = "hidden";
-      const a = el.animate([{height: h0[i] + "px"}, {height: h1[i] + "px"}], {duration: Math.min(820, 380 + Math.abs(h1[i] - h0[i]) * .15), easing: EASE_CSS});
-      a.onfinish = a.oncancel = () => { el.style.overflow = ""; };
-      el._anims.push(a);
-    }
-    el._anims.push(el.animate([{opacity: 0, transform: "translateY(8px)"}, {opacity: 1, transform: "none"}], {duration: 400, delay, easing: EASE_CSS, fill: "backwards"}));
+  const live = list.map(([el]) => !REDUCED && (el._geo ? el._geo[2] > 0 : el.offsetParent !== null));
+  list.forEach(([el, html, delay = 0], i) => {
+    (el._anims || []).forEach(a => a.cancel()); el._anims = [];
+    if (live[i]) ghost(el);
+    el._h = html; el.innerHTML = html;
+    if (live[i]) el._anims.push(el.animate(enterKF(), {duration: SWDIR ? 500 : 320, delay: delay + (SWDIR ? 90 : 0), easing: EASE_CSS, fill: "backwards"}));
   });
 }
 // FLIP: sections below a change glide to their new place instead of jumping; a newer switch replaces a running glide
@@ -1077,8 +1511,8 @@ function flipPlay(first){
 function tnum(el, to){
   const from = +(el.dataset.n || 0); el.dataset.n = to; cancelAnimationFrame(el._raf);
   if (REDUCED || from === to){ el.textContent = to; return; }
-  const t0 = performance.now(), step = now => { const p = Math.min(1, (now - t0) / 700);
-    el.textContent = Math.round(from + (to - from) * OUT(p)); if (p < 1) el._raf = requestAnimationFrame(step); };
+  const t0 = performance.now(), step = now => { const p = Math.min(1, (now - t0) / 500);
+    const v = String(Math.round(from + (to - from) * OUT(p))); if (el.textContent !== v) el.textContent = v; if (p < 1) el._raf = requestAnimationFrame(step); };
   el._raf = requestAnimationFrame(step);
 }
 function toggleFold(dt){
@@ -1095,6 +1529,7 @@ function toggleFold(dt){
 
 // ---- figures: big numbers whose secondary part (decimals, "/ total", units) is set lighter
 function figHTML(str){
+  if (/^(\d+m )?\d+s$/.test(str)) return str.replace(/(\d+)([ms])/g, (_, n, u) => `${n}<span class="lt">${u}</span>`);
   const m = /^(\$?-?[\d,]+)(.*)$/.exec(str);
   return m ? esc(m[1]) + (m[2] ? `<span class="lt">${esc(m[2].replace(/^\//, " / "))}</span>` : "") : esc(str);
 }
@@ -1117,7 +1552,7 @@ function roll(el, to, fmt){
   const from = el._num && el._num.length === to.length ? el._num : to.map(() => 0);
   el._num = to;
   if (REDUCED || from.every((v, i) => v === to[i])){ setFig(el, fmt(to)); return; }
-  const t0 = performance.now(), step = now => { const p = Math.min(1, (now - t0) / 900), e = OUT(p);
+  const t0 = performance.now(), step = now => { const p = Math.min(1, (now - t0) / 600), e = OUT(p);
     setFig(el, fmt(p < 1 ? from.map((v, i) => v + (to[i] - v) * e) : to));
     if (p < 1) el._raf = requestAnimationFrame(step); };
   el._raf = requestAnimationFrame(step);
@@ -1162,7 +1597,7 @@ function allCites(o, out){
 }
 const uniq = cs => { const s = new Set(), out = []; for (const c of cs){ const k = key(c); if (c.source && !s.has(k)){ s.add(k); out.push(c); } } return out; };
 const TABLE_EXT = /\.(csv|tsv|xlsx|xls|xlsm|ods|dta|sav|parquet|feather|rda|rdata|rds)$/i;
-const KINDS = [["paper", "#2a55e5"], ["supp", "#8fa9f6"], ["data", "#14318f"], ["repro", "#f0a23a"], ["other", "#a99f8e"]];
+const KINDS = [["paper", "#a9b8ff"], ["supp", "#d6ddff"], ["data", "#7d8ff0"], ["repro", "#f6dc9a"], ["other", "#8d8899"]];
 const KCOL = Object.fromEntries(KINDS);
 function paperCites(d){
   const cs = uniq(allCites({claims: d.claims, review: d.review, automated_checks: (d.automated_checks || []).map(a => a.citation)}, []));
@@ -1199,7 +1634,7 @@ function flaggedKeys(d){
 
 // ---- isometric blocks (GitHub-style skyline); rows run down-left, columns down-right.
 // One chart for the whole page: a new data set does not redraw it, every block grows, shrinks, recolours or moves to its new place.
-const FLOOR = "#eceef3";
+const FLOOR = "#1c1d25";
 class Iso {
   constructor(host){
     this.host = host; this.W = Math.floor(host.clientWidth) || 800;
@@ -1209,7 +1644,7 @@ class Iso {
     this.gBars = sv("g", {}, this.svg);
     this.gLab = sv("g", {}, this.svg);
     this.cells = new Map(); this.lab = null; this.sig = null; this.raf = 0;
-    this.L = {cols: 1, rows: 1, maxTw: 64, maxH: 180, top: 0}; this.Lf = this.L; this.Lt = this.L;
+    this.L = {cols: 1, rows: 1, maxTw: 64, maxH: 180, top: 0, labelW: 120}; this.Lf = this.L; this.Lt = this.L;
     this.tick = this.tick.bind(this);
     new ResizeObserver(() => { const W = Math.floor(host.clientWidth); if (W && W !== this.W){ this.W = W; if (!this.raf) this.draw(); } }).observe(host);
   }
@@ -1236,6 +1671,7 @@ class Iso {
     [...this.cells.values()].sort((a, b) => (a.t.c + a.t.r) - (b.t.c + b.t.r) || a.t.r - b.t.r).forEach(s => this.gBars.appendChild(s.g));
     this.Lf = this.L;
     this.Lt = {cols: Math.max(1, spec.cols || 0), rows: Math.max(1, (spec.rows || []).length), maxTw: spec.maxTw || 64, maxH: spec.maxH || 180,
+               labelW: spec.labelW || Math.min(170, Math.max(80, this.W * .17)),
                top: Math.max(0, ...cells.map(c => c.v ? Math.max(.035, c.v / maxV) : 0))};
     this.svg.setAttribute("aria-label", spec.aria || "");
     const sig = JSON.stringify([spec.rows, spec.colLabels]);
@@ -1248,7 +1684,8 @@ class Iso {
       this.lab = {g, rowsT, colsT};
       setTimeout(() => { g.style.opacity = 1; }, REDUCED ? 0 : 240);
     }
-    this.t0 = performance.now(); this.dur = REDUCED ? 0 : 820; this.spread = REDUCED ? 0 : 300;
+    for (const {e, r} of this.lab ? this.lab.rowsT : []){ e.classList.toggle("dim", spec.hiRow != null && r !== spec.hiRow); e.classList.toggle("hi", r === spec.hiRow); }
+    this.t0 = performance.now(); this.dur = REDUCED ? 0 : 600; this.spread = REDUCED ? 0 : 200;
     if (!this.raf) this.raf = requestAnimationFrame(this.tick);
   }
   tick(now){
@@ -1269,9 +1706,12 @@ class Iso {
       for (const [k, s] of this.cells) if (s.gone){ s.tile.remove(); s.sh.remove(); s.g.remove(); this.cells.delete(k); }
     }
   }
+  // most blocks stand still in a morph: an attribute is written only when its value changed, so the browser redraws only what moved
+  static put(e, k, v){ const c = e._w || (e._w = {}); if (c[k] !== v){ c[k] = v; e.setAttribute(k, v); } }
+  static op(e, v){ v = Math.round(v * 100) / 100; if (e._o !== v){ e._o = v; e.style.opacity = v; } }
   draw(){
     const L = this.L, W = this.W, pad = 12, rows = L.rows, cols = L.cols;
-    const labelW = Math.min(170, Math.max(80, W * .17));
+    const labelW = Math.min(L.labelW || 170, W * .4);
     const tw = Math.max(14, Math.min(L.maxTw, (W - labelW - 2 * pad) / ((cols + rows) / 2)));
     const th = tw / 2, hw = tw / 2 * .86, hh = th / 2 * .86;
     const maxH = Math.max(70, Math.min(L.maxH, W * .3));
@@ -1279,24 +1719,24 @@ class Iso {
     const gridW = (cols + rows) * tw / 2 + labelW;
     const ox = pad + rows * tw / 2 + Math.max(0, (W - 2 * pad - gridW) / 2), oy = top + pad;
     const H = Math.ceil(oy + (cols + rows) * th / 2 + 30);
-    this.svg.setAttribute("width", W); this.svg.setAttribute("height", H); this.svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+    Iso.put(this.svg, "width", W); Iso.put(this.svg, "height", H); Iso.put(this.svg, "viewBox", `0 0 ${W} ${H}`);
     for (const s of this.cells.values()){
       const q = s.cur, x = ox + (q.c - q.r) * tw / 2, y = oy + (q.c + q.r) * th / 2 + th / 2, h = q.h * maxH, cy = y - h;
       const col = q.col.map(Math.round);
-      s.tile.setAttribute("points", pts([[x, y - hh], [x + hw, y], [x, y + hh], [x - hw, y]]));
-      s.tile.style.opacity = q.tile;
+      Iso.put(s.tile, "points", pts([[x, y - hh], [x + hw, y], [x, y + hh], [x - hw, y]]));
+      Iso.op(s.tile, q.tile);
       const a = h * .45;  // light from the upper left: the shadow falls along the rows, down to the right
-      s.sh.setAttribute("points", pts([[x, y - hh], [x + hw + a, y + a / 2], [x + a, y + hh + a / 2], [x - hw, y]]));
-      s.sh.style.opacity = q.op * Math.min(1, h / 24);
-      s.fl.setAttribute("points", pts([[x - hw, cy], [x, cy + hh], [x, y + hh], [x - hw, y]])); s.fl.setAttribute("fill", shade(col, -.12));
-      s.fr.setAttribute("points", pts([[x, cy + hh], [x + hw, cy], [x + hw, y], [x, y + hh]])); s.fr.setAttribute("fill", shade(col, -.28));
-      s.ft.setAttribute("points", pts([[x, cy - hh], [x + hw, cy], [x, cy + hh], [x - hw, cy]])); s.ft.setAttribute("fill", `rgb(${col})`);
-      s.g.style.opacity = q.op;
+      Iso.put(s.sh, "points", pts([[x, y - hh], [x + hw + a, y + a / 2], [x + a, y + hh + a / 2], [x - hw, y]]));
+      Iso.op(s.sh, q.op * Math.min(1, h / 24));
+      Iso.put(s.fl, "points", pts([[x - hw, cy], [x, cy + hh], [x, y + hh], [x - hw, y]])); Iso.put(s.fl, "fill", shade(col, -.12));
+      Iso.put(s.fr, "points", pts([[x, cy + hh], [x + hw, cy], [x + hw, y], [x, y + hh]])); Iso.put(s.fr, "fill", shade(col, -.28));
+      Iso.put(s.ft, "points", pts([[x, cy - hh], [x + hw, cy], [x, cy + hh], [x - hw, cy]])); Iso.put(s.ft, "fill", `rgb(${col})`);
+      Iso.op(s.g, q.op);
     }
     if (this.lab){
       const gap = Math.max(th / 2, 15);  // keep row names apart when the chart is small
-      for (const {e, r} of this.lab.rowsT){ e.setAttribute("x", (ox + (cols - .15 - r) * tw / 2).toFixed(1)); e.setAttribute("y", (oy + (cols - .15) * th / 2 + r * gap + th / 2 + 5).toFixed(1)); }
-      for (const {e, c} of this.lab.colsT){ e.setAttribute("x", (ox + (c - rows + 1) * tw / 2 - hw * .55).toFixed(1)); e.setAttribute("y", (oy + (c + rows - 1) * th / 2 + th / 2 + hh + 15).toFixed(1)); }
+      for (const {e, r} of this.lab.rowsT){ Iso.put(e, "x", (ox + (cols - .15 - r) * tw / 2).toFixed(1)); Iso.put(e, "y", (oy + (cols - .15) * th / 2 + r * gap + th / 2 + 5).toFixed(1)); }
+      for (const {e, c} of this.lab.colsT){ Iso.put(e, "x", (ox + (c - rows + 1) * tw / 2 - hw * .55).toFixed(1)); Iso.put(e, "y", (oy + (c + rows - 1) * th / 2 + th / 2 + hh + 15).toFixed(1)); }
     }
   }
 }
@@ -1334,24 +1774,22 @@ const usd = a => "$" + a[0].toFixed(2), int = a => String(Math.round(a[0])), fra
 const dur = a => { const s = Math.round(a[0]), m = Math.floor(s / 60); return m ? `${m}m ${String(s % 60).padStart(2, "0")}s` : `${s}s`; };
 const READOUTS = [["q", int], ["p", frac], ["s", dur], ["c", usd]];
 
-function landscape(){
-  const cells = [], contra = []; let cols = 0;
+// the claim map: one block per claim, one row per paper; with a paper chosen, its row stays lit and the others fade and sink
+// (their tooltips keep the real counts)
+function landscape(hi){
+  const cells = []; let cols = 0;
   D.dossiers.forEach((d, r) => {
-    const ev = evMap(d); cols = Math.max(cols, (d.claims || []).length);
+    const ev = evMap(d), lit = hi == null || r === hi; cols = Math.max(cols, (d.claims || []).length);
     (d.claims || []).forEach((cl, c) => {
       const l = label(ev[cl.id]) || "Cannot be assessed", q = claimQuotes(d, cl.id).length;
-      if (l === "Contradicted") contra.push({d, cl});
-      cells.push({r, c, v: q, color: lcol(l), attrs: {"data-claim": cl.id, "data-pid": d.paper_id,
+      cells.push({r, c, v: lit ? q : q * .3, color: lit ? lcol(l) : dim(lcol(l)), attrs: {"data-claim": cl.id, "data-pid": d.paper_id,
         "data-tip": t("tipClaim", short(d), cl.id, tm("L", l), q), "data-tipb": cl.statement || ""}});
     });
   });
   D.dossiers.forEach((d, r) => { for (let c = (d.claims || []).length; c < cols; c++) cells.push({r, c, v: 0}); });
-  const spec = {rows: D.dossiers.map(short), cols, cells, colLabels: [...Array(cols).keys()].map(i => "C" + (i + 1)), maxTw: 96, maxH: 230,
+  const spec = {rows: D.dossiers.map(short), cols, cells, colLabels: [...Array(cols).keys()].map(i => "C" + (i + 1)), maxTw: 96, maxH: 160, hiRow: hi,
                 aria: t("stColl") + ". " + t("ssColl")};
-  const notes = `<div class="note"><div class="k">${esc(t("contra"))}</div>${contra.length ? `<ul class="clist">` + contra.map(x =>
-        `<li><button data-claim="${esc(x.cl.id)}" data-pid="${esc(x.d.paper_id)}"><b>${esc(short(x.d))} ${esc(x.cl.id)}</b> ${esc((x.cl.statement || "").slice(0, 90))}${(x.cl.statement || "").length > 90 ? "…" : ""}</button></li>`).join("") + `</ul>`
-        : `<div class="t">${esc(t("none"))}</div>`}</div>`;
-  return {spec, notes, cols};
+  return {spec, cols};
 }
 
 function skyline(d){
@@ -1373,7 +1811,7 @@ function skyline(d){
     else { k = c.source; lab = c.source.split("/").pop(); }
     const g = groups[c._k]; if (!g.has(k)) g.set(k, {lab, cs: []}); g.get(k).cs.push(c);
   }
-  const RB = ["#b9cafb", "#7d9cf3", "#3d63ea", "#1d3fc2"], RO = ["#ffc2ab", "#ff8a5c", "#f0471a", "#c2330c"];
+  const RB = ["#2c3354", "#4f5d9e", "#8495f2", "#c3ceff"], RO = ["#3d2925", "#7d4636", "#e98a6c", "#ffc4b2"];
   const lv = v => v === 1 ? 0 : v <= 3 ? 1 : v <= 6 ? 2 : 3;
   const kinds = ["paper", "supp", "data", "repro", "other"].filter(k => groups[k].size);  // back to front
   let cols = 0, flagged = 0; const cells = [];
@@ -1410,7 +1848,7 @@ function summaryModel(){
   return {
     kicker: esc(t("kColl", D.collection_name)),
     title: `${esc(t("tColl", tot.X, tot.T))}<span class="soft">${esc(t("tCollSoft", n))}</span>`,
-    lede: esc(t("ledeColl", tot.cit, tot.rej, fresh ? Math.round(RUN.seconds) : null, Number(RUN.cost_usd || 0).toFixed(2))),
+    lede: "",
     alerts: "",
     decision: top[0], decsub: esc(t("decColl", top[1], n, others)),
     ro: {q: [tot.cit], p: tot.nv + tot.nf ? [tot.nv, tot.nv + tot.nf] : null,
@@ -1428,15 +1866,11 @@ function paperModel(d){
   const r = d.review || {}, rec = r.recommendation || {}, c = counts(d), run = d.run || {};
   const dcc = r.data_code_check || {}, nv = (dcc.verified || []).length, nf = (dcc.failed || []).length;
   const major = (r.documented_problems || []).filter(p => p.severity !== "minor").length;
-  const sk = skyline(d), cost = (run.usage || {}).cost_usd;
-  const notes = `<div class="note"><div class="k">${esc(t("distinct"))}</div><div class="t big">${sk.total}</div></div>` +
-    `<div class="note"><div class="k">${esc(t("flaggedLoc"))}</div><div class="t"><b style="color:var(--red)">${sk.flagged}</b></div></div>` +
-    `<div class="keyrow">${sk.RB.map(x => `<span class="sw" style="background:${x};margin:0"></span>`).join("")}<span class="muted">${esc(t("key17"))}</span></div>` +
-    `<div class="keyrow">${sk.RO.map(x => `<span class="sw" style="background:${x};margin:0"></span>`).join("")}<span class="muted">${esc(t("keyFlag"))}</span></div>`;
-  return {
+  const cost = (run.usage || {}).cost_usd;
+  return Object.assign({
     kicker: esc(t("kPaper", ORDER.indexOf(d.paper_id), D.dossiers.length)),
     title: `${esc(short(d))}<span class="soft">${esc(t("tPaper", c.X, c.T))}</span>`,
-    lede: esc(t("ledePaper", nv, nv + nf, major)),
+    lede: "",
     alerts: (d.error ? `<div class="card warn"><b>${esc(t("errPipe"))}</b> ${esc(d.error)}</div>` : "") +
             (d.ingest_warnings || []).map(w => `<div class="card warn"><b>${esc(t("warn"))}</b> ${esc(w)}</div>`).join(""),
     decision: rec.decision || "-", decsub: rec.confidence ? esc(t("conf", tm("LEV", rec.confidence)).replace(/^./, ch => ch.toUpperCase())) : "",
@@ -1446,11 +1880,47 @@ function paperModel(d){
            p: nv + nf ? 100 * nv / (nv + nf) : null},
     rs: {q: t("rsQ", run.citations_rejected || 0), p: t("rsP", nf, nv + nf), s: run.seconds ? t("rsS1") : t("rsNone"),
          c: cost != null ? t("rsC", Number(cost)) : t("rsNone")},
-    lab: [c.V, c.X, c.C],
-    stageT: t("stPaper"), stageS: t("ssPaper"),
-    spec: sk.spec, notes,
-    empty: sk.total ? "" : t("emptyPaper")
-  };
+    lab: [c.V, c.X, c.C]
+  }, mapModel(d));
+}
+// a paper's map: the collection's claim map with its row lit, or (switched in the map's corner) its own evidence skyline
+let MAPMODE = "claims";
+function claimGrid(d){
+  // rows: the paper's claims; columns: where the verified quotes behind each come from (its text, a supplement, data or code,
+  // the reviewer's own re-run), and last the problems documented against it. Height: how many. Colour: the claim's label.
+  const ev = evMap(d), main = mainPdf(d.paper_id), r = d.review || {}, G = t("GCOL"), cells = [], K = ["paper", "supp", "data", "repro"];
+  const kindOf = c => { const s = c.source || ""; return s.startsWith("repro/") ? "repro" : /\.pdf$/i.test(s) ? (s === main ? "paper" : "supp") : "data"; };
+  const claims = d.claims || [];
+  claims.forEach((cl, row) => {
+    const l = label(ev[cl.id]) || "Cannot be assessed", by = {};
+    for (const c of claimQuotes(d, cl.id)) (by[kindOf(c)] = by[kindOf(c)] || []).push(c);
+    K.forEach((k, col) => { const cs = by[k] || [], v = cs.length;
+      cells.push({r: row, c: col, v, color: v ? lcol(l) : null, attrs: v ? {"data-i": CITES.push(cs[0]) - 1, "data-claim": cl.id, "data-pid": d.paper_id,
+        "data-tip": t("tipGrid", cl.id, G[k], tm("L", l), v), "data-tipb": cl.statement || ""} : null}); });
+    const ps = (r.documented_problems || []).filter(p => (p.claim_ids || []).includes(cl.id)), v = ps.length;
+    const pc = ps.map(p => (p.citations || [])[0]).find(Boolean);
+    cells.push({r: row, c: K.length, v, color: v ? (ps.some(p => p.severity !== "minor") ? "#ff9e80" : "#f6dc9a") : null,
+      attrs: v ? Object.assign(pc ? {"data-i": CITES.push(pc) - 1} : {}, {"data-claim": cl.id, "data-pid": d.paper_id,
+        "data-tip": t("tipGridP", cl.id, v), "data-tipb": ps[0].problem || ""}) : null});
+  });
+  const cut = s => s.length > 21 ? s.slice(0, 20).trimEnd() + "…" : s;
+  return {rows: claims.map(c => cut(`${c.id} · ${c.statement || ""}`)), cols: K.length + 1, cells,
+          colLabels: [...K.map(k => G[k]), G.prob], maxTw: 88, maxH: 170, labelW: 150, aria: t("stGrid") + ". " + t("ssGrid")};
+}
+function mapModel(d){
+  if (MAPMODE !== "evidence"){
+    const spec = claimGrid(d);
+    const notes = `<div class="keyrow"><span class="sw" style="background:#a9b8ff;margin:0"></span><span class="muted">${esc(t("lV"))}</span>` +
+      `<span class="sw" style="background:#ff9e80;margin:0 0 0 10px"></span><span class="muted">${esc(t("lX"))} · ${esc(t("GCOL").prob)}</span>` +
+      `<span class="sw" style="background:#6f6b7d;margin:0 0 0 10px"></span><span class="muted">${esc(t("lC"))}</span></div>`;
+    return {stageT: t("stGrid"), stageS: t("ssGrid"), spec, notes, empty: spec.cells.length ? "" : t("emptyColl")};
+  }
+  const sk = skyline(d);
+  const notes = `<div class="note"><div class="k">${esc(t("distinct"))}</div><div class="t big">${sk.total}</div></div>` +
+    `<div class="note"><div class="k">${esc(t("flaggedLoc"))}</div><div class="t"><b style="color:var(--red)">${sk.flagged}</b></div></div>` +
+    `<div class="keyrow">${sk.RB.map(x => `<span class="sw" style="background:${x};margin:0"></span>`).join("")}<span class="muted">${esc(t("key17"))}</span></div>` +
+    `<div class="keyrow">${sk.RO.map(x => `<span class="sw" style="background:${x};margin:0"></span>`).join("")}<span class="muted">${esc(t("keyFlag"))}</span></div>`;
+  return {stageT: t("stPaper"), stageS: t("ssPaper"), spec: sk.spec, notes, empty: sk.total ? "" : t("emptyPaper")};
 }
 
 // a claim's evidence items stay folded behind a one-line count of what they do (supports, contradicts, limits)
@@ -1464,9 +1934,9 @@ function evidenceFold(evs){
 function paperSections(d){
   const r = d.review || {}, st = d.study || {}, rec = r.recommendation || {}, run = d.run || {}, ev = evMap(d);
   const dcc = r.data_code_check || {}, S = {}, sl = t("study");
-  S.left = `<section class="cardx"><div class="ph"><div><h2>${esc(t("hSum"))}</h2></div></div>${clampText(d.summary, 9)}` +
-    fold(esc(t("studyF")), `<div class="kv"><div>${sl[0]}</div><div>${esc(st.design)}</div><div>${sl[1]}</div><div>${esc(st.population_and_sample_size)}</div>` +
-      `<div>${sl[2]}</div><div>${esc((st.data_sources||[]).join("; "))}</div></div>`) + `</section>`;
+  const kv = [[sl[0], st.design], [sl[1], st.population_and_sample_size], [sl[2], (st.data_sources || []).join("; ")]].filter(x => x[1]);
+  S.left = clampText(d.summary, 6);
+  S.study = kv.length ? `<div class="hdt">${esc(t("studyF"))}</div><div class="kv">${kv.map(([k, v]) => `<div>${k}</div><div>${esc(v)}</div>`).join("")}</div>` : "";
   S.claims = (d.claims || []).map(cl => { const e = ev[cl.id] || {}, l = label(e) || "Cannot be assessed";
     return acc(`<span class="id">${esc(cl.id)}</span>${badge(e)}${cl.importance ? `<span class="pill">${esc(tm("IMP", cl.importance))}</span>` : ""}`, esc(cl.statement),
       (cl.reported_numbers ? `<div class="rep">${esc(t("reported"))}: ${esc(cl.reported_numbers)}</div>` : "") + citeList(cl.citations) +
@@ -1494,6 +1964,20 @@ function paperSections(d){
     }
     h += fold(`${esc(t("scripts"))} <span class="pill">${steps.length}</span>`, tb + `</table></div>`);
   }
+  // rule 5(a)(ii): what the paper itself cites, and whether the folder has it (found by code in the paper's text)
+  const res = d.cited_resources || [];
+  if (res.length){
+    const ST = t("RST"), miss = res.filter(x => x.status === "not found by name" || x.status === "not supplied").length;
+    let rh = `<p class="small muted" style="margin:0 0 10px">${esc(t("resS"))}</p><div class="resl">`;
+    for (const x of res){
+      const ok = x.status === "in folder" || x.status === "fetched";
+      rh += `<div class="resi"><span class="dot ${ok ? "ok" : x.access === "controlled" || x.access === "registration" ? "lock" : "no"}"></span>` +
+        `<div><b>${esc(tm("RKIND", x.kind))} · ${esc(x.kind === "On request" ? t("resReq") : x.kind === "Supplementary" ? t("resSup", parseInt(x.id) || 0) : x.id)}</b> <span class="muted small">${esc(tm("RACC", x.access))}</span>` +
+        `<div class="small">${esc(ST[x.status] || x.status)}${(x.in_folder || []).length ? ` · <code>${esc(x.in_folder[0])}</code>` : ""}</div>` +
+        (x.citation ? citeList([x.citation], false, true) : "") + `</div></div>`;
+    }
+    h += fold(`${esc(t("resT"))} <span class="pill">${res.length}</span>${miss ? ` <span class="pill warnp">${esc(t("resMiss", miss))}</span>` : ""}`, rh + `</div>`);
+  }
   S.data = h;
   const order = {critical: 0, major: 1, minor: 2};
   const probs = [...(r.documented_problems || [])].sort((a, b) => (order[a.severity] ?? 3) - (order[b.severity] ?? 3));
@@ -1508,12 +1992,12 @@ function paperSections(d){
     miss.map(m => `<div class="card">${esc(m.item)}<div class="small muted" style="margin-top:4px">${esc(t("why"))} ${esc(m.why_it_matters)}</div>${citeList(m.citations, false, true)}</div>`).join(""));
   S.probs = h;
   const qs = r.questions_for_authors || [];
-  S.bottom = `<section class="cardx"><div class="ph"><div><h2>${esc(t("hQ"))}</h2><div class="sub">${esc(t("qS"))}</div></div><span class="tag">${qs.length}</span></div>` +
+  S.bottom = `<section class="cardx" id="qs" data-pane="q"><div class="ph"><div><h2>${esc(t("hQ"))}</h2><div class="sub">${esc(t("qS"))}</div></div><span class="tag">${qs.length}</span></div>` +
     (qs.length ? `<div class="qgrid">` + qs.map((q, i) => `<div class="qt"><span class="qn">${String(i + 1).padStart(2, "0")}</span>${esc(q.question)}${citeList(q.citations, false, true)}</div>`).join("") + `</div>`
                : `<div class="muted" style="margin-top:12px">${esc(t("noneQ"))}</div>`) + `</section>`;
-  S.right = `<section class="cardx"><div class="ph"><div><h2>${esc(t("hRec"))}</h2>` +
+  S.right = `<section class="cardx" data-pane="r"><div class="ph"><div><h2>${esc(t("hRec"))}</h2>` +
     (rec.confidence ? `<div class="sub">${esc(t("conf", tm("LEV", rec.confidence)).replace(/^./, ch => ch.toUpperCase()))}</div>` : "") +
-    `</div><span class="tag ${hot(rec.decision) ? "r" : "b"}">${esc(decT(rec.decision || "-"))}</span></div>${clampText(rec.rationale || "", 8)}</section>`;
+    `</div><span class="tag ${hot(rec.decision) ? "r" : "b"}">${esc(decT(rec.decision || "-"))}</span></div>${rec.rationale ? `<p class="sumt" style="margin-top:14px">${esc(rec.rationale)}</p>` : ""}</section>`;
   const notes = d.postprocessing_notes || [];
   S.foot = `<div class="footer">${esc(t("foot", run.citations_verified || 0, run.citations_rejected || 0))}<br>` +
     `${esc(t("runLine", run.seconds, Number((run.usage || {}).cost_usd || 0).toFixed(3), models(run.models_used)))}` +
@@ -1523,20 +2007,21 @@ function paperSections(d){
 }
 const nvf = dcc => ["verified", "failed", "not_run"].reduce((a, k) => a + (dcc[k] || []).length, 0);
 
-// the collection's own view: the papers and the problem heatmap on the left, the contradicted claims on the right,
-// where the quotes come from and the editor's findings below
+// the collection's own sections: its papers (or the editor's overview) in the summary cell; the problem heatmap below the comb
 function collLeft(){
-  const S = (D.collection || {}).summary || {}, n = D.dossiers.length, TB = t("colTabs");
-  let cit = 0; for (const d of D.dossiers) cit += (d.run || {}).citations_verified || 0;
-  let h = `<section class="cardx tabs"><div class="who"><span class="av">${ICON.doc}</span><b>${esc(D.collection_name || "")}</b><small>${esc(t("collSub", n, cit))}</small></div>` +
-    `<div class="tabbar"><button class="tab on" data-tab="p">${esc(TB[0])} <span class="n">${n}</span></button><button class="tab" data-tab="o">${esc(TB[1])}</button></div>` +
-    `<div class="tp on" data-tp="p"><div class="plist">` + D.dossiers.map(d => {
-      const r = (d.review || {}).recommendation || {}, c = counts(d), hr = hot(r.decision);
-      return `<button class="prow2" data-go="${esc(d.paper_id)}"><span><b>${esc(short(d))}</b><small>${esc(t("pcRow", c.X, c.T, (d.run || {}).citations_verified || 0))}</small></span>` +
-        `<span class="dpill ${hr ? "r" : ""}">${esc(decT(r.decision || "-"))}</span></button>`; }).join("") + `</div></div>` +
-    `<div class="tp" data-tp="o">${S.overview ? `<p class="sumt sm" style="margin:0">${esc(S.overview)}</p>` : `<div class="muted">${esc(t("noOverview"))}</div>`}</div></section>`;
-  // problems by category: one row per category, one column per paper, coloured by the most severe
-  const SEVO = {critical: 0, major: 1, minor: 2}, cats = new Map();
+  return `<div class="plist">` + D.dossiers.map(d => {
+      const r = (d.review || {}).recommendation || {}, c = counts(d);
+      return `<button class="prow2" data-go="${esc(d.paper_id)}" data-tip="${esc(d.paper_id)}" data-tipb="${esc(t("pcRow", c.X, c.T, (d.run || {}).citations_verified || 0))}">` +
+        `<span><b>${esc(short(d))}</b></span><span class="dpill ${hot(r.decision) ? "r" : ""}">${esc(decT(r.decision || "-"))}</span></button>`; }).join("") + `</div>`;
+}
+// the editor's overview of the collection waits in the summary cell's drawer
+function collOverview(){
+  const S = (D.collection || {}).summary || {};
+  return S.overview ? `<div class="hdt">${esc(t("ovT"))}</div>${clampText(S.overview, 7)}` : "";
+}
+// problems by category: one row per category, one column per paper, coloured by the most severe
+function heatCard(){
+  const n = D.dossiers.length, SEVO = {critical: 0, major: 1, minor: 2}, cats = new Map();
   D.dossiers.forEach((d, j) => { for (const p of ((d.review || {}).documented_problems || [])){
     const k = p.category || "-"; if (!cats.has(k)) cats.set(k, D.dossiers.map(() => ({n: 0, s: 3})));
     const c = cats.get(k)[j]; c.n++; c.s = Math.min(c.s, SEVO[p.severity] ?? 2); } });
@@ -1552,25 +2037,9 @@ function collLeft(){
         : `<span class="hm e"></span>`).join("");
     }
     heat += `</div><div class="keyrow" style="margin-top:14px"><span><i class="sw" style="background:var(--red)"></i>${esc(tm("SEV", "critical"))}</span>` +
-            `<span><i class="sw" style="background:#ff8050"></i>${esc(tm("SEV", "major"))}</span><span><i class="sw" style="background:#968c7d"></i>${esc(tm("SEV", "minor"))}</span></div>`;
+            `<span><i class="sw" style="background:#ffb39b"></i>${esc(tm("SEV", "major"))}</span><span><i class="sw" style="background:#8d8899"></i>${esc(tm("SEV", "minor"))}</span></div>`;
   }
-  h += `<section class="cardx"><div class="ph"><div><h2>${esc(t("heatT"))}</h2><div class="sub">${esc(t("heatS"))}</div></div></div>${heat || `<div class="muted" style="margin-top:14px">${esc(t("heatNone"))}</div>`}</section>`;
-  return h;
-}
-const collRight = () => contraBoard(D.dossiers);
-function contraBoard(ds){
-  let h = "";
-  // the contradicted claims, ranked by the quotes behind them
-  const contra = [];
-  for (const d of ds){ const ev = evMap(d);
-    for (const cl of d.claims || []) if (label(ev[cl.id]) === "Contradicted") contra.push({d, cl, q: claimQuotes(d, cl.id).length}); }
-  contra.sort((a, b) => b.q - a.q);
-  h += `<section class="cardx"><div class="ph"><div><h2>${esc(t("contra"))}</h2><div class="sub">${esc(t("boardS"))}</div></div>` +
-       `<span class="tag ${contra.length ? "r" : ""}">${contra.length}</span></div><div class="board">` +
-       (contra.length ? contra.slice(0, 8).map((x, i) => `<button class="brow" data-claim="${esc(x.cl.id)}" data-pid="${esc(x.d.paper_id)}"><span class="rk">#${i + 1}</span>` +
-         `<span><b>${esc(short(x.d))} · ${esc(x.cl.id)}</b><small>${esc(x.cl.statement || "")}</small></span><span class="q">${esc(t("nQ", x.q))}</span></button>`).join("")
-         : `<div class="muted">${esc(t("none"))}</div>`) + `</div></section>`;
-  return h;
+  return `<section class="cardx" data-pane="h"><div class="ph"><div><h2>${esc(t("heatT"))}</h2><div class="sub">${esc(t("heatS"))}</div></div></div>${heat || `<div class="muted" style="margin-top:14px">${esc(t("heatNone"))}</div>`}</section>`;
 }
 function collCenter(){
   const S = (D.collection || {}).summary || {}, B = t("boxes");
@@ -1587,7 +2056,7 @@ function collCenter(){
     ["o", t("overlap"), Object.entries(ov), ([k, v]) => `<b>${esc(k)}</b> ${pidPills(v)}${citeList(oc[k], true, true)}`],
   ];
   const on = Math.max(0, tabs.findIndex(x => x[2].length));
-  h += `<section class="cardx tabs"><div class="ph" style="margin-bottom:10px"><div><h2>${esc(t("findT"))}</h2><div class="sub">${esc(t("findS"))}</div></div></div><div class="tabbar pills">` +
+  h += `<section class="cardx tabs" id="findings" data-pane="f"><div class="ph" style="margin-bottom:10px"><div><h2>${esc(t("findT"))}</h2><div class="sub">${esc(t("findS"))}</div></div></div><div class="tabbar pills">` +
     tabs.map(([k, title, items], i) => `<button class="tab${i === on ? " on" : ""}" data-tab="${k}" title="${esc(title)}">${esc(TT[i])} <span class="n">${items.length}</span></button>`).join("") + `</div>` +
     tabs.map(([k, , items, f], i) => `<div class="tp${i === on ? " on" : ""}" data-tp="${k}">` +
       (items.length ? items.map(x => `<div class="row">${f(x)}</div>`).join("") : `<div class="muted">${esc(k === "o" ? t("noOverlap") : t("noneId"))}</div>`) + `</div>`).join("") + `</section>`;
@@ -1605,12 +2074,12 @@ function journey(){
   const pct = x => 100 * x / (total || 1), tk = total > 300 ? 60 : 30;
   const bar = (lab, go, x0, x, c, val, i) => `<div class="gr"><span class="gn"${go ? ` data-go="${esc(go)}"` : ""} title="${esc(go || lab)}">${esc(lab)}</span>` +
     `<span class="gt" style="--tk:${pct(tk).toFixed(3)}%"><i class="gb" style="left:${pct(x0).toFixed(2)}%;width:${Math.max(.8, pct(x)).toFixed(2)}%;--c:${c};--i:${i}"></i></span><span class="gv">${val}</span></div>`;
-  let g = rows.map((r, i) => bar(short(r.d), r.d.paper_id, 0, r.s, "linear-gradient(90deg,#8fa9f6,var(--blue))",
+  let g = rows.map((r, i) => bar(short(r.d), r.d.paper_id, 0, r.s, "linear-gradient(90deg,var(--lilac),var(--blue))",
     esc(dur([r.s]) + (r.c != null ? " · $" + Number(r.c).toFixed(2) : "")), i)).join("");
-  if (fresh && RUN.seconds > pmax + 1) g += bar(t("jSum"), "", pmax, RUN.seconds - pmax, "#8c93a3", esc(dur([RUN.seconds - pmax])), rows.length);
+  if (fresh && RUN.seconds > pmax + 1) g += bar(t("jSum"), "", pmax, RUN.seconds - pmax, "#5f5c70", esc(dur([RUN.seconds - pmax])), rows.length);
   const act = typeof window.JOURNEY_ACT === "function" ? window.JOURNEY_ACT() : "";
   const model = RUN.model ? String(RUN.model).replace(/^\w+:/, "") : "";
-  return `<section class="cardx jy"><div class="ph"><div><h2>${esc(t("jT"))}</h2><div class="sub">${esc(t("jS", n))}</div></div>` +
+  return `<section class="cardx jy" data-pane="j"><div class="ph"><div><h2>${esc(t("jT"))}</h2><div class="sub">${esc(t("jS", n))}</div></div>` +
     `<div class="jtools">${model ? `<span class="tag">${esc(model)}</span>` : ""}${act}</div></div>` +
     `<div class="stats">${stats.map(([k, v]) => `<div class="st">${esc(k)}<b>${esc(v)}</b></div>`).join("")}</div>` +
     (total ? `<div class="gantt">${g}<div class="gaxis"><span></span><span class="ax"><span>0s</span><span>${esc(dur([total]))}</span></span><span></span></div></div>`
@@ -1626,20 +2095,121 @@ function collectionBody(){
     const cs = paperCites(d); for (const c of cs){ kindN[c._k]++; tot++; }
     bands += `<div class="band"><div class="bl" data-go="${esc(d.paper_id)}">${esc(short(d))}<small>${esc(t("distinctQ", cs.length))}</small></div><div>${honeycomb(cs)}</div></div>`;
   }
-  h += `<div class="lower">${collCenter()}<section class="sec"><div class="ph"><div><h2>${esc(t("cb03"))}</h2><div class="sub">${esc(t("cb03s"))}</div></div><span class="tag">${esc(t("kindsS", tot))}</span></div>` +
+  h += collCenter() + heatCard() + `<section class="sec" data-pane="s"><div class="ph"><div><h2>${esc(t("cb03"))}</h2><div class="sub">${esc(t("cb03s"))}</div></div><span class="tag">${esc(t("kindsS", tot))}</span></div>` +
        `<div class="kstats">${KINDS.filter(k => kindN[k[0]]).map(k => `<span class="ks" style="--c:${k[1]}"><b>${Math.round(100 * kindN[k[0]] / Math.max(1, tot))}%</b>${esc(KL[k[0]])}</span>`).join("")}</div>` +
-       `<div class="bands">${bands}</div></section></div>`;
+       `<div class="bands">${bands}</div></section>`;
   h += `<div class="footer">${esc(t("runColl", RUN.seconds, Number(RUN.cost_usd||0).toFixed(3), RUN.papers || n, models(RUN.models_used) || RUN.model || ""))}</div>`;
   return h;
+}
+
+// ---- the six cells around the map, for the collection (d null) or one paper (S: its sections)
+const DCC = {verified: "var(--mint)", failed: "var(--red)", not_run: "var(--grey)"};
+function hexCards(d, S){
+  const ds = d ? [d] : D.dossiers, H = {};
+  // the contradicted claims, the most quoted first: one square per claim and the first of them; the others wait in the drawer
+  const contra = []; let T = 0, maj = 0, pi = 0;
+  for (const p of ds){
+    const ev = evMap(p); T += (p.claims || []).length;
+    maj += ((p.review || {}).documented_problems || []).filter(x => x.severity !== "minor").length;
+    for (const cl of p.claims || []) if (label(ev[cl.id]) === "Contradicted") contra.push({p, cl, q: claimQuotes(p, cl.id).length});
+  }
+  contra.sort((a, b) => b.q - a.q);
+  const crow = (x, why) => { const r = why && d ? (evMap(x.p)[x.cl.id] || {}).rationale || "" : "";
+    return `<button class="hrow cl" data-claim="${esc(x.cl.id)}" data-pid="${esc(x.p.paper_id)}"><b>${esc(d ? x.cl.id : short(x.p) + " · " + x.cl.id)}</b>` +
+      `<span>${esc(x.cl.statement || "")}</span>${r ? `<small>${esc(r)}</small>` : ""}</button>`; };
+  H.x = !T ? `<div class="hnone">${esc(t("hxNoT"))}</div>`
+    : `<div class="pips${T <= 16 ? " big" : ""}">` + ds.map(p => { const ev = evMap(p);
+        return `<span class="pg">` + (p.claims || []).map(c => { const l = label(ev[c.id]) || "Cannot be assessed";
+          return `<i class="${l === "Contradicted" ? "x" : l === "Verified" ? "v" : "c"}" style="--i:${pi++}" data-claim="${esc(c.id)}" data-pid="${esc(p.paper_id)}" ` +
+            `data-tip="${esc((d ? "" : short(p) + " · ") + c.id + " · " + tm("L", l))}" data-tipb="${esc(c.statement || "")}"></i>`; }).join("") + `</span>`; }).join("") + `</div>` +
+      (contra.length ? `<div class="hrows">${crow(contra[0])}</div>` : `<div class="hnone">${esc(t("hxNoX"))}</div>`);
+  H.xd = contra.length > 1 ? `<div class="hdt">${esc(t("hxRest"))}</div><div class="hrows">${contra.slice(1, 4).map(x => crow(x, true)).join("")}</div>` +
+           (contra.length > 4 ? `<div class="hmore">${esc(t("hxMore", contra.length - 4))}</div>` : "") : "";
+  H.xf = T ? [contra.length, T] : null;
+  H.xs = T ? esc(t("hxXs", maj)) : "";
+  // the paper's summary (its study design in the drawer), or the papers of the collection (a running review shows its own list)
+  H.r = (d ? S.left : LIVE && LIVE.left ? LIVE.left() : collLeft()) || `<div class="hnone">—</div>`;
+  H.rd = d ? S.study : LIVE ? "" : collOverview();
+  H.rt = !d && D.dossiers.length ? esc(t("nArt", D.dossiers.length)) : "";
+  // where the quotes come from: the paper's own honeycomb, or the mix of file kinds across the collection
+  const cs = ds.flatMap(p => paperCites(p)), kn = Object.fromEntries(KINDS.map(k => [k[0], 0])), KL = t("KIND");
+  for (const c of cs) kn[c._k]++;
+  const used = KINDS.filter(k => kn[k[0]]);
+  const legend = `<div class="klist">` + used.map(k => `<div style="--c:${k[1]}"><i></i><span>${esc(KL[k[0]])}</span><b>${Math.round(100 * kn[k[0]] / cs.length)}%</b></div>`).join("") + `</div>`;
+  H.q = !cs.length ? `<div class="hnone">${esc(t("hxNoQ"))}</div>`
+      : d ? honeycomb(cs, Math.min(8, Math.max(4, Math.ceil(Math.sqrt(cs.length / 2.6)))), 9) + legend
+          : `<div class="kbar">${used.map(k => `<i style="--w:${kn[k[0]]};--c:${k[1]}"></i>`).join("")}</div>` + legend;
+  // the reproductions: the paper's own as one bar (each of them in the drawer, those that failed first), or one bar per paper
+  H.pd = "";
+  if (d){
+    const dcc = (d.review || {}).data_code_check || {}, items = [], n = {};
+    for (const k of ["failed", "verified", "not_run"]){ n[k] = (dcc[k] || []).length; for (const x of dcc[k] || []) items.push([k, x]); }
+    const ks = ["verified", "failed", "not_run"].filter(k => n[k]);
+    H.p = items.length ? `<div class="rb big">${ks.map(k => `<i style="--w:${n[k]};--c:${DCC[k]}"></i>`).join("")}</div>` +
+            `<div class="klist">${ks.map(k => `<div style="--c:${DCC[k]}"><i></i><span>${esc(t("dcc")[k])}</span><b>${n[k]}</b></div>`).join("")}</div>`
+        : `<div class="hnone">${esc(t("hxNoP"))}</div>`;
+    if (items.length) H.pd = `<div class="hdt">${esc(t("hxEach"))}</div><div class="hrows">` + items.slice(0, 4).map(([k, x]) => `<button class="hrow" data-jump="#secData" data-tip="${esc(t("dcc")[k])}" ` +
+            `data-tipb="${esc(k === "not_run" ? x.reason || "" : t("repVsT", x.reported_value, x.reproduced_value))}"><i class="sd" style="--c:${DCC[k]}"></i><span>${esc(x.description)}</span></button>`).join("") + `</div>` +
+            (items.length > 4 ? `<div class="hmore">${esc(t("hxMoreP", items.length - 4))}</div>` : "");
+  } else {
+    H.p = D.dossiers.length ? `<div class="rrows">` + D.dossiers.map(p => {
+      const dcc = (p.review || {}).data_code_check || {}, n = {}, ks = ["verified", "failed", "not_run"];
+      for (const k of ks) n[k] = (dcc[k] || []).length;
+      const den = n.verified + n.failed;
+      return `<button class="rrow" data-go="${esc(p.paper_id)}"><span>${esc(short(p))}</span><span class="rb">` +
+        ks.filter(k => n[k]).map(k => `<i style="--w:${n[k]};--c:${DCC[k]}"></i>`).join("") + `</span><b>${den ? n.verified + "/" + den : "—"}</b></button>`; }).join("") + `</div>`
+      : `<div class="hnone">${esc(t("hxNoP"))}</div>`;
+  }
+  // the questions for the authors (the first one; the rest in the panel below), or the editor's findings across papers by kind
+  if (d){
+    const qs = (d.review || {}).questions_for_authors || [];
+    H.kf = [qs.length]; H.ks = esc(t("hxKs"));
+    H.k = qs.length ? `<ol class="hq"><li><span class="qn">01</span><span>${esc(qs[0].question)}</span></li></ol>` : `<div class="hnone">${esc(t("noneQ"))}</div>`;
+    H.kg = qs.length ? `<button class="hgo" data-jump="#qs">${esc(t("hxKgo", qs.length))} →</button>` : "";
+  } else {
+    const S2 = (D.collection || {}).summary || {}, TT = t("tabsT");
+    const tabs = [["c", S2.conflicting_findings], ["s", S2.shared_data], ["w", S2.common_weaknesses], ["f", S2.further_evidence_needed]].map(([k, x], i) => [k, TT[i], (x || []).length]);
+    const n = tabs.reduce((a, x) => a + x[2], 0);
+    H.kf = D.dossiers.length ? [n] : null; H.ks = esc(t("hxKsC"));
+    H.k = n ? `<div class="hchips">${tabs.filter(x => x[2]).map(([k, lab, m]) => `<button class="hchip" data-jump="#findings" data-jtab="${k}">${esc(lab)}<b>${m}</b></button>`).join("")}</div>`
+            : `<div class="hnone">${esc(t("noneId"))}</div>`;
+    H.kg = n ? `<button class="hgo" data-jump="#findings">${esc(t("hxKgoC"))} →</button>` : "";
+  }
+  return H;
+}
+
+// the panel under the comb shows one section at a time; each kind of view (collection, paper) remembers its tab
+const PANE = {sum: "f", paper: "r"};
+function movePind(){
+  const b = document.querySelector("#ptabs .ptab.on"), ind = $("#pind");
+  if (!b || !b.offsetWidth) return;
+  ind.style.width = b.offsetWidth + "px"; ind.style.height = b.offsetHeight + "px";
+  ind.style.transform = `translate(${b.offsetLeft}px,${b.offsetTop}px)`;
+  const box = $("#ptabs");  // on a narrow screen the chosen tab is brought into view
+  if (box.scrollWidth > box.clientWidth + 1) box.scrollTo({left: b.offsetLeft - 24, behavior: REDUCED ? "auto" : "smooth"});
+}
+function setPane(p){
+  PANE[CURRENT === "summary" ? "sum" : "paper"] = p;
+  $("#wrap").dataset.p = p;
+  document.querySelectorAll("#ptabs .ptab").forEach(b => { const on = b.dataset.ptab === p; b.classList.toggle("on", on); b.setAttribute("aria-selected", on); });
+  movePind();
+}
+function renderTabs(d, cnt){
+  const L = t(d ? "ptP" : "ptC"), ks = d ? ["r", "q", "g", "c", "d"] : ["f", "h", "s", "j"];
+  const ns = d && cnt ? [null, cnt.q, cnt.gaps, cnt.claims, cnt.data] : [];
+  const h = ks.map((k, i) => `<button class="ptab" role="tab" data-ptab="${k}">${esc(L[i])}${ns[i] != null ? `<span class="n">${ns[i]}</span>` : ""}</button>`).join("");
+  const box = $("#ptl"); if (box._h !== h){ box._h = h; box.innerHTML = h; }
+  setPane(PANE[d ? "paper" : "sum"]);
 }
 
 // ---- applying a data set to the mold
 let CHART = null;
 function applyModel(M){
   swapText($("#kicker"), M.kicker);
-  swapText($("#title"), M.title, 40);
+  revealTitle($("#title"), M.title);
   swapText($("#lede"), M.lede, 80);
-  $("#main").className = "tone-" + (M.tone || (M.decision === "-" ? "g" : hot(M.decision) ? "r" : "b"));
+  const tone = "tone-" + (M.tone || (M.decision === "-" ? "g" : hot(M.decision) ? "r" : "b"));
+  $("#main").className = tone;
   const dt = decT(M.decision);
   swapText($("#dec"), esc(dt === "-" ? "—" : dt), 20);
   swapText($("#decsub"), M.decsub, 60);
@@ -1652,23 +2222,38 @@ function applyModel(M){
   const [V, X, C] = M.lab;
   $(".lbar .sv").style.flexGrow = V; $(".lbar .sx").style.flexGrow = X; $(".lbar .sc").style.flexGrow = C;
   tnum($("#nV"), V); tnum($("#nX"), X); tnum($("#nC"), C);
+  applyChart(M);
+  return [[$("#alerts"), M.alerts], [$("#notes"), M.notes, 70]];
+}
+function applyChart(M){
   swapText($("#stageT"), esc(M.stageT)); swapText($("#stageS"), esc(M.stageS), 50);
   CHART.set(M.spec);
   const msg = $("#chartmsg"); msg.textContent = M.empty; msg.classList.toggle("on", !!M.empty);
-  return [[$("#alerts"), M.alerts], [$("#notes"), M.notes, 70]];
+  document.querySelectorAll("#mapseg button").forEach(b => b.classList.toggle("on", b.dataset.map === MAPMODE));
+}
+// a paper's map switches between its row of the claim map and its evidence skyline; the rest of the page stays
+function setMap(m){
+  MAPMODE = m;
+  const d = D.dossiers.find(x => x.paper_id === CURRENT); if (!d) return;
+  const M = mapModel(d); applyChart(M); fillAll([[$("#notes"), M.notes, 0]]);
+}
+// pointing at a paper or a claim in the cells around the map picks out its blocks
+let HOV;
+function hoverMap(el){
+  const claim = el ? el.dataset.claim : null, pid = el ? (claim ? el.dataset.pid : el.dataset.go) : null, k = el ? pid + "|" + (claim || "") : null;
+  if (k === HOV) return; HOV = k;
+  document.querySelectorAll("#chart g.bar[data-pid]").forEach(g => {
+    const mine = !!el && g.dataset.pid === pid && (!claim || g.dataset.claim === claim);
+    g.classList.toggle("lift", mine && !!claim); g.classList.toggle("dim", !!el && !claim && !mine);
+  });
 }
 function swapBody(sum){
   const b = $("#body"), S = $("#bodySum"), P = $("#bodyPaper");
   if (!S.hidden === sum && !P.hidden === !sum) return;
-  const live = !REDUCED && b.offsetParent !== null, h0 = b.getBoundingClientRect().height;
   S.hidden = !sum; P.hidden = sum;
-  if (!live) return;
-  const h1 = b.getBoundingClientRect().height;
+  if (REDUCED || b.offsetParent === null) return;
   if (b._anim) b._anim.cancel();
-  b.style.overflow = "hidden";
-  const a = b._anim = b.animate([{height: h0 + "px"}, {height: h1 + "px"}], {duration: 640, easing: EASE_CSS});
-  a.onfinish = a.oncancel = () => { b.style.overflow = ""; };
-  (sum ? S : P).animate([{opacity: 0, transform: "translateY(14px)"}, {opacity: 1, transform: "none"}], {duration: 500, easing: EASE_CSS});
+  b._anim = (sum ? S : P).animate([{opacity: 0, transform: "translateY(12px)"}, {opacity: 1, transform: "none"}], {duration: 360, easing: EASE_CSS});
 }
 function scroller(){ const m = $("#main"); return m.scrollHeight > m.clientHeight + 1 && getComputedStyle(m).overflowY !== "visible" ? m : document.scrollingElement; }
 
@@ -1676,21 +2261,35 @@ let CURRENT = null;
 function show(v){
   const prev = CURRENT, d = D.dossiers.find(x => x.paper_id === v);
   if (v === prev){ scroller().scrollTo({top: 0, behavior: REDUCED ? "auto" : "smooth"}); return; }
-  CURRENT = v; closeEvidence();
-  const first = flipFirst([$("#ropanel"), $("#stage"), $("#body")]);
+  CURRENT = v; closeEvidence(); hoverMap(null);
+  SWDIR = prev === null ? 0 : Math.sign(ORDER.indexOf(v) - ORDER.indexOf(prev)) || 1;
+  premeasure();
+  $("#panal").style.setProperty("--dir", SWDIR || 1);
+  const first = flipFirst([$("#panal"), $("#sideB"), $("#body")]);
   const fills = applyModel(d ? paperModel(d) : LIVE ? LIVE.model() : summaryModel());
-  if (d){
-    const {S, cnt} = paperSections(d); let i = 0;
-    fills.push([$("#sideL"), S.left + S.right, 0], [$("#sideR"), contraBoard([d]), 50], [$("#sideB"), S.bottom, 70]);
-    for (const k of ["probs", "claims", "data", "foot"]) fills.push([document.querySelector(`[data-slot="${k}"]`), S[k], 35 * i++]);
-    tnum($("#cntGaps"), cnt.gaps); tnum($("#cntClaims"), cnt.claims); tnum($("#cntData"), cnt.data);
-  } else fills.push([$("#sideL"), LIVE && LIVE.left ? LIVE.left() : collLeft(), 0], [$("#sideR"), LIVE && LIVE.right ? LIVE.right() : collRight(), 50],
-                    [$("#sideB"), LIVE && LIVE.center ? LIVE.center() : journey(), 70]);
-  $(".dash3").classList.toggle("pv", !!d);
+  const P = d ? paperSections(d) : null, H = hexCards(d, P && P.S);
+  fills.push([$("#hbX"), H.x, 40], [$("#hbR"), H.r, 80], [$("#hbQ"), H.q, 120], [$("#hbP"), H.p, 160], [$("#hbK"), H.k, 200],
+             [$("#hdX"), H.xd, 60], [$("#hdR"), H.rd, 100], [$("#hdP"), H.pd, 180]);
+  for (const [k, v] of [["X", H.xd], ["R", H.rd], ["P", H.pd]]) $("#hx" + k).classList.toggle("nod", !v);
+  roll($("#fX"), H.xf, frac); swapText($("#sX"), H.xs, 60); roll($("#fK"), H.kf, int); swapText($("#sK"), H.ks, 60);
+  swapText($("#gK"), H.kg); swapText($("#tR"), H.rt); swapText($("#lK"), esc(t(d ? "hxK" : "hxKc")));
+  if (P){
+    let i = 0;
+    fills.push([$("#sideB"), P.S.right + P.S.bottom, 70]);
+    for (const k of ["probs", "claims", "data", "foot"]) fills.push([document.querySelector(`[data-slot="${k}"]`), P.S[k], 35 * i++]);
+    tnum($("#cntGaps"), P.cnt.gaps); tnum($("#cntClaims"), P.cnt.claims); tnum($("#cntData"), P.cnt.data);
+  } else fills.push([$("#sideB"), LIVE && LIVE.center ? LIVE.center() : journey(), 70]);
+  const pn = $("#panal");
+  pn.classList.toggle("pv", !!d);
+  if (prev !== null){ const a = pn.classList.contains("swa"); pn.classList.remove("in0", "swa", "swb"); pn.classList.add(a ? "swb" : "swa"); }
+  $("#wrap").classList.toggle("lv", !d && !!(LIVE && LIVE.center));
   fillAll(fills);
+  renderTabs(d, P && P.cnt);
   swapBody(!d);
   flipPlay(first);
   moveNav(v);
+  SWDIR = 0; for (const el of document.querySelectorAll(GHOSTABLE)) el._geo = null;
+  const rb = $("#readbtn"); rb.hidden = !(d && (D.reading || {})[v]);
   // between papers the reader stays where they are, so the same section of the next paper replaces the one they were reading
   if (prev !== null && (prev === "summary") !== (v === "summary")) scroller().scrollTo({top: 0, behavior: REDUCED ? "auto" : "smooth"});
   if (decodeURIComponent(location.hash.slice(1)) !== v) history.replaceState(null, "", "#" + encodeURIComponent(v));
@@ -1764,9 +2363,12 @@ function staticText(){
   document.title = t("doc", D.collection_name);
   document.querySelectorAll("[data-t]").forEach(el => { el.textContent = t(el.dataset.t); });
   $("#wordmark").textContent = t("brand");
+  Object.assign(document.querySelector(".bar .brand").dataset, {tip: t("inBack")});
   for (const [k] of READOUTS) $("#rol-" + k).textContent = t("RO")[k];
+  Object.assign($("#hint").dataset, {tip: t("tipT"), tipb: t("tipHint")});
   document.querySelectorAll(".lang button").forEach(b => b.classList.toggle("on", b.dataset.lang === LANG));
   $("#prev").setAttribute("aria-label", t("prev")); $("#next").setAttribute("aria-label", t("nextA"));
+  document.querySelectorAll(".hop").forEach(b => { const o = b.closest(".hx").classList.contains("open"); b.dataset.tip = t(o ? "dShut" : "dOpen"); b.setAttribute("aria-label", b.dataset.tip); });
 }
 function setLang(l){
   if (l === LANG || !I18N[l]) return;
@@ -1799,14 +2401,29 @@ function loadData(nd, more){
 document.addEventListener("click", ev => {
   const sm = (ev.target.closest ? ev.target : document.body).closest("details.fold > summary");
   if (sm){ ev.preventDefault(); return toggleFold(sm.parentElement); }
+  const oc = document.querySelector(".hx .clamp.open");  // a text opened over its cell closes on a click elsewhere
+  if (oc && ev.target.closest && !ev.target.closest(".clamp.open,[data-more]")){ oc.classList.remove("open"); const h0 = oc.closest(".hx"); if (h0) h0.style.minHeight = ""; if (oc.nextElementSibling) oc.nextElementSibling.textContent = t("more"); }
   const mo = (ev.target.closest ? ev.target : document.body).closest("[data-more]");
-  if (mo){ const c = mo.previousElementSibling; if (c){ const open = c.classList.toggle("open"); mo.textContent = t(open ? "less" : "more"); } return; }
-  const el = (ev.target.closest ? ev.target : document.body).closest("[data-i],[data-claim],[data-go],[data-v],[data-step],[data-lang],[data-tab],#closeev");
+  if (mo){ const c = mo.previousElementSibling; if (c){ const hx = c.closest(".hx");  // the cell keeps its size: the text opens over it
+      if (hx && !c.classList.contains("open")) hx.style.minHeight = hx.offsetHeight + "px";
+      const open = c.classList.toggle("open"); if (hx && !open) hx.style.minHeight = "";
+      mo.textContent = t(open ? "less" : "more"); } return; }
+  const el = (ev.target.closest ? ev.target : document.body).closest("[data-i],[data-claim],[data-go],[data-v],[data-step],[data-lang],[data-tab],[data-map],[data-jump],[data-open],[data-ptab],#closeev");
   if (!el) return;
+  if (el.dataset.open){ const o = $("#hx" + el.dataset.open).classList.toggle("open");
+    el.setAttribute("aria-expanded", o); el.dataset.tip = t(o ? "dShut" : "dOpen"); el.setAttribute("aria-label", el.dataset.tip); tip.classList.remove("on"); return; }
+  if (el.dataset.ptab) return setPane(el.dataset.ptab);
   if (el.dataset.tab){ const box = el.closest(".tabs");
     box.querySelectorAll(".tab").forEach(b => b.classList.toggle("on", b === el));
     box.querySelectorAll(".tp").forEach(x => x.classList.toggle("on", x.dataset.tp === el.dataset.tab)); return; }
   if (el.id === "closeev") return closeEvidence();
+  if (el.dataset.map) return setMap(el.dataset.map);
+  if (el.dataset.jump){
+    const to = document.querySelector(el.dataset.jump); if (!to) return;
+    const pane = to.closest("[data-pane]"); if (pane) setPane(pane.dataset.pane);
+    const tab = el.dataset.jtab && to.querySelector(`.tab[data-tab="${el.dataset.jtab}"]`); if (tab) tab.click();
+    return to.scrollIntoView({behavior: REDUCED ? "auto" : "smooth", block: "start"});
+  }
   if (el.dataset.lang) return setLang(el.dataset.lang);
   if (el.dataset.step) return step(+el.dataset.step);
   if (el.dataset.v) return show(el.dataset.v);
@@ -1815,6 +2432,7 @@ document.addEventListener("click", ev => {
   if (el.dataset.claim){
     const same = el.dataset.pid === CURRENT, id = "claim-" + el.dataset.claim;
     if (!same) show(el.dataset.pid);
+    if (CURRENT === el.dataset.pid) setPane("c");
     setTimeout(() => { const el = document.getElementById(id); if (!el) return;
       if (el.tagName === "DETAILS" && !el.open) toggleFold(el);
       el.scrollIntoView({behavior: REDUCED ? "auto" : "smooth", block: "start"});
@@ -1834,11 +2452,15 @@ document.addEventListener("mouseover", ev => {
   if (!el){ tip.classList.remove("on"); return; }
   if (el.dataset.tipc !== undefined){
     const c = CITES[+el.dataset.tipc], q = c.quote || "";
-    tip.innerHTML = `<div class="tt"><span class="sw" style="background:${KCOL[c._k] || "#2a55e5"}"></span>${esc(locText(c))}</div>${q ? "“" + esc(q.length > 200 ? q.slice(0, 197) + "…" : q) + "”" : ""}`;
+    tip.innerHTML = `<div class="tt"><span class="sw" style="background:${KCOL[c._k] || "#a9b8ff"}"></span>${esc(locText(c))}</div>${q ? "“" + esc(q.length > 200 ? q.slice(0, 197) + "…" : q) + "”" : ""}`;
   } else tip.innerHTML = `<div class="tt">${esc(el.dataset.tip)}</div>${esc(el.dataset.tipb || "")}`;
   tip.classList.add("on");
 });
 const hideTip = () => tip.classList.remove("on");
+document.addEventListener("mouseover", ev => {
+  const el = (ev.target.closest ? ev.target : document.body).closest("#panal [data-go], #panal [data-claim]");
+  hoverMap(el && !el.closest("#chart") ? el : null);
+});
 addEventListener("scroll", hideTip, {capture: true, passive: true});
 addEventListener("hashchange", hideTip);
 document.addEventListener("mousemove", ev => {
@@ -1848,18 +2470,162 @@ document.addEventListener("mousemove", ev => {
   tip.style.left = x + "px"; tip.style.top = y + "px";
 });
 
+
+// ---- the intro page: shown on arrival (not when the address names a paper, nor again in the same tab)
+
+// ---- the annotated PDF: every page of the paper's own PDF, and beside it the review's notes, each at the height of the passage it cites
+const READER = $("#reader");
+let RDPID = null;
+function readerItems(d){
+  const r = d.review || {}, main = mainPdf(d.paper_id), ev = evMap(d), out = [];
+  const add = (k, color, head, title, text, cs) => {
+    const seen = new Set();
+    for (const c of cs || []){
+      if (c.source !== main || !c.page || seen.has(c.page)) continue;
+      const e = D.evidence[key(c)]; if (!e || e.kind !== "pdf") continue;
+      seen.add(c.page);
+      out.push({k, color, head, title, text, quote: c.quote || "", page: +c.page, rects: e.rects || [],
+                y: e.rects && e.rects.length ? Math.min(...e.rects.map(x => x[1])) : .06});
+    }
+  };
+  for (const p of r.documented_problems || [])
+    add("prob", p.severity === "minor" ? "#f6dc9a" : "#ff9e80", `${tm("SEV", p.severity)}${p.category ? " · " + p.category : ""}`, "", p.problem, p.citations);
+  for (const e of r.evidence_check || []){
+    const l = label(e) || "Cannot be assessed", cl = (d.claims || []).find(c => c.id === e.claim_id) || {};
+    add("claim", lcol(l), `${e.claim_id} · ${tm("L", l)}`, cl.statement || "", e.rationale || "",
+        [...(cl.citations || []), ...(e.evidence || []).flatMap(x => x.citations || [])]);
+  }
+  for (const q of r.questions_for_authors || []) add("q", "#c9b6ff", t("rdQ1"), "", q.question || "", q.citations);
+  out.sort((a, b) => a.page - b.page || a.y - b.y);
+  out.forEach((it, i) => it.n = i + 1);
+  return out;
+}
+function openReader(pid){
+  const d = D.dossiers.find(x => x.paper_id === pid), R = (D.reading || {})[pid];
+  if (!d || !R) return;
+  RDPID = pid; closeEvidence(); hideTip();
+  const items = readerItems(d), by = {}, n = {prob: 0, claim: 0, q: 0};
+  for (const it of items){ (by[it.page] = by[it.page] || []).push(it); n[it.k]++; }
+  $("#rdK").textContent = t("rdK", R.src);
+  $("#rdT").innerHTML = `${esc(short(d))} <span class="soft">${esc(t("rdN", items.length, R.n))}</span>`;
+  $("#rdF").innerHTML = [["all", items.length, "var(--ink2)"], ["prob", n.prob, "#ff9e80"], ["claim", n.claim, "#a9b8ff"], ["q", n.q, "#c9b6ff"]]
+    .map(([k, m, c]) => `<button data-rdf="${k}" class="${k === "all" ? "on" : ""}" style="--c:${c}">${k === "all" ? "" : "<i></i>"}${esc(t("rdF")[k])}<em>${m}</em></button>`).join("");
+  let h = `<p class="rintro">${esc(t("rdIntro"))}</p>`;
+  let notes = "";
+  h += `<div class="rdoc"><div class="rpages">`;
+  R.pages.forEach((pk, i) => {
+    const p = D.pages[pk], pno = i + 1, its = by[pno] || [];
+    h += `<div class="rdpg" data-pg="${pno}"><div class="rpage" style="aspect-ratio:${p.w}/${p.h}"><img ${i > 1 ? 'loading="lazy" ' : ""}src="${esc(p.img)}" alt="${esc(t("pageW", pno))}"><span class="rpn">${pno}</span>` +
+      its.map(it => it.rects.map(q => `<i class="rhl" data-k="${it.k}" data-n="${it.n}" style="--c:${it.color};left:${q[0] * 100}%;top:${q[1] * 100}%;width:${q[2] * 100}%;height:${q[3] * 100}%"></i>`).join("") +
+        `<b class="rpin" data-k="${it.k}" data-n="${it.n}" style="--c:${it.color};top:${it.y * 100}%">${it.n}</b>`).join("") +
+      `</div></div>`;
+    notes += its.map(it => `<article class="rc" data-k="${it.k}" data-n="${it.n}" data-pg="${pno}" data-y="${it.y}" style="--c:${it.color}">` +
+        `<div class="rch"><b>${it.n}</b><span>${esc(it.head)}</span></div>${it.title ? `<div class="rct">${esc(it.title)}</div>` : ""}` +
+        `${it.text ? `<p>${esc(it.text)}</p>` : ""}${it.quote ? `<div class="rq">“${esc(it.quote.length > 220 ? it.quote.slice(0, 219) + "…" : it.quote)}”</div>` : ""}</article>`).join("");
+  });
+  h += `</div><div class="rcol">${notes || `<div class="rempty">${esc(t("rdNone"))}</div>`}</div></div>`;
+  const B = $("#rdB"); B.innerHTML = h; B.dataset.f = "all";
+  READER.hidden = false; READER.scrollTop = 0;
+  READER.classList.add("off"); void READER.offsetWidth; READER.classList.remove("off");
+  layoutReader();
+  if (!REDUCED) [...B.querySelectorAll(".rdpg, .rc")].filter(e => e.offsetTop < innerHeight).slice(0, 8).forEach((r, i) =>
+    r.animate([{opacity: 0, transform: "translateY(22px)"}, {opacity: 1, transform: "none"}], {duration: 560, delay: 120 + i * 90, easing: EASE_CSS, fill: "backwards"}));
+  $("#rdX").focus({preventScroll: true});
+}
+function closeReader(){
+  if (READER.hidden) return;
+  READER.classList.add("off"); RDPID = null;
+  setTimeout(() => { if (!RDPID){ READER.hidden = true; $("#rdB").innerHTML = ""; } }, REDUCED ? 0 : 400);
+}
+// notes go at the height of their passage; when two would overlap the later one moves down, and a page grows if its notes need it
+function layoutReader(){
+  if (READER.hidden || matchMedia("(max-width:860px)").matches) return;
+  const B = $("#rdB"), col = B.querySelector(".rcol"); if (!col) return;
+  const pg = {}; for (const r of B.querySelectorAll(".rdpg")) pg[r.dataset.pg] = [r.offsetTop, r.offsetHeight];
+  let y = 0;
+  for (const c of col.querySelectorAll(".rc")){
+    if (!c.offsetHeight) continue;
+    const [t0, H] = pg[c.dataset.pg] || [0, 0], top = Math.max(t0 + c.dataset.y * H - 14, y);
+    c.style.transform = `translateY(${top}px)`; y = top + c.offsetHeight + 12;
+  }
+  col.style.minHeight = y + "px";
+}
+new ResizeObserver(() => layoutReader()).observe(READER);
+READER.addEventListener("click", ev => {
+  const f = ev.target.closest("[data-rdf]");
+  if (f){ $("#rdB").dataset.f = f.dataset.rdf; $("#rdF").querySelectorAll("button").forEach(b => b.classList.toggle("on", b === f)); layoutReader(); return; }
+  if (ev.target.closest("[data-rd=close]")){ closeReader(); return; }
+  const m = ev.target.closest(".rpin,.rhl,.rc");
+  if (m && m.classList.contains("rc")){ m.classList.toggle("open"); layoutReader(); }
+  if (m){  // a mark on the page brings its note into view, a note its passage
+    const n = m.dataset.n, other = m.classList.contains("rc") ? READER.querySelector(`.rpin[data-n="${n}"]`) : READER.querySelector(`.rc[data-n="${n}"]`);
+    if (other){ const r = other.getBoundingClientRect(); if (r.top < 90 || r.bottom > innerHeight) other.scrollIntoView({block: "center", behavior: REDUCED ? "auto" : "smooth"}); }
+  }
+});
+let RDON = null;
+READER.addEventListener("mouseover", ev => {
+  const m = ev.target.closest("[data-n]"), n = m ? m.dataset.n : null;
+  if (n === RDON) return; RDON = n;
+  READER.querySelectorAll(".on[data-n]").forEach(e => e.classList.remove("on"));
+  if (n) READER.querySelectorAll(`[data-n="${n}"]`).forEach(e => e.classList.add("on"));
+});
+window.addEventListener("keydown", ev => {
+  if (READER.hidden) return;
+  if (ev.key === "Escape"){ ev.stopImmediatePropagation(); ev.preventDefault(); closeReader(); }
+  else if (ev.key === "ArdpgLeft" || ev.key === "ArdpgRight") ev.stopImmediatePropagation();
+}, true);
+document.addEventListener("click", ev => { if (ev.target.closest && ev.target.closest("[data-read]")) openReader(CURRENT); });
+const INTRO = $("#intro");
+function introStats(){
+  const ds = D.dossiers || [];
+  if (!ds.length) return "";
+  const claims = ds.reduce((a, d) => a + (d.claims || []).length, 0);
+  const cites = ds.reduce((a, d) => a + (((d.run || {}).citations_verified) || 0), 0);
+  const cost = RUN.cost_usd != null ? RUN.cost_usd : (RUN.usage || {}).cost_usd;
+  const st = [[ds.length, "inSP"], [claims, "inSC"]];
+  if (cites) st.push([cites, "inSQ"]);
+  if (cost != null) st.push(["$" + (+cost).toFixed(2), "inST"]);
+  return st.map(([v, k]) => `<div><b>${esc(String(v))}</b><span>${esc(t(k))}</span></div>`).join("");
+}
+function drawIntro(){ $("#iStats").innerHTML = introStats(); $("#iMore").innerHTML = window.INTRO_ACT ? window.INTRO_ACT() : ""; }
+function openIntro(){
+  drawIntro(); INTRO.hidden = false; INTRO.classList.remove("out");
+  INTRO.querySelectorAll(".rise").forEach(e => { e.style.animation = "none"; e.offsetWidth; e.style.animation = ""; });
+  setTimeout(() => { const b = INTRO.querySelector(".igo"); if (b) b.focus({preventScroll: true}); }, 400);
+}
+function closeIntro(){
+  if (INTRO.hidden || INTRO.classList.contains("out")) return;
+  INTRO.classList.add("out");
+  try { sessionStorage.setItem("introSeen", "1"); } catch (e) {}
+  setTimeout(() => { if (INTRO.classList.contains("out")) INTRO.hidden = true; }, REDUCED ? 0 : 700);
+}
+window.closeIntro = closeIntro;
+window.paintIntro = () => { if (!INTRO.hidden) drawIntro(); };
+LANG_HOOKS.push(() => { if (!INTRO.hidden) drawIntro(); });
+INTRO.addEventListener("click", ev => {
+  const el = ev.target.closest ? ev.target.closest("[data-intro],[data-lx]") : null;
+  if (el) closeIntro();
+});
+document.addEventListener("keydown", ev => { if (!INTRO.hidden && (ev.key === "Escape" || ev.key === "Enter") && !ev.target.closest("[data-lx]")) closeIntro(); }, true);
+
 (function init(){
-  $("#ros").innerHTML = READOUTS.map(([k]) => `<div class="ro"><span class="lab" id="rol-${k}"></span><span class="fig" id="ro-${k}"></span><div class="rs" id="rs-${k}"></div>` +
-    (k === "q" || k === "p" ? `<span class="ring" id="rg-${k}"></span>` : `<span class="mi">${ICON[k]}</span>`) + `</div>`).join("");
+  $("#meter").innerHTML = ["s", "c"].map(k => `<div class="mt"><span class="ml">${ICON[k]}<span id="rol-${k}"></span></span><span class="fig" id="ro-${k}"></span><div class="rs" id="rs-${k}"></div></div>`).join("");
   staticText();
   renderNav();
   fillSum();
   CHART = new Iso($("#chart"));
   let pend = 0;  // the tab marker follows its tab when the page is resized
-  new ResizeObserver(() => { cancelAnimationFrame(pend); pend = requestAnimationFrame(() => { if (CURRENT) moveNav(CURRENT); }); }).observe($("#main"));
+  new ResizeObserver(() => { cancelAnimationFrame(pend); pend = requestAnimationFrame(() => { if (CURRENT){ moveNav(CURRENT); movePind(); } }); }).observe($("#main"));
   const fromHash = () => { const h = decodeURIComponent(location.hash.slice(1)); return D.dossiers.some(d => d.paper_id === h) ? h : "summary"; };
   show(fromHash());
   window.addEventListener("hashchange", () => show(fromHash()));
+  let seen = false;
+  try { seen = sessionStorage.getItem("introSeen") === "1"; } catch (e) {}
+  if (fromHash() === "summary" && !seen) openIntro();
+  const br = document.querySelector(".bar .brand");
+  br.setAttribute("role", "button"); br.tabIndex = 0;
+  br.addEventListener("click", openIntro);
+  br.addEventListener("keydown", e => { if (e.key === "Enter") openIntro(); });
 })();
 </script>
 </body>

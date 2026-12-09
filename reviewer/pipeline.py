@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 import re
 import threading
 import time
@@ -15,6 +16,8 @@ from pathlib import Path
 
 from . import prompts, schemas
 from .checks import number_audit, quantifier_leads, run_text_checks, shared_resource_signals
+from .resources import cited_resources
+from .resources import prompt_block as resources_prompt
 from .ingest import bundle_for_prompt, load_paper
 from .locate import CitationResolver, verify_citations
 from .render import render_dossier
@@ -210,6 +213,8 @@ def verify_problems(llm, paper_id: str, review: dict, log_notes: list, log=print
         if not v:
             kept.append(p)
             continue
+        if v.get("verdict") == "duplicate" and not _has_kept_twin(i, p, probs, by_idx):
+            v = dict(v, verdict="confirmed")  # its twin was dropped too (or is not on the list): one copy stays
         if v.get("verdict") in ("not_shown", "duplicate"):
             log_notes.append(f"problem dropped by verifier ({v.get('verdict')}): {p.get('problem', '')[:90]} "
                              f"({v.get('reason', '')[:120]})")
@@ -301,7 +306,8 @@ def _ceiling(claims: list, review: dict, log_notes: list) -> None:
         why.append("a critical documented problem")
     if any(e.get("label") == "Contradicted" and e.get("claim_id") in primary for e in review.get("evidence_check", [])):
         why.append("a primary claim is contradicted")
-    if any(set(x.get("claim_ids") or []) & primary for x in review.get("data_code_check", {}).get("failed", []) or []):
+    if any(set(x.get("claim_ids") or []) & primary for x in review.get("data_code_check", {}).get("failed", []) or []
+           if any(str(c.get("source", "")).startswith("repro/") for c in x.get("citations") or [])):
         why.append("a reproduction of a primary claim failed")
     if why:
         return
@@ -330,7 +336,10 @@ def assign_rubric_labels(review: dict) -> dict:
     referee = {cid for p in probs if p.get("severity") in ("major", "critical")
                for cid in (p.get("contradicts_claims") or [])}
     major = {cid for p in probs if p.get("severity") == "major" for cid in (p.get("claim_ids") or [])}
-    failed = {cid for x in review.get("data_code_check", {}).get("failed", []) or [] for cid in (x.get("claim_ids") or [])}
+    # a failed check counts against a claim only if it is a real recomputation: one that cites a reproduction output
+    failed = {cid for x in review.get("data_code_check", {}).get("failed", []) or []
+              if any(str(c.get("source", "")).startswith("repro/") for c in x.get("citations") or [])
+              for cid in (x.get("claim_ids") or [])}
     for e in review.get("evidence_check", []):
         v, cid = e.get("verdict"), e.get("claim_id")
         if v == "Supported":
@@ -395,6 +404,7 @@ class _Paper:
     leads_txt: str
     signals: dict
     resolver: CitationResolver
+    resources: list
 
 
 def text_layer_warning(bundle) -> str:
@@ -420,9 +430,15 @@ def _prepare(folder: Path, repro: Path, cfg: dict) -> _Paper:
                           f"{' locator=' + h['citation'].get('locator', '') if h['citation'].get('locator') else ''} "
                           f"quote=\"{h['citation']['quote'][:160]}\"" for h in leads) or "- none"
     text = bundle_for_prompt(b, cfg.get("max_profile_chars", 60_000))
+    try:  # rule 5(a)(ii): what the paper itself cites, and whether the folder holds it (offline, no model call)
+        res = cited_resources(b)
+    except Exception:
+        res = []
+    if res:
+        text += "\n\n" + resources_prompt(res)
     return _Paper(bundle=b, bundle_block={"type": "text", "text": text, "cache_control": {"type": "ephemeral"}},
                   auto=run_text_checks(b), leads=leads, leads_txt=leads_txt, signals=shared_resource_signals(b),
-                  resolver=CitationResolver(b, repro))
+                  resolver=CitationResolver(b, repro), resources=res)
 
 
 def _hunt_models(cfg: dict, default: str) -> dict:
@@ -505,6 +521,27 @@ def _review_with_agent(llm, p: _Paper, cfg: dict, folder: Path, repro: Path, tra
     return review, extract_future.result()
 
 
+def _has_kept_twin(i: int, p: dict, probs: list, by_idx: dict) -> bool:
+    """A problem the referee calls a duplicate is dropped only while a copy of it stays. Its copies are the problems
+    that share a quoted passage with it or most of its wording. If a copy is kept, this one goes. If its only copies
+    are themselves called duplicates (two findings each named the copy of the other), the first of them stays."""
+    def verdict(j):
+        return (by_idx.get(j) or {}).get("verdict")
+    def quotes(x):
+        return {" ".join((c.get("quote") or "").split()).lower() for c in x.get("citations", [])} - {""}
+    def words(x):
+        return set(re.findall(r"[a-z]{4,}", (x.get("problem") or "").lower()))
+    q, w = quotes(p), words(p)
+    def alike(x):
+        wx = words(x)
+        return bool(q & quotes(x)) or (len(w & wx) >= 0.4 * max(1, min(len(w), len(wx))) and len(w & wx) >= 3)
+    twins = [j for j in range(len(probs)) if j != i and alike(probs[j])]
+    if any(verdict(j) not in ("not_shown", "duplicate") for j in twins):
+        return True
+    dups = [j for j in twins if verdict(j) == "duplicate"]
+    return min(dups) < i if dups else True
+
+
 def _merge_hunts(review: dict, futures: list, p: _Paper, audit: list, notes: list) -> int:
     extra = []
     for fut in futures:
@@ -516,6 +553,9 @@ def _merge_hunts(review: dict, futures: list, p: _Paper, audit: list, notes: lis
             notes.append(f"independent error hunt part skipped ({type(e).__name__}: {str(e)[:120]})")
     for x in extra:
         x["found_by"] = "independent error hunt"
+        # the hunt runs before the claims are extracted and never sees them: any claim id it writes is invented.
+        # Problems are tied to claims only by the second referee (--link-claims), against the real list.
+        x["claim_ids"] = []
     review["documented_problems"] = review.get("documented_problems", []) + extra
     return len(extra)
 
@@ -534,6 +574,18 @@ def _verified_auto_checks(p: _Paper) -> list:
             h["citation"] = {"paper_id": p.bundle.paper_id, "source": r.source, "page": r.page, "section": r.section,
                              "locator": r.locator, "quote": h["citation"]["quote"], "match": r.status}
             out.append(h)
+    return out
+
+
+def _verified_resources(p: _Paper) -> list:
+    """Each cited resource keeps the place where the paper names it only if that place verifies like any citation."""
+    out = []
+    for x in p.resources:
+        c = x.get("citation")
+        r = p.resolver.resolve(c) if c else None
+        x = dict(x, citation={"paper_id": p.bundle.paper_id, "source": r.source, "page": r.page, "section": r.section,
+                              "locator": r.locator, "quote": c["quote"], "match": r.status} if r is not None and r.ok else None)
+        out.append(x)
     return out
 
 
@@ -589,6 +641,7 @@ def review_paper(folder: Path, out_root: Path, make_llm, cfg: dict, log=print) -
         dossier = {"paper_id": pid, "summary": _limit_words(extract.get("summary", "")), "study": extract.get("study", {}),
                    "claims": claims, "corrections_or_errata": extract.get("corrections_or_errata", ""),
                    "review": review, "automated_checks": _verified_auto_checks(p), "shared_resource_signals": p.signals,
+                   "cited_resources": _verified_resources(p),
                    "files": [{"path": f.rel_path, "kind": f.kind, "sha256": f.sha256, "bytes": f.size}
                              for f in p.bundle.data_files],
                    "reproduction_steps": trace, "postprocessing_notes": notes, "number_leads": p.leads,
@@ -597,6 +650,12 @@ def review_paper(folder: Path, out_root: Path, make_llm, cfg: dict, log=print) -
         err = f"{type(e).__name__}: {e}"
         log(f"[{folder.name}] ERROR: {err}")
         (out / "error.txt").write_text(traceback.format_exc(), encoding="utf-8")
+        if extract is None:  # the review failed after the extraction finished: keep its summary and claims
+            try:
+                fut = locals().get("extract_future")
+                extract = fut.result(timeout=0) if fut is not None and fut.done() else None
+            except Exception:
+                extract = None
         dossier = _fallback_dossier(folder.name, extract, err)
         dossier["reproduction_steps"] = trace
         dossier["shared_resource_signals"] = {}
@@ -617,6 +676,13 @@ def review_paper(folder: Path, out_root: Path, make_llm, cfg: dict, log=print) -
     return dossier
 
 
+def _write_whole(path: Path, text: str) -> None:
+    """Write through a temporary file: a run stopped half-way never leaves a truncated dossier behind."""
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
+
+
 def _write_outputs(out: Path, folder: Path, dossier: dict, audit: list, extract, trace: list, log) -> None:
     try:
         md = render_dossier(dossier)
@@ -628,9 +694,9 @@ def _write_outputs(out: Path, folder: Path, dossier: dict, audit: list, extract,
         dossier.update(_fallback_dossier(folder.name, extract, f"rendering failed: {type(e).__name__}: {e}"))
         dossier.update({"run": run, "reproduction_steps": trace, "shared_resource_signals": {}})
         md = render_dossier(dossier)
-    (out / "dossier.json").write_text(json.dumps(dossier, indent=2, ensure_ascii=False), encoding="utf-8")
-    (out / "citation_audit.json").write_text(json.dumps(audit, indent=2, ensure_ascii=False), encoding="utf-8")
-    (out / "dossier.md").write_text(md, encoding="utf-8")
+    _write_whole(out / "dossier.json", json.dumps(dossier, indent=2, ensure_ascii=False))
+    _write_whole(out / "citation_audit.json", json.dumps(audit, indent=2, ensure_ascii=False))
+    _write_whole(out / "dossier.md", md)
 
 
 def refinalize_dossier(folder: Path, out_root: Path, log=print) -> dict | None:
@@ -642,14 +708,19 @@ def refinalize_dossier(folder: Path, out_root: Path, log=print) -> dict | None:
     path = out / "dossier.json"
     if not path.is_file():
         return None
-    d = json.loads(path.read_text(encoding="utf-8"))
-    if d.get("error"):
+    try:
+        d = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(d, dict) or d.get("error"):
+            return None
+        signals = shared_resource_signals(load_paper(folder))
+    except Exception as e:  # a damaged dossier is not reused: the paper is reviewed again
+        log(f"[{folder.name}] the saved dossier cannot be reused ({type(e).__name__}); reviewing the paper again")
         return None
-    d["shared_resource_signals"] = shared_resource_signals(load_paper(folder))
+    d["shared_resource_signals"] = signals
     notes = d.setdefault("postprocessing_notes", [])
     d["review"] = calibrate_recommendation(d.get("claims", []), d.get("review", {}), notes)
     d["postprocessing_notes"] = list(dict.fromkeys(notes))
-    path.write_text(json.dumps(d, indent=2, ensure_ascii=False), encoding="utf-8")
+    _write_whole(path, json.dumps(d, indent=2, ensure_ascii=False))
     (out / "dossier.md").write_text(render_dossier(d), encoding="utf-8")
     log(f"[{folder.name}] reused existing dossier (re-finalised deterministically)")
     return d

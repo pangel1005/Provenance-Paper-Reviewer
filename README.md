@@ -1,32 +1,119 @@
-# Traceable Paper Reviewer — AI Robotix Hackathon
+# Provenance — a traceable paper reviewer
 
-An AI system that reviews every paper in a collection, **re-runs the analyses it can from the supplied data**,
-and writes one review dossier per paper plus a collection summary, in which **every finding points to a
-verbatim, machine-verified location** (paper ID + file + PDF page + section/table/figure, or data sheet + row/cell,
-or reproduction script + line).
+*AI Robotix Hackathon entry.* Provenance reads each paper in a collection together with its supplements, data and
+code. It **re-runs the analyses it can** in an isolated Python sandbox and labels every main claim **Verified**,
+**Contradicted** or **Cannot be assessed**. It writes one review dossier per paper plus a collection summary.
 
-```
-python run_review.py --collection path/to/collection --out outputs
-```
+**Every finding points to a verbatim quote that code has found in the cited file**: paper ID + file + PDF page +
+section, or data sheet + cell, or reproduction script + line. A quote that cannot be found is removed, never shown.
 
-### For the judges: key, model, command
-
-| | |
+| Results on the starter collection (final run) | |
 |---|---|
-| **API key variable** | `ANTHROPIC_API_KEY`. The key is read only from the environment and never written anywhere. (Alternative: with only `GEMINI_API_KEY` set, the Gemini provider is used.) |
-| **Model** | `claude-haiku-5-5` on the Anthropic API for every stage, effort `medium` (`low` for intermediate tool steps). Gemini alternative: `gemini-4-hydrogen`. |
-| **Time and cost** | Starter collection (5 papers): **180 s wall-clock, $0.197 in total, about $0.04 per paper** in the documented run (section 6); later runs with the fully parallel pipeline took 132–167 s and $0.12–0.19. Planted-error recall 16/16 with Haiku; 8/8 on the hard set also with Sonnet or Opus as the main model (section 4) |
-| **Install** | `pip install -r requirements.txt` (Python ≥ 3.10) |
-| **Run** | `python run_review.py --collection <folder with one sub-folder per paper> --out <output folder>` |
-| **Check without a key** | `python run_review.py --collection <folder> --check` reads every paper and data file, runs the numeric checks and reports anything it cannot read (about 20 s for the starter collection) |
-| **Demo launcher (optional)** | `python launcher.py` (Windows: double-click `Iniciar_demo.bat`) opens one local page, reachable only from this computer: the viewer with the latest run and a **New review** button. Pick the papers and the engine (Claude Haiku, a local Ollama model, or the free check), press Run, and the same page shows the review as it happens: each paper's stages (read, analyse, verify, dossier) advance under the chart, the time and the cost tick, and each dossier joins the charts and the tabs the moment it is written. Earlier runs open in place. A run started from the Spanish page writes its dossiers in Spanish (`--lang es`). It runs `run_review.py` unchanged. The key comes from `ANTHROPIC_API_KEY`, or from `--key-file <file>` read when a run starts and passed only to that run |
-| **Docker (optional, tested)** | `docker build -t paper-reviewer .` then `docker run --rm -e ANTHROPIC_API_KEY -v <collection>:/data:ro -v <out>:/out paper-reviewer` |
-| **Results** | `<out>/<paper_id>/dossier.md` (one per paper), `<out>/collection_summary.md`, `<out>/run_report.json` (time, tokens, cost), and **`<out>/index.html`**, an offline viewer (one self-contained file, no network) where every citation opens the cited PDF page with the passage highlighted, the cited table cell or the reproduction-script line; its *claim landscape* draws every claim of the collection as a 3D block (height: verified quotes behind it; colour: its label), each paper's *evidence skyline* shows which pages, tables and scripts the quotes come from, and a honeycomb draws one hexagon per verified quote, coloured by source (paper, supplement, data, reproduction); every block and hexagon opens its source. The page is a dashboard with the chart in the middle: the papers and a heatmap of problems by category on the left, the figures (quotes, reproductions, time, cost) and the contradicted claims on the right, and under the chart the run's timeline (one bar per paper; in the demo launcher, also the New review button); the editor's findings and the honeycomb follow below. A paper shows its summary and recommendation on the left, its figures and contradicted claims on the right and its questions for the authors underneath; its problems and claims are folded rows (one line each) that open on click or from the chart. It is one fixed layout: switching paper (tabs at the top, arrows or the <kbd>←</kbd> <kbd>→</kbd> keys) keeps it in place and re-sets its figures, 3D blocks and sections, which roll, grow and stretch to the new values. Its labels are in Spanish or English (switch at the top); the review text is in the language of the run (English by default, Spanish with `--lang es`); each citation is a small chip that shows its quote on hover, and secondary detail (a claim's evidence items, missing information, scripts) opens on demand |
+| Papers / main claims | 5 papers, 28 claims: **15 Verified · 7 Contradicted · 6 Cannot be assessed** |
+| Citations | **358 verified** verbatim in the dossiers; 4 that did not verify were removed automatically |
+| Planted-error test (8 hard errors) | **7/8** found in the final validation run, 8/8 in earlier runs of the same settings ([section 4](#4-results)) |
+| Time and cost | **2 minutes and $0.22 for all 5 papers** (≈ $0.045 per paper), Claude Haiku 5.5 |
 
-Papers from any field are accepted in the starter folder layout. The system reads PDF, CSV/TSV, Excel, ODS, Stata,
-SPSS, Parquet/Feather, R data, Word, JSON/text and code files, and ZIP archives (listed and opened in the sandbox).
-All papers are reviewed in parallel (up to 8; `--workers` changes it). Web search and retrieval are not available to
-the model.
+---
+
+## Quick start (about 3 minutes)
+
+Python 3.10 or newer.
+
+```bash
+git clone https://github.com/pangel1005/provenance-paper-reviewer.git
+cd provenance-paper-reviewer
+pip install -r requirements.txt
+```
+
+**1. Check the papers without a key (free, about 20 s).** This reads every PDF and data file and runs the numeric
+checks, with no model calls:
+
+```bash
+python run_review.py --collection path/to/AI_Robotix_Hackathon_Papers --check
+```
+
+**2. Run the review.** The key is read from the environment only. It is never written to disk or logged.
+
+```bash
+export ANTHROPIC_API_KEY=sk-ant-...        # Windows PowerShell:  $env:ANTHROPIC_API_KEY="sk-ant-..."
+python run_review.py --collection path/to/AI_Robotix_Hackathon_Papers --out outputs/run1
+```
+
+**3. Read the results.**
+
+* `outputs/run1/index.html`: an offline page. Click any citation to open the cited PDF page with the quote
+  highlighted, or the table cell or script line. Each paper also has an **Annotated PDF** view, with the review's
+  notes in the margin beside the passages they cite.
+* `outputs/run1/<paper_id>/dossier.md`: the review dossier, one per paper.
+* `outputs/run1/collection_summary.md`: the collection summary.
+* `outputs/run1/run_report.json`: time, tokens and cost per paper.
+
+`--collection` also accepts a single paper folder, or a folder holding just a PDF.
+
+## Or use the demo page
+
+```bash
+python launcher.py            # Windows: double-click Iniciar_demo.bat
+```
+
+This opens `http://127.0.0.1:8770`, a page served only to this computer. It shows an introduction, then the latest
+review. To review new papers:
+
+1. Press **Upload papers** and drop a paper's PDF, a paper folder, or a folder of papers. You can also click to choose a folder, or choose one or more PDFs.
+2. Pick the engine: **Claude Haiku 5.5** (paste the key; it stays in memory only while the page is open) or
+   **Check only** (free, no model).
+3. Press **Run the review**. Each paper appears as soon as its review is done.
+
+The page switches between English and Spanish (**EN / ES**). The language of the page is the language of the
+dossiers it starts. `python launcher.py --key-file <file>` reads the key from a file when a run starts, so it never
+has to be typed or shown.
+
+## What a dossier contains
+
+The seven required sections, in this order:
+
+1. **Summary** of the paper: design, sample and data sources.
+2. **Main claims**, with what each one reports.
+3. **Evidence check**: each claim labelled **Verified**, **Contradicted** or **Cannot be assessed**, with a confidence
+   level, the reason and the cited evidence.
+4. **Data and code check**: what was re-computed and matched, what failed, and what could not be run. The scripts
+   are saved under `repro/`, and the dossier lists the resources the paper itself cites.
+5. **Reporting gaps**: documented problems, kept apart from missing information.
+6. **Questions for the authors.**
+7. **Recommendation**, with its confidence.
+
+## Repository layout
+
+```
+run_review.py          command-line entry point (what the judges run)
+launcher.py            optional demo page: the same pipeline, started from the browser
+Iniciar_demo.bat       Windows shortcut for the demo page
+Dockerfile             optional container
+requirements.txt       pinned dependencies
+reviewer/              the pipeline (a Python package)
+  ingest.py, formats.py  read PDFs, tables, R/Stata/SPSS/Parquet, Word/HTML, code and archives
+  checks.py              deterministic numeric checks and cross-document number leads
+  resources.py           the data, code and materials a paper itself cites (rule 5(a)(ii))
+  pipeline.py            one paper end to end: claims, reproduction agent, error hunts, second referee, calibration
+  llm.py, gemini_llm.py  model clients (Anthropic by default; Gemini as an alternative)
+  prompts.py, schemas.py all model instructions and JSON schemas
+  jsoncheck.py           schema validation and repair of model answers
+  sandbox.py             runs the reviewer's Python in an isolated process with no network
+  locate.py              finds every quote in its file and rewrites its location; drops what it cannot find
+  render.py              dossier.md and collection_summary.md
+  collection.py          cross-paper overlaps and the collection summary
+  viewer.py              the offline index.html
+  xlsx_cache.py          each Excel sheet parsed once per run
+tests/test_offline.py  30 tests that need no key, no data and no network: python tests/test_offline.py
+benchmarks/            planted-error sets v1–v3 (what is changed in which paper, and what a reviewer should say)
+tools/                 plant errors, score a run, summarise a run, run the full API validation
+docs/                  write-up (English and Spanish)
+```
+
+The system accepts papers from any field in the starter folder layout. It reads PDF, CSV/TSV, Excel, ODS, Stata,
+SPSS, Parquet/Feather, R data, Word, JSON/text and code files, and ZIP archives. Papers are reviewed in parallel
+(up to 8; `--workers` changes this). The model has no web search or retrieval tool.
 
 ---
 
@@ -112,6 +199,7 @@ Useful options:
 | `--fallbacks m1 m2 …` | built-in chain | Gemini models used when a model's quota is exhausted |
 | `--workers` | all papers (max 8) | papers reviewed in parallel |
 | `--max-steps` | 8 | Python executions per paper |
+| `--fetch-cited auto\|all\|off` | `auto` | download the public data and code a paper itself cites when its folder holds only its PDF (section 7) |
 | `--link-claims` | off | the second referee ties each problem to the claims it bears on (error-hunt findings can then change a claim's label); not yet benchmarked |
 | `--papers a b` | all | review a subset |
 | `--lang en\|es` | `en` (or `$REVIEW_LANG`) | language of the dossiers' text. `es` writes every free-text field (summary, problems, questions, rationale, collection summary) in Spanish; quotes stay verbatim in the language of the source, and file names, labels and schema values are unchanged |
@@ -145,46 +233,21 @@ key), a local Ollama model (free, slow), or `--check` (free, no model). Each run
 `outputs/demo_<date-time>`; earlier runs are listed in the New review panel and open in place. The language of the
 page is the language of the dossiers it starts (`--lang es` or `en`).
 
-Offline tests (no key, no data): `python tests/test_offline.py` (20 tests: citation resolver, numeric checks,
-calibration, second referee, JSON repair and schema conformance, patch repair, concurrent schema fallback,
-two-phase agent, rubric labels, cache warm-up order, Excel sheet cache, recommendation ceiling, linking hunt
-problems to claims, scanned-PDF warning, papers without a PDF or with a corrupt one, wrong-key stop).
+Offline tests (no key, no data, no network): `python tests/test_offline.py` (30 tests). See the repository
+layout at the top for where each part of the code lives.
 
-Code layout:
-
-```
-run_review.py            CLI: options, presets, papers in parallel, collection summary, run report, viewer
-launcher.py              one local page: the viewer + a New review button that runs run_review.py and fills the page live
-reviewer/
-  pipeline.py            one paper end to end: _prepare -> [_extract_claims | _start_hunts | _review_with_agent]
-                         -> _merge_hunts -> verify_problems -> calibrate_recommendation -> _write_outputs
-  prompts.py, schemas.py all model instructions and JSON schemas
-  llm.py                 Claude client: structured calls, agent loop with run_python, usage/cost, JSON repair
-  gemini_llm.py          the same interface for Gemini (alternative provider)
-  jsoncheck.py           schema validation + deterministic conform for prompt-specified JSON
-  xlsx_cache.py          each Excel sheet parsed once per run, shared by ingest and the reproduction scripts
-  ingest.py, formats.py  reading PDFs, tables (parallel parsing of large workbooks), R/Stata/SPSS/…, code, docs
-  checks.py              deterministic numeric checks, cross-document leads, shared-resource signals
-  locate.py              citation resolver: finds each quote in the real file and rewrites its location
-  sandbox.py             isolated Python execution for the reproduction agent
-  render.py, viewer.py   dossier markdown, collection summary, offline HTML viewer
-  collection.py          cross-paper overlaps and the collection synthesis
-tools/                   planted-error generator and scorer (benchmarks v1–v3), run summary, API validation script
-tests/test_offline.py    tests that need no key and no data
-```
-
-To measure recall on planted errors: `python tools/plant_errors.py --src <collection> --dst <copy> --spec tools/planted_spec_v2.json`,
+To measure recall on planted errors: `python tools/plant_errors.py --src <collection> --dst <copy> --spec benchmarks/planted_v2.json`,
 run the reviewer on the copy, then `python tools/score_planted.py --out <run> --key <copy>/../planted_answer_key.json`.
 The scorer reports, for each planted error, whether it was detected and whether the claim the review ties it to is
 labelled *Contradicted* (the rubric's label). `python tools/summarize_run.py <run>` prints time, cost, labels,
 recommendations, citations and any error of a finished run; `bash tools/validate_api.sh` runs the offline tests, the
 v3 planted set (scored) and the starter collection with the final settings in one command.
 
-## 4. Results on the starter collection
+## 4. Results
 
 ### Planted-error test (recall)
 
-`tools/planted_spec.json` plants five errors into copies of two papers — the kind judges plant: a changed
+`benchmarks/planted_v1.json` plants five errors into copies of two papers — the kind judges plant: a changed
 number in the abstract, a data file that disagrees with a figure legend, a results-text number that disagrees
 with the figure legend, a 95% CI that contradicts its P value, and a count that contradicts the paper's own
 wording ("nearly all" with 5 of 16). PDF edits are made with redaction + re-insertion, as an editor would.
@@ -204,10 +267,10 @@ wording ("nearly all" with 5 of 16). PDF edits are made with redaction + re-inse
 Three planted sets, all built with `tools/plant_errors.py`, which edits copies of the starter papers by
 redaction plus re-insertion, as an editor would:
 
-* **v2** (`tools/planted_spec_v2.json`, 8 errors, 4 papers). Number errors: an abstract value that disagrees
+* **v2** (`benchmarks/planted_v2.json`, 8 errors, 4 papers). Number errors: an abstract value that disagrees
   with a table or data, a data file that disagrees with a figure legend, a CI that contradicts its P value,
   "nearly all" with 5 of 16, an abstract P 0.11 → 0.011, and an abstract denominator 812 → 182.
-* **v3** (`tools/planted_spec_v3.json`, 8 *harder* errors, 4 papers, Mathys included). None of these is flagged
+* **v3** (`benchmarks/planted_v3.json`, 8 *harder* errors, 4 papers, Mathys included). None of these is flagged
   by our deterministic checks:
   * a Results percentage that disagrees with the Discussion;
   * a sample size changed in one sentence;
@@ -228,6 +291,10 @@ hand as false-positive candidates.
 |---|---|---|---|---|
 | v2 (8 number errors) | **8 / 8** | 8 / 8 | 155 s | $0.12 |
 | v3 (8 hard errors) | **8 / 8** | 8 / 8 | 233 s | $0.12 |
+| v3, final validation run of the submitted code (Dec 9) | **7 / 8** (missed H8) | 7 / 7 | 116 s | $0.19 |
+
+Results vary a little from run to run with the same model and settings. H8 (a sentence that contradicts the next
+one) is the plant that single runs sometimes miss.
 
 **Each Claude model as the main model** (v3, every stage on that model, same code: the two-phase agent with the
 strict final answer; runs one after another on Dec 7, 2026):
@@ -283,9 +350,11 @@ What we learned:
   lower: the stronger verifier was more conservative and threw out a real problem.
 * **Thinking effort is mostly wasted on extraction.** At high effort, claim extraction spent about 2 minutes and
   29 k output tokens per paper. At medium it takes about 10 s with the same recall.
-* Every unmatched major problem we read on the Haiku runs was a real issue in the original papers. Examples: the
-  Strittmatter Z = 2.44 cannot be reproduced from the reported frequencies; Cohen's 47 % two-mutation figure
-  is about 27 % in Table S2; Parsons gives 208,311 primer pairs in the text but 219,229 in Table 1.
+* Some unmatched problems are real issues in the original papers: the Strittmatter Z = 2.44 cannot be reproduced
+  from the reported frequencies, and Cohen's 47 % two-mutation figure is about 27 % in Table S2 (found in only one
+  of nine Haiku runs). Others are false alarms on sound papers: 60 alleles read as 60 patients, two analyses of
+  different sample sets read as a conflict, a documented exclusion read as a missing sample. The judgment rules in
+  `prompts.py` now name these cases, and a "failed" check must cite one of the reviewer's own re-computations.
 * `gemini-4-hydrogen` (about 20 free requests a day) and Gemma 4 (`503 high demand`) could not be benchmarked.
 * **Local models.** `qwen3:8b` via Ollama on an 8 GB RTX 4060 Ti took 652 s for claim extraction alone (31 % of
   the model ran on the CPU), roughly two hours per paper. Its output was usable (9 of 10 citations verified),
@@ -305,29 +374,33 @@ Techniques adopted from published error-detection and reproduction work:
 * **Mandatory re-analysis** in a sandbox, with the rule "rule out your own mistake first" (units, denominators,
   rounding, one- vs two-sided tests) before reporting a mismatch.
 
-### Starter collection (final configuration)
+### Starter collection (final run of the submitted code)
 
-`python run_review.py --collection AI_Robotix_Hackathon_Papers --out outputs/final`, using the defaults.
+`python run_review.py --collection AI_Robotix_Hackathon_Papers --out outputs/final`, using the defaults (Dec 9, 2026).
 Outputs are not committed, because they quote competition data. The command reproduces them.
 
-| Paper | Verdicts (S / P / N / C) | Documented problems | Reproduction (verified / failed / not run) | Recommendation | Citations kept / rejected | Time | Cost |
+| Paper | Labels (Verified / Contradicted / Cannot be assessed) | Documented problems | Reproduction (verified / failed / not run) | Recommendation | Citations kept / rejected | Time | Cost |
 |---|---|---|---|---|---|---|---|
-| 01 Meigs 2008 | 1 / 6 / 0 / 0 | 4 major, 5 minor | 5 / 0 / 3 | Major revision (Medium) | 69 / 0 | 124 s | $0.033 |
-| 02 Cohen 2018 | 3 / 2 / 0 / 1 | 1 major, 3 minor | 7 / 0 / 3 | Major revision (Medium) | 64 / 0 | 145 s | $0.040 |
-| 03 Strittmatter 1993 | 0 / 1 / 0 / 4 | 1 critical, 4 major, 4 minor | 2 / 2 / 2 | Major revision (Medium) | 58 / 0 | 88 s | $0.021 |
-| 04 Parsons 2008 | 1 / 4 / 0 / 2 | 2 major, 4 minor | 4 / 3 / 3 | Major revision (Medium) | 77 / 0 | 118 s | $0.035 |
-| 05 Mathys 2019 | 0 / 6 / 0 / 0 | 7 major, 3 minor | 6 / 1 / 3 | Major revision (Medium) | 75 / 0 | 154 s | $0.062 |
+| 01 Meigs 2008 | 6 / 0 / 0 | 5 major, 4 minor | 6 / 0 / 5 | Minor revision (Medium) | 74 / 2 | 111 s | $0.044 |
+| 02 Cohen 2018 | 4 / 1 / 0 | 2 major, 4 minor | 5 / 1 / 4 | Minor revision (Medium) | 66 / 0 | 82 s | $0.033 |
+| 03 Strittmatter 1993 | 2 / 1 / 2 | 2 major, 5 minor | 2 / 2 / 4 | Major revision (Medium) | 59 / 0 | 90 s | $0.027 |
+| 04 Parsons 2008 | 2 / 3 / 1 | 5 major, 4 minor | 6 / 3 / 3 | Major revision (Medium) | 91 / 2 | 111 s | $0.044 |
+| 05 Mathys 2019 | 1 / 2 / 3 | 6 major, 6 minor | 3 / 1 / 5 | Major revision (Medium) | 68 / 0 | 102 s | $0.073 |
 
-S = Supported, P = Partially supported, N = Not supported, C = Cannot be assessed.
-**343 citations verified, 0 rejected** in the dossiers, plus 22 verified and 0 rejected in the collection summary.
-**Whole collection: 180 s wall-clock, $0.197.**
+**358 citations verified, 4 rejected and removed** in the dossiers, plus 11 verified in the collection summary.
+**Whole collection: 120 s wall-clock, $0.225.** A Contradicted label means the supplied materials contain evidence
+against the claim (a failed reproduction, a contradicting number, or a documented problem tied to it). 7 of 28 is
+what a careful referee would expect from published papers: most claims hold, a few do not. A reviewer that
+contradicted every claim would be wrong, not strict.
 
-Findings worth noting (all with verbatim, verified locations in the dossiers):
+An earlier run of the same settings (Dec 8) kept 343 citations and rejected none, in 180 s for $0.197.
+
+Findings worth noting across our runs (all with verbatim, verified locations in the dossiers; not every run finds each one):
 
 * **Strittmatter 1993:** the reported Z = 2.44 (P = 0.014) for the APOE-ε4 frequency difference cannot be
-  reproduced. The paper's own means and SEs give Z ≈ 5.1, and the Table 1 counts give Z ≈ 7.1. The ±0.06 SE
-  fits the 83-patient table rather than the 30-patient one-per-family analysis. Rated critical, and confirmed by
-  the second referee.
+  reproduced. The paper's own means and SEs give Z ≈ 5.1, and the Table 1 counts give Z ≈ 7.1, so the claim is
+  stronger than reported: this is a reporting error, not a contradiction. (The ±0.06 SE is consistent with 60
+  alleles from 30 patients.) Confirmed by the second referee.
 * **Cohen 2018 (CancerSEEK):** the text says two mutations were found in 47 % of the 805 cancers. Counting the
   supplied Table S2 gives about 27 %.
 * **Mathys 2019:** the supplied author correction (swapped `early/late.pathology.mean` columns) is flagged. The
@@ -367,7 +440,7 @@ support a verdict, so every verdict was downgraded — but the dossier lost its 
 citation-repair round now also lists every finding that has no citation and asks the model to add verbatim
 ones (`pipeline._uncited`); in the following runs no paper lost its evidence check.
 
-*Fourth failure: speed work exposed fragile JSON handling, and one paper lost its dossier.* After we ran more
+*Third failure: speed work exposed fragile JSON handling, and one paper lost its dossier.* After we ran more
 calls in parallel to cut wall-clock time, a run of the starter collection produced **4 dossiers for 5 papers**.
 Three things had gone wrong, all in the prompt-specified-JSON mode that the large review schema forces on Haiku:
 (a) the model left out a required key (`finding`) in one evidence item, and rendering the dossier crashed after
@@ -386,7 +459,7 @@ with the schema enforced by the API, which compiles once the tool choice is off.
 reviews on Haiku, Sonnet and Opus) none needed the
 prompt-specified mode for the review. Each fix has an offline test.
 
-*Third, operational failure:* the first full run stalled because the free Gemini tier allows ~20 requests per
+*Fourth, operational failure:* the first full run stalled because the free Gemini tier allows ~20 requests per
 model per day and one paper needs 12–18. The run was rescued by adding a model fallback chain
 (`reviewer/gemini_llm.py`) that switches to the next model when a quota is exhausted, and strips
 model-specific thought signatures from the conversation so the switch can happen mid-review.
@@ -398,10 +471,10 @@ model-specific thought signatures from the conversation so the switch can happen
 | Provider | Anthropic API (`api.anthropic.com`) via the `anthropic` Python SDK 2.17.0 |
 | Model | `claude-haiku-5-5` for every stage: extraction, reproduction agent, error hunt, verifier, collection summary |
 | Settings | effort `medium` for extraction and the final review, `low` for intermediate tool steps and citation repair; at most 8 Python executions per paper; all papers in parallel (up to 8); prompt caching of the paper bundle |
-| Calls | 34 for the starter collection (6–8 per paper + 1 for the collection) |
-| Tokens, starter collection | 0.70 M cache-write input, 0.67 M cache-read input, 0.20 M output (including thinking) |
-| **Time, starter collection** | **180 s wall-clock** for 5 papers and the collection summary. Per paper 88–154 s (sum 629 s). Collection summary and viewer: 33 s |
-| **Cost, starter collection** | **$0.197 in total, $0.039 per paper** (range $0.021–0.062) at list prices ($0.10 / $0.50 per M input / output tokens, $0.01 cache read, $0.125 cache write). Every call is priced by the model that served it, in `run_report.json` and in each dossier footer |
+| Calls | 40 for the starter collection (7–9 per paper + 1 for the collection) |
+| Tokens, starter collection | 1.00 M cache-write input, 0.45 M cache-read input, 0.19 M output (including thinking) |
+| **Time, starter collection** | **120 s wall-clock** for 5 papers and the collection summary. Per paper 82–111 s (sum 496 s) |
+| **Cost, starter collection** | **$0.225 in total, $0.045 per paper** (range $0.027–0.073) at list prices ($0.10 / $0.50 per M input / output tokens, $0.01 cache read, $0.125 cache write). Every call is priced by the model that served it, in `run_report.json` and in each dossier footer |
 | Other dependencies | Python 3.11, PyMuPDF, pandas, NumPy, SciPy, statsmodels, scikit-learn, lifelines, openpyxl, xlrd, pyreadr, pyreadstat, pyarrow (exact versions in `requirements.txt`) |
 | Alternative provider | Google Gemini API via `google-genai` 3.7.0 (`--provider gemini`, model `gemini-4-hydrogen`, with a fallback chain across Gemini models when a daily quota runs out). An earlier full run on the free tier took 24.6 min (rate limits) and would cost about $3.02 per collection at hydrogen's list price. |
 
@@ -440,8 +513,35 @@ No web search, retrieval or other external tool was available to the model in an
 
 ## 7. Competition rules compliance
 
-* **Evidence = supplied collection only.** No web search or retrieval tool is given to the model; the sandbox
-  refuses network libraries and runs with a dead proxy; the prompt forbids outside knowledge as evidence.
+| Requirement | Where it is met |
+|---|---|
+| One dossier per paper with the seven sections | `render.render_dossier`; every paper gets one, even when a stage fails (a fallback dossier) |
+| Each main claim labelled Verified / Contradicted / Cannot be assessed | `pipeline.assign_rubric_labels`; section 3 of each dossier |
+| Citations: paper ID + file + page + section / table / figure | `locate.py` finds every quote and rewrites its location; unverifiable ones are removed |
+| Documented problems kept apart from missing information | dossier section 5a and 5b |
+| Collection summary | `collection_summary.md` (overlaps, conflicts, shared data, common weaknesses) |
+| Evidence only from the supplied collection, plus what a paper cites | below; the model has no web search, retrieval or network |
+| Models, versions, providers and dependencies disclosed | section 6 and section 8 |
+| Time and cost reported | `run_report.json`, each dossier footer, section 6 |
+| A documented failure | section 5 |
+| No credentials in files | keys from the environment only; never written to outputs |
+| No hand-editing of judged output | dossiers are written only by `run_review.py` |
+| OSI-approved licence allowing commercial use | MIT (`LICENSE`) |
+
+* **Evidence = the paper folder, plus what the paper itself cites (rules 5(a) and 5(a)(ii)).** No web search or
+  retrieval tool is given to the model; the sandbox refuses network libraries and runs with a dead proxy; the prompt
+  forbids outside knowledge as evidence. Everything inside the folder is used, corrections and errata included (the
+  organisers confirmed this is allowed).
+* **Resources the paper cites (rule 5(a)(ii)).** Code, not the model, reads the paper's text for the data, code and
+  materials it names: accession numbers (GEO, SRA/ENA, ArrayExpress, PRIDE, dbGaP, EGA, Synapse), repositories
+  (GitHub, GitLab, Bitbucket), archives (Zenodo, Figshare, Dryad, OSF), supplementary materials and "available on
+  request" statements. Each dossier lists them with the verified page where the paper names them and whether the
+  folder holds them, and the reviewer is told the same. With `--fetch-cited auto` (the default) a paper whose folder
+  holds nothing but its PDF gets the public ones downloaded first, from the archive the paper names and nowhere else
+  (GitHub, GitLab, Bitbucket, Zenodo, Figshare, OSF, GEO; 80 MB a file, 300 MB and 4 minutes a paper), into a mirror
+  of its folder under `<out>/_with_cited/<paper>/cited/`; the collection itself is never modified. Controlled or
+  account-only data (dbGaP, EGA, Synapse) is listed, not fetched. `--fetch-cited all` does it for every paper,
+  `--fetch-cited off` never. Nothing searches for other people's assessments of a paper (rule 5(b)).
 * **Disclosed endpoints only:** Anthropic API (default) or Google Gemini API (alternative).
 * **No credentials in files:** keys are read from environment variables, removed from the sandbox environment,
   and never written to outputs.

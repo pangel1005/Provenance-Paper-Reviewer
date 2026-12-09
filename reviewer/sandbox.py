@@ -23,6 +23,8 @@ BANNED = re.compile(
     r"from\s+(requests|urllib3?|httpx|socket|aiohttp|http)\b|urlopen|urlretrieve|pd\.read_\w+\(\s*['\"]https?://|"
     r"subprocess|os\.system|shutil\.rmtree|os\.remove|os\.unlink)", re.I)
 
+SECRET_NAME = re.compile(r"(API_?KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL)", re.I)
+
 HEADER = '''# Auto-generated reproduction step for paper {paper_id} (step {n}).
 # Run from this folder with PAPER_DIR pointing at the paper folder:
 #   PAPER_DIR=<collection>/{paper_id} python {name}
@@ -50,7 +52,7 @@ class Sandbox:
         name = f"step_{self.n:02d}.py"
         header = HEADER.format(paper_id=self.paper_id, n=self.n, name=name)
         if purpose:
-            header = f"# Purpose: {purpose.strip()[:300]}\n" + header
+            header = f"# Purpose: {' '.join(purpose.split())[:300]}\n" + header  # one line: the rest would run as code
         full = header + code.rstrip() + "\n"
         path = self.repro_dir / name
         path.write_text(full, encoding="utf-8")
@@ -62,12 +64,16 @@ class Sandbox:
             (self.repro_dir / f"step_{self.n:02d}.out.txt").write_text(out, encoding="utf-8")
             return {"file": f"repro/{name}", "ok": False, "output": out, "line_offset": offset}
 
-        env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("ANTHROPIC", "OPENAI", "GEMINI", "GOOGLE_API", "AWS_SECRET"))}
+        # the script gets no credential of the machine it runs on: its output is saved and shown in the dossier
+        env = {k: v for k, v in os.environ.items()
+               if not k.upper().startswith(("ANTHROPIC", "OPENAI", "GEMINI", "GOOGLE", "AWS_", "AZURE_", "GH_", "GITHUB_", "HF_", "KAGGLE_"))
+               and not SECRET_NAME.search(k)}
         env.update(PAPER_DIR=str(self.paper_dir), PYTHONIOENCODING="utf-8", MPLBACKEND="Agg",
                    XLSX_CACHE_DIR=xlsx_cache.default_dir(), XLSX_CACHE_LIB=str(Path(__file__).resolve().parent),
                    HTTP_PROXY="http://127.0.0.1:9", HTTPS_PROXY="http://127.0.0.1:9", NO_PROXY="")
         try:
-            p = subprocess.run([sys.executable, "-I", name], cwd=self.repro_dir, env=env, capture_output=True,
+            # -I ignores PYTHONIOENCODING, so UTF-8 is forced with -X: on Windows "β ≤ 0.05" would not print otherwise
+            p = subprocess.run([sys.executable, "-I", "-X", "utf8", name], cwd=self.repro_dir, env=env, capture_output=True,
                                text=True, encoding="utf-8", errors="replace", timeout=self.timeout)
             out = (p.stdout or "") + (("\n[stderr]\n" + p.stderr[-4000:]) if p.returncode != 0 and p.stderr else "")
             ok = p.returncode == 0

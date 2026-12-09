@@ -185,15 +185,26 @@ def read_pdf(path: Path, rel: str) -> PdfDoc:
     size_hist: dict[float, int] = {}
     raw = []
     for pno, page in enumerate(doc, start=1):
-        d = page.get_text("dict")
+        # one text page for both extractions, so block and line numbers agree
+        tp = page.get_textpage(flags=pymupdf.TEXTFLAGS_DICT & ~pymupdf.TEXT_PRESERVE_IMAGES)
+        d = page.get_text("dict", textpage=tp)
+        # In justified PDFs every word is its own span with no space character between them: joining the spans glues
+        # the words together. PyMuPDF's word list splits on the gaps too, so the line is rebuilt from it; the
+        # joined spans are kept only when the two disagree on anything but spaces.
+        by_line: dict[tuple[int, int], list[str]] = {}
+        for w in page.get_text("words", textpage=tp):
+            by_line.setdefault((w[5], w[6]), []).append(w[4])
         blocks = []
-        for b in d.get("blocks", []):
+        for bi, b in enumerate(d.get("blocks", [])):
             bl = []
-            for l in b.get("lines", []):
+            for li, l in enumerate(b.get("lines", [])):
                 spans = [s for s in l.get("spans", []) if s.get("text", "").strip()]
                 if not spans:
                     continue
                 text = "".join(s["text"] for s in spans).strip()
+                spaced = " ".join(by_line.get((b.get("number", bi), li), []))
+                if spaced and "".join(spaced.split()) == "".join(text.split()) and len(spaced.split()) > len(text.split()):
+                    text = spaced
                 size = max(s["size"] for s in spans)
                 bold = all((s.get("flags", 0) & 16) or "bold" in s.get("font", "").lower() for s in spans)
                 for s in spans:
@@ -203,19 +214,33 @@ def read_pdf(path: Path, rel: str) -> PdfDoc:
             if bl:
                 blocks.append(bl)
         blocks = _reattach_orphans(blocks)
-        page_lines = [(t, s, b) for bl in blocks for (_, t, s, b) in bl]
+        page_lines = [(t, s, b, bb[2] - bb[0]) for bl in blocks for (bb, t, s, b) in bl]
         raw.append(page_lines)
-        pages.append("\n".join(t for t, _, _ in page_lines))
+        pages.append("\n".join(l[0] for l in page_lines))
     body = max(size_hist, key=size_hist.get) if size_hist else 10.0
 
     section = "Front matter"
+    # a journal's running head ("RESEARCH", "Article") is printed on every page: it is not a section of the paper
+    seen_on: dict[str, set] = {}
     for pno, page_lines in enumerate(raw, start=1):
-        for text, size, bold in page_lines:
+        for l in page_lines:
+            seen_on.setdefault(l[0], set()).add(pno)
+    running = {t for t, ps in seen_on.items() if len(ps) >= 3}
+    for pno, page_lines in enumerate(raw, start=1):
+        # A heading is a line of its own. A line as wide as the page's text lines whose next line carries the sentence
+        # on is running text, whatever its font (a scanned paper gives every line a slightly different size); so are
+        # the panel letters of a figure.
+        full = sorted(w for t, _, _, w in page_lines if len(t.split()) >= 6)
+        colw = full[len(full) // 2] if len(full) >= 8 else 0
+        for i, (text, size, bold, width) in enumerate(page_lines):
+            runs_on = bool(colw and width > 0.8 * colw and page_lines[i + 1][0][:1].islower()) if i + 1 < len(page_lines) else False
             is_known = bool(KNOWN_HEADINGS.match(text))
             words = text.split()
             looks_heading = (len(text) <= 60 and text[:1].isupper() and not text.endswith(("-", ",", ";"))
                              and not re.search(r"[,()\d=±%]", text) and not CAPTION_RE.match(text)
-                             and all(len(w) <= 20 for w in words) and size >= body - 0.5)
+                             and all(len(w) <= 20 for w in words) and size >= body - 0.5
+                             and any(len(re.sub(r"[^A-Za-z]", "", w)) >= 4 for w in words)
+                             and not re.search(r"[.?!] \S", text) and not runs_on and text not in running)
             is_styled = looks_heading and ((size >= body + 1.5 and len(words) <= 10) or (bold and 1 <= len(words) <= 5 and len(text) <= 45))
             if is_known or is_styled:
                 section = re.sub(r"[\s.:]+$", "", text)[:80]
@@ -327,8 +352,12 @@ def load_paper(folder: Path, head_rows: int = 12, search_cap: int = 6_000_000) -
 
 def _load_paper(folder: Path, head_rows: int = 12, search_cap: int = 6_000_000) -> PaperBundle:
     folder = folder.resolve()
-    pdfs = sorted(p for p in folder.rglob("*") if p.is_file() and p.suffix.lower() in PDF_EXT)
     rel = lambda p: p.relative_to(folder).as_posix()
+    # version-control, system and dependency folders inside a paper are not part of the paper
+    skip = lambda p: any(part.startswith((".", "__MACOSX", "__pycache__")) or part in ("node_modules", "venv", "site-packages")
+                         for part in p.relative_to(folder).parts[:-1]) or p.name in (".DS_Store", "Thumbs.db")
+    files = sorted(p for p in folder.rglob("*") if p.is_file() and not skip(p))
+    pdfs = [p for p in files if p.suffix.lower() in PDF_EXT]
     # main paper: paper.pdf, else the largest top-level PDF, else the largest PDF; a PDF that cannot be opened is
     # skipped (and reported) instead of failing the whole paper
     order = sorted(pdfs, key=lambda p: (p.name.lower() != "paper.pdf", p.parent != folder, -p.stat().st_size))
@@ -344,8 +373,8 @@ def _load_paper(folder: Path, head_rows: int = 12, search_cap: int = 6_000_000) 
     others = [read[p] for p in pdfs if p in read and p != main]
 
     data_files = []
-    for p in sorted(folder.rglob("*")):
-        if not p.is_file() or p.suffix.lower() in PDF_EXT or p.name.lower() == "readme.md" and p.parent == folder:
+    for p in files:
+        if p.suffix.lower() in PDF_EXT or p.name.lower() == "readme.md" and p.parent == folder:
             continue
         ext = p.suffix.lower()
         try:
@@ -402,6 +431,22 @@ def _load_paper(folder: Path, head_rows: int = 12, search_cap: int = 6_000_000) 
     return PaperBundle(folder.name, folder, main_doc, others, data_files, readme, main_text, unreadable)
 
 
+SUPPLEMENT_DIR = re.compile(r"^(suppl|supp_|si$|s\d|data|code|scripts?|figures?|figs?|tables?|appendi|extended|source|"
+                            r"additional|online|materials?|repro|outputs?|results?|notebooks?|analysis|src|docs?)", re.I)
+
+
+def is_collection_with_loose_pdf(entries: list, subdirs: list) -> bool:
+    """A folder with a PDF at its top level is one paper, unless it clearly holds several: at least two sub-folders
+    that each have a PDF of their own at their top level and are not named like a paper's supplements or data, and
+    no top-level file called paper.pdf. Without this rule one stray PDF beside the paper folders (the organisers'
+    instructions) would turn the whole collection into a single paper."""
+    if any(p.is_file() and p.name.lower() == "paper.pdf" for p in entries):
+        return False
+    own = [d for d in subdirs if not SUPPLEMENT_DIR.match(d.name)
+           and any(f.is_file() and f.suffix.lower() == ".pdf" for f in d.iterdir())]
+    return len(own) >= 2
+
+
 def discover_papers(collection: Path) -> list[Path]:
     """A paper = a sub-folder of the collection (hidden and system folders such as .git or __MACOSX excluded),
     whatever files it holds: one without a PDF still gets a dossier. A folder with a PDF at its top level, or with
@@ -410,6 +455,8 @@ def discover_papers(collection: Path) -> list[Path]:
     entries = list(collection.iterdir())
     subdirs = sorted(p for p in entries if p.is_dir() and not p.name.startswith((".", "__")))
     if any(p.is_file() and p.suffix.lower() == ".pdf" for p in entries):
+        if is_collection_with_loose_pdf(entries, subdirs):
+            return subdirs  # a collection with a PDF of its own at the top (instructions, a call for papers)
         return [collection]  # a single paper folder was given (its PDF is at the top level)
     if not subdirs and any(p.is_file() and not p.name.startswith(".") for p in entries):
         return [collection]  # a single paper folder without a PDF
@@ -434,13 +481,23 @@ def bundle_for_prompt(b: PaperBundle, max_profile_chars: int = 60_000) -> str:
         if b.main_pdf.captions:
             caps = "; ".join(sorted({f"{c['label']} (p.{c['page']})" for c in b.main_pdf.captions}))
             parts.append("Detected figure/table captions: " + caps)
+    supp_left = 480_000  # all supplementary PDFs together; each is cut at 120k, the rest stays readable in the sandbox
     for d in b.other_pdfs:
-        parts.append(f"=== SUPPLEMENTARY PDF ({d.rel_path}) ===" + pdf_for_prompt(d, 120_000))
+        if supp_left < 2_000:
+            parts.append(f"=== SUPPLEMENTARY PDF ({d.rel_path}) === [not shown: the supplements above fill the space; "
+                         f"{len(d.pages)} pages, readable in the analysis sandbox]")
+            continue
+        text = pdf_for_prompt(d, min(120_000, supp_left))
+        supp_left -= len(text)
+        parts.append(f"=== SUPPLEMENTARY PDF ({d.rel_path}) ===" + text)
     if b.data_files:
         parts.append("=== DATA / CODE FILES (profiles only; full files are available in the sandbox) ===")
         used = 0
         for f in b.data_files:
             prof = f.profile
+            if used > max_profile_chars * 2:  # a folder with hundreds of files: the rest are listed by name only
+                parts.append(f"--- FILE {f.rel_path} [{f.kind}, {f.size} bytes] (profile not shown; open it in the sandbox)")
+                continue
             if used + len(prof) > max_profile_chars:
                 prof = prof[: max(2000, max_profile_chars - used)] + "\n...(profile truncated)"
             used += len(prof)

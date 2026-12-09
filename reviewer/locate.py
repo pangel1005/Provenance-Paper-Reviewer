@@ -18,10 +18,21 @@ ELLIPSIS = re.compile(r"\s*(?:\.\.\.|…|\[\.\.\.\])\s*")
 LABEL_RE = re.compile(r"\b(Extended Data Fig\.?|Supplementary Table|Supplementary Fig\.?|Table|Fig\.?|Figure)\s*(S?\d+)", re.I)
 
 
+DECIMAL = re.compile(r"(?<=\d)\s?[.·]\s?(?=\d)")
+NUMTOK = re.compile(r"\d+(?:\s?[.·]\s?\d+)*")
+
+
 def compact(s: str) -> str:
+    """Letters and digits only, lower case: a quote matches its source whatever the spacing, hyphenation or
+    punctuation. A decimal point between two digits is kept (as the letter "d"): "1.5%" must not match "15%"."""
     for k, v in _LIG.items():
         s = s.replace(k, v)
-    return re.sub(r"[^0-9a-z]", "", s.lower())
+    return re.sub(r"[^0-9a-z]", "", DECIMAL.sub("d", s.lower()))
+
+
+def numbers(s: str) -> set:
+    """The numbers written in a text, in compact form."""
+    return {compact(m) for m in NUMTOK.findall(s)}
 
 
 @dataclass
@@ -42,10 +53,12 @@ class PdfIndex:
         self.doc = doc
         self.pages: dict[int, str] = {}
         self.offsets: dict[int, list[tuple[int, int]]] = {}  # page -> [(compact_offset, line_idx)]
+        self.nums: dict[int, set] = {}  # page -> the numbers printed on it
         for i, ln in enumerate(doc.lines):
             buf = self.pages.get(ln.page, "")
             self.offsets.setdefault(ln.page, []).append((len(buf), i))
             self.pages[ln.page] = buf + compact(ln.text)
+            self.nums.setdefault(ln.page, set()).update(numbers(ln.text))
 
     def line_at(self, page: int, off: int) -> int:
         best = None
@@ -56,20 +69,23 @@ class PdfIndex:
                 break
         return best if best is not None else 0
 
-    def find(self, quote: str) -> tuple[str, int, int, float]:
-        """Return (status, page, first_line_idx, coverage)."""
+    def find(self, quote: str, page_hint: int = 0) -> tuple[str, int, int, float]:
+        """Return (status, page, first_line_idx, coverage). When the quote is printed on several pages (an abstract
+        sentence repeated in the results), the page the model named wins if the quote is there; otherwise the first."""
         segments = [compact(s) for s in ELLIPSIS.split(quote) if compact(s)]
         if not segments:
             return "too_short", 0, 0, 0.0
         q = max(segments, key=len)
+        order = sorted(self.pages.items(), key=lambda kv: kv[0] != page_hint)  # stable: the named page first
         if len(q) < 10:
-            # very short quotes (a single number) are only accepted if they occur exactly once
-            hits = [(p, t.find(q)) for p, t in self.pages.items() if q in t]
-            if len(hits) == 1 or (hits and len(q) >= 6):
+            # very short quotes (a single number) are only accepted if they occur exactly once in the document
+            hits = [(p, t.find(q)) for p, t in order if q in t]
+            once = sum(t.count(q) for t in self.pages.values()) == 1
+            if once or (hits and len(q) >= 6):
                 p, off = hits[0]
                 return "exact", p, self.line_at(p, off), 1.0
             return "too_short", 0, 0, 0.0
-        for p, t in self.pages.items():
+        for p, t in order:
             off = t.find(q)
             if off >= 0:
                 if all(s in t for s in segments):
@@ -85,7 +101,8 @@ class PdfIndex:
                 first = min([h for h in hits if h >= 0], default=0)
                 best = (cov, p, first)
         cov, p, off = best
-        if cov >= 0.75:
+        # a near match may differ in a word or two, never in a number: every number quoted must be printed on that page
+        if cov >= 0.75 and numbers(quote) <= self.nums.get(p, set()):
             return "approximate", p, self.line_at(p, off), cov
         return "not_found", 0, 0, cov
 
@@ -195,7 +212,8 @@ class CitationResolver:
             src = src[len(self.b.paper_id) + 1:]
 
         # ---- reproduction scripts / outputs written by the agent
-        if src.startswith("repro/") or src.startswith("outputs/"):
+        # (a file the paper itself supplies under outputs/ or repro/ is a data file like any other)
+        if (src.startswith("repro/") or src.startswith("outputs/")) and self.b.data(src) is None:
             name = Path(src).name
             if not self.repro_dir:
                 return Resolution(False, "no_such_file", src)
@@ -205,11 +223,11 @@ class CitationResolver:
             elif name.endswith(".out.txt"):
                 cands.insert(0, self.repro_dir / name.replace(".out.txt", ".py"))
             for f in cands:
-                if f.exists():
+                if f.is_file():
                     st, a, b, txt = _find_in_text(f.read_text(encoding="utf-8", errors="replace"), quote)
                     if st == "exact":
                         return Resolution(True, "exact", f"repro/{f.name}", 0, "", f"lines {a}-{b}" if b != a else f"line {a}", txt)
-            return Resolution(False, "not_found" if any(f.exists() for f in cands) else "no_such_file", src)
+            return Resolution(False, "not_found" if any(f.is_file() for f in cands) else "no_such_file", src)
 
         # ---- no PDF: "the paper" is the text document that holds it (Word, HTML...; see ingest.MAIN_TEXT_EXT)
         if (src == "" or src.lower() in ("paper", "main paper")) and self.b.main_pdf is None \
@@ -221,7 +239,8 @@ class CitationResolver:
             if doc is None:
                 return Resolution(False, "no_such_file", src)
             idx = self._pdf_index(doc)
-            st, page, line_i, cov = idx.find(quote)
+            hint = cit.get("page") if isinstance(cit.get("page"), int) else 0
+            st, page, line_i, cov = idx.find(quote, hint)
             if st in ("exact", "approximate"):
                 ln = doc.lines[line_i] if doc.lines else None
                 loc = self._clean_locator(locator, doc)

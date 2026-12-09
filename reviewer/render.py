@@ -6,6 +6,19 @@ from . import prompts
 # fixed text of the Markdown files; only Spanish needs a table, English is the key itself
 _ES = {
     "_no verifiable source location_": "_sin ubicación verificable en las fuentes_",
+    "\n### Resources the paper cites\n\n*Found by code in the paper's own text (rule 5(a)(ii)); "
+    "the status says whether a file in the paper folder carries the identifier.*\n\n":
+        "\n### Recursos que cita el artículo\n\n*Encontrados por código en el propio texto del artículo (regla 5(a)(ii)); "
+        "el estado dice si algún archivo de la carpeta lleva su identificador.*\n\n",
+    "in folder": "en la carpeta", "fetched": "descargado del archivo público que cita", "not found by name": "ningún archivo lleva su nombre",
+    "not supplied": "no aportado", "public": "público", "controlled": "acceso controlado", "registration": "requiere cuenta",
+    "on request": "a petición", "publisher": "editorial", "GEO dataset": "datos en GEO", "sequence archive": "archivo de secuencias",
+    "ArrayExpress dataset": "datos en ArrayExpress", "proteomics dataset": "datos de proteómica",
+    "dbGaP study (controlled access)": "estudio dbGaP (acceso controlado)", "EGA dataset (controlled access)": "datos EGA (acceso controlado)",
+    "Synapse dataset (account required)": "datos en Synapse (requiere cuenta)", "code repository": "repositorio de código",
+    "Zenodo archive": "archivo en Zenodo", "Figshare archive": "archivo en Figshare", "Dryad archive": "archivo en Dryad",
+    "OSF project": "proyecto OSF", "supplementary materials": "materiales suplementarios",
+    "available from the authors on request": "disponible a petición de los autores",
     "detail": "detalle",
     "# Review dossier — {pid}\n": "# Dossier de revisión — {pid}\n",
     "> **Pipeline error:** {err}. Parts of this dossier are defaults; see `error.txt`.\n":
@@ -201,6 +214,16 @@ def render_dossier(d: dict) -> str:
     if steps:
         L.append(_t("\nReproduction scripts and outputs: `repro/` ({n} steps; each `step_NN.py` re-runs with "
                     "`PAPER_DIR=<paper folder> python step_NN.py`).\n", n=len(steps)))
+    res = d.get("cited_resources") or []
+    if res:
+        L.append(_t("\n### Resources the paper cites\n\n*Found by code in the paper's own text (rule 5(a)(ii)); "
+                    "the status says whether a file in the paper folder carries the identifier.*\n\n"))
+        for x in res:
+            files = ", ".join(f"`{f}`" for f in (x.get("in_folder") or [])[:3])
+            L.append(f"- **{x['kind']} {x['id']}** ({_t(x.get('label', ''))}, {_t(x.get('access', ''))}): "
+                     f"{_t(x.get('status', ''))}{(' — ' + files) if files else ''}\n")
+            if x.get("citation"):
+                L.append(cites([x["citation"]], "    "))
 
     L.append(_t("\n## 5. Reporting gaps\n\n### 5a. Documented problems\n"))
     probs = r.get("documented_problems", [])

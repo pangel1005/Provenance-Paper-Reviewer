@@ -37,13 +37,38 @@ def load_tables(path: str | Path) -> dict:
     return _load_tables_cached(str(Path(path).resolve()))
 
 
+def _read_delimited(path: str, ext: str):
+    """A .csv/.tsv file as text cells, every row kept. The delimiter is the one most lines agree on (a "CSV" from a
+    European spreadsheet uses ";"). pandas reads the regular case; a file with a title line above the table or with
+    rows of different lengths, where pandas would stop or silently drop rows, is read row by row instead."""
+    import csv
+    import io
+    import pandas as pd
+    with open(path, "r", encoding="utf-8-sig", errors="replace", newline="") as fh:
+        head = [l for l in fh.read(200_000).splitlines() if l.strip()][:60]
+    sep = "\t" if ext == ".tsv" else ","
+    if head:
+        def score(d):  # lines that split, and how alike their field counts are
+            n = sorted(l.count(d) for l in head)
+            return (n[len(n) // 2] > 0, sum(x == n[len(n) // 2] for x in n) if n[len(n) // 2] else 0, d == sep)
+        sep = max(("\t", ",", ";", "|"), key=score) if score(sep)[0] is False or ext == ".csv" else sep
+    try:
+        return pd.read_csv(path, sep=sep, header=None, dtype=str, keep_default_na=False, on_bad_lines="error",
+                           encoding_errors="replace", encoding="utf-8-sig")
+    except Exception:
+        csv.field_size_limit(2 ** 31 - 1)
+        with open(path, "r", encoding="utf-8-sig", errors="replace", newline="") as fh:
+            rows = [r for r in csv.reader(io.StringIO(fh.read()), delimiter=sep) if any(c.strip() for c in r)]
+        width = max((len(r) for r in rows), default=0)
+        return pd.DataFrame([r + [""] * (width - len(r)) for r in rows], dtype=str)
+
+
 def read_tables(path: str | Path) -> dict:
     import pandas as pd
     path = str(path)
     ext = Path(path).suffix.lower()
     if ext in (".csv", ".tsv"):
-        return {"(csv)": pd.read_csv(path, sep="\t" if ext == ".tsv" else ",", header=None, dtype=str,
-                                     keep_default_na=False, on_bad_lines="skip", encoding_errors="replace")}
+        return {"(csv)": _read_delimited(path, ext)}
     if ext in RDATA_EXT:
         import pyreadr
         return {k: _with_header_row(v) for k, v in pyreadr.read_r(path).items()}

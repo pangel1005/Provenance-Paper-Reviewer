@@ -29,10 +29,19 @@ JUDGMENT RULES:
     controlled access and no reported numbers to check) - say exactly what would be needed.
 - A claim whose supporting numbers are misreported anywhere (abstract, text, table, legend, data file) or cannot be
   reproduced is at most "Partially supported", even if the rest of the evidence is sound; say which number is wrong.
+- "Not supported" and evidence marked "contradicts" are for a claim that is false AS STATED: its key number,
+  direction or significance is wrong. A wrong side number, a different analysis set, or a recomputation that differs
+  in size but agrees in direction and significance makes it "Partially supported" with a documented problem.
+- Before calling two numbers inconsistent, rule out the explanations the paper itself gives: a different unit of
+  analysis (alleles or chromosomes = 2 per person; eyes, lesions, samples or cells vs participants), a documented
+  exclusion or subset (a sample excluded from one analysis, an "unknown" row), a different period or pooled design,
+  a different aggregation (median across groups vs pooled), or a second analysis the paper also reports. A difference
+  the paper explains is not a problem; one it leaves unexplained is.
 - Severity of documented problems: "critical" = invalidates or reverses a main claim; "major" = a key number,
   sample size, effect size, CI or P value is wrong/inconsistent (including in the abstract - an apparent "typo" in
   a reported number is still major), an analysis cannot be reproduced, or a claim is clearly overstated; "minor" =
-  presentation issues that do not change any number or result.
+  presentation issues that do not change any number or result, and differences explained by rounding alone (9.26
+  printed as 9.3, 4.1% described as "about 4%"). Keep "critical" for a problem that reverses or voids a main claim.
 - Distinguish DOCUMENTED PROBLEMS (something in the materials is wrong, inconsistent or unjustified; cite it) from
   MISSING INFORMATION (something needed is not reported; cite where it should be or where its absence matters).
 - Treat corrections/errata supplied with the paper as part of the record: check whether text, tables and figures
@@ -50,7 +59,10 @@ Read the whole bundle above. Produce:
 - the study design, sample size, data sources and key methods;
 - 4-8 MAIN claims (the paper's key conclusions, primary first), each stated as strongly as the authors state it,
   with the key reported numbers and at least one verbatim citation (prefer the abstract or results sentence that
-  states it, plus the table/figure location that backs it);
+  states it, plus the table/figure location that backs it). Claims are empirical results this paper's own data
+  test: not background facts from earlier work (a gene's known location) and not speculation ("may explain").
+  Mark at most 3 claims "primary" (the headline results); the rest are "secondary". reported_numbers hold the
+  authors' numbers only, never a recalculation of your own;
 - which supplied files could test each claim;
 - what any supplied correction/erratum changes.
 Return JSON only."""
@@ -148,7 +160,9 @@ problem:
   output differs from the reported number; the numbers contradict the wording);
 - "overstated": the problem is real but smaller than stated (give the lower severity);
 - "not_shown": the quotes do not show a problem (the values refer to different quantities, subgroups, units or
-  rounding; the reviewer misread a table; the issue is a matter of taste).
+  rounding; the reviewer misread a table; the issue is a matter of taste). In particular: two sample sizes that
+  belong to different analyses or units (alleles vs persons, all patients vs a subset, a sample the quotes say was
+  excluded), or a confidence interval that fits once the unit is counted right, are "not_shown".
 Severity: critical = invalidates or reverses a main claim; major = a key number, sample size, effect size, CI or P
 value is wrong/inconsistent (abstract included), an analysis cannot be reproduced, or a claim is clearly overstated;
 minor = presentation only (wording, formatting, a label) - never a wrong number.

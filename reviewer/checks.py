@@ -342,10 +342,15 @@ def shared_resource_signals(b: PaperBundle) -> dict:
     }
     found = {k: sorted(set(re.findall(v, text)))[:30] for k, v in pats.items()}
     found = {k: v for k, v in found.items() if v}
-    found["cohorts_or_resources"] = [c for c in COHORTS if re.search(r"\b" + re.escape(c) + r"\b", text, re.I)]
+    # an acronym or a mixed-case name counts only as written ("DIAGRAM", "deCODE"): "flow diagram" and "genes encode"
+    # are not cohorts. Plain names ("Framingham", "UK Biobank") match in any case.
+    def cohort_re(c):
+        exact = " " not in c and c != c.capitalize()
+        return ("" if exact else "(?i)") + r"\b" + re.escape(c) + r"\b"
+    found["cohorts_or_resources"] = [c for c in COHORTS if re.search(cohort_re(c), text)]
     locs = {}
     for c in found["cohorts_or_resources"]:
-        locs[c] = _term_location(b, r"\b" + re.escape(c) + r"\b")
+        locs[c] = _term_location(b, cohort_re(c))
     for k, vals in found.items():
         if k in ("cohorts_or_resources", "DOI"):
             continue

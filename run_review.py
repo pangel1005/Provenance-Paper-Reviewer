@@ -163,6 +163,10 @@ def build_parser() -> argparse.ArgumentParser:
     lim.add_argument("--step-timeout", type=int, default=180, help="seconds per python execution")
     lim.add_argument("--hunt-items", type=int, default=8, help="max problems per error-hunt call")
     lim.add_argument("--no-verify", action="store_true", help="skip the second-referee pass (one call per paper)")
+    lim.add_argument("--fetch-cited", choices=["auto", "all", "off"], default=os.environ.get("REVIEW_FETCH_CITED") or "auto",
+                     help="rule 5(a)(ii): download the data and code the paper itself cites (GitHub, GitLab, Bitbucket, "
+                          "Zenodo, Figshare, OSF, GEO; size-capped) before reviewing it. auto (default): only for a paper "
+                          "whose folder holds nothing but its PDF(s); all: every paper; off: never")
     lim.add_argument("--link-claims", action="store_true",
                      help="the second referee also ties each problem to the claims it bears on, so error-hunt findings "
                           "can change a claim's label (not yet benchmarked; off by default)")
@@ -199,7 +203,9 @@ def main():
     key_vars = {"gemini": ("GEMINI_API_KEY", "GOOGLE_API_KEY"), "anthropic": ("ANTHROPIC_API_KEY",),
                 "local": ()}[args.provider]
     if key_vars and not any(os.environ.get(k) for k in key_vars):
-        sys.exit(f"No API key: set {' or '.join(key_vars)} (provider {args.provider}, model {model}).")
+        sys.exit(f"No API key: set {' or '.join(key_vars)} (provider {args.provider}, model {model}), e.g.\n"
+                 f"    export {key_vars[0]}=...            (Windows PowerShell: $env:{key_vars[0]}=\"...\")\n"
+                 f"To check that every paper and data file can be read without a key, add --check.")
     if args.provider == "anthropic":
         hunt = [] if args.hunt_model in (None, "same", "off", "none") else [x.split("=")[-1] for x in args.hunt_model.split(",")]
         bad = check_access([model, args.verify_model, args.collection_model, *hunt])
@@ -243,6 +249,10 @@ def main():
             log(f"[{f.name}] the folder holds no files; writing a minimal dossier")
             dossiers[f.name] = write_fallback_dossier(f, out_root, "the paper folder contains no files to review")
     todo = [f for f in folders if f.name not in dossiers]
+    fetched: dict = {}
+    if args.fetch_cited != "off" and todo:
+        from reviewer.resources import prepare_cited_collection
+        todo, fetched = prepare_cited_collection(todo, out_root, args.fetch_cited, log)
     with ThreadPoolExecutor(max_workers=max(1, workers)) as ex:
         futs = {ex.submit(review_paper, f, out_root, make_llm, cfg, log): f for f in todo}
         for fut in as_completed(futs):
@@ -257,6 +267,13 @@ def main():
     if missing:
         log(f"WARNING: no dossier for {missing}")
 
+    if fetched:  # the summary and the viewer read every paper from one folder: the mirror, completed with the others
+        from reviewer.resources import _link_tree
+        mirror = out_root / "_with_cited"
+        for f in folders:
+            if not (mirror / f.name).exists():
+                _link_tree(f, mirror / f.name)
+        collection = mirror
     log("Collection summary")
     cl = make_llm(args.collection_model)
     summary, overlaps, caudit = summarise_collection(ordered, collection, cl, log, effort=args.collection_effort)
@@ -268,7 +285,7 @@ def main():
     run = {"seconds": round(time.time() - t0, 1), "cost_usd": round(total_cost, 4), "papers": len(ordered),
            "model": f"{args.provider}:{model}", "models_used": models_used, "lang": args.lang,
            "paper_seconds_sum": round(sum(d.get("run", {}).get("seconds", 0) for d in ordered), 1),
-           "reused_dossiers": sorted(set(dossiers) - {f.name for f in todo})}
+           "reused_dossiers": sorted(set(dossiers) - {f.name for f in todo}), "fetched_cited": fetched}
     (out_root / "collection_summary.json").write_text(json.dumps({"summary": summary, "overlaps": overlaps, "run": run,
                                                                    "citation_audit": caudit}, indent=2, ensure_ascii=False), encoding="utf-8")
     (out_root / "collection_summary.md").write_text(render_collection(summary, ordered, overlaps, run), encoding="utf-8")

@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import json
+import re
 import threading
 import time
 from dataclasses import dataclass, field
@@ -100,6 +101,157 @@ def _loads_lenient(text: str, max_fixes: int = 300) -> dict:
     raise original_error
 
 
+_NUMBER = re.compile(r"-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?")
+_KEY_AHEAD = re.compile(r'\s*"[^"\\\n]{1,80}"\s*:')
+_ESCAPES = set('"\\/bfnrt')
+
+
+class _Tolerant:
+    """Last-resort reader for JSON a model wrote from a prompt-specified schema, used only when json.loads and
+    _loads_lenient both fail. A string ends only at a quote the structure can go on from: after a key, a colon; after
+    an object value, a comma followed by the next key (or the closing brace); after an array item, a comma followed
+    by the next value (or the closing bracket). Any other quote is text the model forgot to escape. Invalid escapes
+    keep their character, raw control characters are escaped, missing commas between members are supplied."""
+
+    def __init__(self, s: str):
+        self.s, self.i = s, 0
+
+    def fail(self, msg: str):
+        raise json.JSONDecodeError(msg, self.s, self.i)
+
+    def ws(self):
+        while self.i < len(self.s) and self.s[self.i] in " \t\r\n":
+            self.i += 1
+
+    def peek(self) -> str:
+        self.ws()
+        return self.s[self.i:self.i + 1]
+
+    def starts_value(self, k: int) -> bool:
+        c = self.s[k:k + 1]
+        return bool(c) and (c in '"{[-' or c.isdigit() or self.s.startswith(("true", "false", "null"), k))
+
+    def closes(self, j: int, ctx: str) -> bool:
+        s, n = self.s, len(self.s)
+        while j < n and s[j] in " \t\r\n":
+            j += 1
+        if j >= n:
+            return ctx == "top"
+        c = s[j]
+        if ctx == "key":
+            return c == ":"
+        if ctx == "obj":
+            return c == "}" or (c == "," and bool(_KEY_AHEAD.match(s, j + 1))) or (c == '"' and bool(_KEY_AHEAD.match(s, j)))
+        if ctx == "arr":
+            if c == "]":
+                return True
+            if c == ",":
+                k = j + 1
+                while k < n and s[k] in " \t\r\n":
+                    k += 1
+                return self.starts_value(k)
+        return False
+
+    def string(self, ctx: str) -> str:
+        s, i, raw = self.s, self.i + 1, []
+        while i < len(s):
+            ch = s[i]
+            if ch == "\\":
+                nxt = s[i + 1:i + 2]
+                if nxt == "u" and re.fullmatch(r"[0-9a-fA-F]{4}", s[i + 2:i + 6]):
+                    raw.append(s[i:i + 6])
+                    i += 6
+                elif nxt in _ESCAPES and nxt:
+                    raw.append(s[i:i + 2])
+                    i += 2
+                else:  # invalid escape: keep the backslash as text
+                    raw.append("\\\\")
+                    i += 1
+                continue
+            if ch == '"':
+                if self.closes(i + 1, ctx):
+                    self.i = i + 1
+                    return json.loads('"' + "".join(raw) + '"')
+                raw.append('\\"')
+            elif ch < " ":
+                raw.append(json.dumps(ch)[1:-1])
+            else:
+                raw.append(ch)
+            i += 1
+        self.fail("Unterminated string")
+
+    def value(self, ctx: str):
+        c = self.peek()
+        if c == "{":
+            return self.obj()
+        if c == "[":
+            return self.arr()
+        if c == '"':
+            return self.string(ctx)
+        m = _NUMBER.match(self.s, self.i)
+        if m:
+            self.i = m.end()
+            return json.loads(m.group())
+        for lit, v in (("true", True), ("false", False), ("null", None)):
+            if self.s.startswith(lit, self.i):
+                self.i += len(lit)
+                return v
+        self.fail("Expecting value")
+
+    def obj(self) -> dict:
+        self.i += 1
+        out = {}
+        if self.peek() == "}":
+            self.i += 1
+            return out
+        while True:
+            if self.peek() != '"':
+                self.fail("Expecting property name enclosed in double quotes")
+            key = self.string("key")
+            if self.peek() != ":":
+                self.fail("Expecting ':' delimiter")
+            self.i += 1
+            out[key] = self.value("obj")
+            c = self.peek()
+            if c == ",":
+                self.i += 1
+                if self.peek() == "}":  # trailing comma
+                    self.i += 1
+                    return out
+            elif c == "}":
+                self.i += 1
+                return out
+            elif c != '"':  # a missing comma before the next key is supplied; anything else is not guessed
+                self.fail("Expecting ',' delimiter")
+
+    def arr(self) -> list:
+        self.i += 1
+        out = []
+        if self.peek() == "]":
+            self.i += 1
+            return out
+        while True:
+            out.append(self.value("arr"))
+            c = self.peek()
+            if c == ",":
+                self.i += 1
+                if self.peek() == "]":
+                    self.i += 1
+                    return out
+            elif c == "]":
+                self.i += 1
+                return out
+            elif not self.starts_value(self.i):
+                self.fail("Expecting ',' delimiter")
+
+
+def _loads_tolerant(text: str):
+    t = _Tolerant(text)
+    if t.peek() != "{":
+        t.fail("Expecting value")
+    return t.value("top")
+
+
 def _no_thinking(m: dict) -> dict:
     """An assistant turn without its thinking blocks. A follow-up request with a different output format changes the
     request prefix that earlier thinking blocks are bound to, so they must be dropped (allowed when the follow-up
@@ -113,9 +265,12 @@ def _no_thinking(m: dict) -> dict:
 
 FINAL_ANSWER_NOTE = """Your checks are finished. Now write the final review as ONE JSON object. It must contain:
 - evidence_check: one entry per claim id with verdict, confidence, rationale and cited evidence (paper text/tables/
-  figures AND repro outputs where relevant); mark an evidence item "contradicts" when it contradicts the claim;
-- data_code_check: verified (reproduced within rounding), failed (mismatch, error or code that does not run),
-  not_run (could not be checked and why - e.g. participant-level data under controlled access);
+  figures AND repro outputs where relevant); mark an evidence item "contradicts" only when it shows the claim as
+  stated is false (its key number, direction or significance), not for a side number or a caveat;
+- data_code_check: verified (you reproduced it within rounding, citing the repro output), failed (your own run gave
+  a different value or the supplied code does not run - cite the repro output line), not_run (could not be checked
+  and why - e.g. participant-level data under controlled access). A text-only comparison without a run of yours
+  belongs to documented_problems, not to failed;
 - documented_problems and missing_information (kept separate);
 - questions_for_authors (specific, each tied to a cited location);
 - recommendation with confidence.
@@ -242,14 +397,21 @@ class Claude:
         return "".join(b.text for b in msg.content if getattr(b, "type", "") == "text")
 
     @staticmethod
-    def _parse_json(text: str) -> dict:
+    def _parse_json(text: str, tolerant: bool = False) -> dict:
+        """tolerant: when the local repairs fail too, read it with _Tolerant (the last resort, after a corrected copy
+        was already asked for)."""
         text = text.strip()
         try:
             return json.loads(text)
         except json.JSONDecodeError:
             a, b = text.find("{"), text.rfind("}")
             if a >= 0 and b > a:
-                return _loads_lenient(text[a:b + 1])
+                try:
+                    return _loads_lenient(text[a:b + 1])
+                except json.JSONDecodeError:
+                    if not tolerant:
+                        raise
+                    return _loads_tolerant(text[a:b + 1])
             raise
 
     def _valid_json(self, text: str, schema: dict):
@@ -289,7 +451,14 @@ class Claude:
         messages.append({"role": "assistant", "content": msg2.content})
         if msg2.stop_reason == "max_tokens":
             raise LLMError("corrected JSON truncated (max_tokens)")
-        data = self._parse_json(self._text(msg2))
+        try:
+            data = self._parse_json(self._text(msg2), tolerant=True)
+        except json.JSONDecodeError as e:
+            try:  # the corrected copy is no better: read the first reply as far as the structure allows
+                data = self._parse_json(self._text(msg), tolerant=True)
+                self.log(f"  [{stage}] corrected copy unreadable too; first reply read with the tolerant parser")
+            except json.JSONDecodeError:
+                raise LLMError(f"reply not valid JSON even after a corrected copy ({e.msg} at character {e.pos})") from e
         issues = schema_issues(data, schema)
         if issues:
             self.log(f"  [{stage}] {len(issues)} schema issue(s) left after the corrected copy; fixed deterministically")
@@ -338,6 +507,8 @@ class Claude:
         while True:
             exhausted = steps >= max_steps
             if exhausted:  # tool results are the last message: add the instruction to it
+                if isinstance(messages[-1]["content"], str):
+                    messages[-1]["content"] = [{"type": "text", "text": messages[-1]["content"]}]
                 messages[-1]["content"].append({"type": "text", "text": "The tool budget is exhausted. Do not call "
                                                 "tools. Reply DONE."})
             msg = self._request(system, messages, None, stage, tools=tools,

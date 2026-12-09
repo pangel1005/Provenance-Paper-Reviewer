@@ -47,6 +47,10 @@ DATA_LINE = re.compile(r"^(?:const|let) D = (.*);$", re.M)  # the data line of a
 OPTS: argparse.Namespace
 
 
+SUPPLEMENT_DIR = re.compile(r"^(suppl|supp_|si$|s\d|data|code|scripts?|figures?|figs?|tables?|appendi|extended|source|"
+                            r"additional|online|materials?|repro|outputs?|results?|notebooks?|analysis|src|docs?)", re.I)
+
+
 def list_papers(collection: Path) -> list[str]:
     """Same rule as reviewer.ingest.discover_papers, without importing the review stack."""
     try:
@@ -55,6 +59,14 @@ def list_papers(collection: Path) -> list[str]:
         return []
     subdirs = sorted(p.name for p in entries if p.is_dir() and not p.name.startswith((".", "__")))
     if any(p.is_file() and p.suffix.lower() == ".pdf" for p in entries):
+        if not any(p.is_file() and p.name.lower() == "paper.pdf" for p in entries):
+            try:  # a collection with a loose PDF at its top (ingest.is_collection_with_loose_pdf)
+                own = [d for d in entries if d.is_dir() and d.name in subdirs and not SUPPLEMENT_DIR.match(d.name)
+                       and any(f.is_file() and f.suffix.lower() == ".pdf" for f in d.iterdir())]
+            except OSError:
+                own = []
+            if len(own) >= 2:
+                return subdirs
         return [collection.name]
     if not subdirs and any(p.is_file() and not p.name.startswith(".") for p in entries):
         return [collection.name]
@@ -70,6 +82,11 @@ def read_key_file() -> str:
         return ""
 
 
+SESSION_KEY = {"anthropic": ""}  # a key pasted in the page: kept in this process's memory only, never written or shown
+UPLOADS = Path(__file__).resolve().parent / "uploads"
+STAMP = re.compile(r"^\d{8}-\d{6}$")
+
+
 def key_status() -> dict:
     out = {}
     for mode, names in KEY_VARS.items():
@@ -77,6 +94,8 @@ def key_status() -> dict:
             out[mode] = "env"
         elif mode == "anthropic" and read_key_file():
             out[mode] = "file"
+        elif SESSION_KEY.get(mode):
+            out[mode] = "session"
         else:
             out[mode] = ""
     return out
@@ -209,7 +228,7 @@ class Job:
             if mode == "local" and model:
                 cmd += ["--model", model]
             if mode == "anthropic" and not env.get("ANTHROPIC_API_KEY"):
-                key = read_key_file()
+                key = read_key_file() or SESSION_KEY["anthropic"]
                 if key:
                     env["ANTHROPIC_API_KEY"] = key
         for names in KEY_VARS.values():
@@ -266,7 +285,9 @@ JOB = Job()
 
 
 def initial_view() -> tuple[dict, str]:
-    """What the page opens on: the running review, else the latest finished run, else an empty page."""
+    """What the page opens on: the running review, else the latest finished run of this collection in which every
+    paper was reviewed (else its latest run, else another collection's), else an empty page. Every run stays in the
+    run list."""
     with JOB.cond:
         running = JOB.status == "running" and JOB.out is not None
         name, coll = (JOB.out.name if running else ""), Path(JOB.collection or OPTS.collection or ".")
@@ -275,14 +296,24 @@ def initial_view() -> tuple[dict, str]:
             return run_data(name) or empty_data(coll), name
         except Exception:
             return empty_data(coll), name
-    for r in ordered_runs(Path(OPTS.collection or ".")):
-        try:
-            data = run_data(r["name"])
-        except Exception:
-            data = None
-        if data is not None:
-            return data, r["name"]
-    return empty_data(Path(OPTS.collection or ".")), ""
+    coll = Path(OPTS.collection or ".")
+    runs = ordered_runs(coll)
+    mine = [r for r in runs if r.get("_coll") and same_folder(r["_coll"], coll)]
+    partial = None
+    for group in (mine, [r for r in runs if r not in mine]):
+        for r in group:
+            try:
+                data = run_data(r["name"])
+            except Exception:
+                data = None
+            if data is None:
+                continue
+            if not any(isinstance(d, dict) and d.get("error") for d in data.get("dossiers") or []):
+                return data, r["name"]
+            partial = partial or (data, r["name"])
+        if partial:
+            return partial
+    return empty_data(coll), ""
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -349,6 +380,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self._host_ok() or self.headers.get("X-Token") != self.server.token:
             return self._send(403, b"forbidden", "text/plain")
+        if self.path.startswith("/api/upload?"):
+            return self._upload()
         n = int(self.headers.get("Content-Length") or 0)
         try:
             body = json.loads(self.rfile.read(min(n, 100_000)) or b"{}")
@@ -357,6 +390,15 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/stop":
             JOB.stop()
             return self._json({"ok": True})
+        if self.path == "/api/key":
+            key = str(body.get("key") or "").strip()
+            if not key:
+                SESSION_KEY["anthropic"] = ""
+                return self._json({"ok": True, "keys": key_status()})
+            if len(key) > 400 or any(c.isspace() for c in key) or not key.startswith("sk-"):
+                return self._json({"error": "key"}, 400)
+            SESSION_KEY["anthropic"] = key
+            return self._json({"ok": True, "keys": key_status()})
         if self.path != "/api/run":
             return self._json({"error": "not found"}, 404)
         mode = body.get("mode")
@@ -373,13 +415,37 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"error": "papers"}, 400)
         if mode in KEY_VARS and not key_status()[mode]:
             return self._json({"error": "key"}, 400)
-        with JOB.cond:
+        with JOB.cond:  # checked and started under one lock: two quick clicks never start two runs
             if JOB.status == "running":
                 return self._json({"error": "busy"}, 409)
-        OPTS.collection = str(coll)
-        JOB.start(coll, mode, papers, str(body.get("model") or ""), lang)
-        with JOB.cond:
+            OPTS.collection = str(coll)
+            JOB.start(coll, mode, papers, str(body.get("model") or ""), lang)
             return self._json({"ok": True, "job": JOB.snapshot()})
+
+    def _upload(self):
+        """One file of a folder dropped on the page, copied to uploads/<stamp>/<its path in the folder>."""
+        q = parse_qs(urlparse(self.path).query)
+        stamp, rel = q.get("d", [""])[0], q.get("p", [""])[0].replace("\\", "/")
+        parts = rel.split("/")
+        if not STAMP.match(stamp) or not rel or any(x in ("", ".", "..") or ":" in x for x in parts):
+            return self._json({"error": "path"}, 400)
+        n = int(self.headers.get("Content-Length") or 0)
+        if n > 512 * 1024 * 1024:
+            return self._json({"error": "size"}, 413)
+        root = (UPLOADS / stamp).resolve()
+        dest = root.joinpath(*parts).resolve()
+        if root not in dest.parents:
+            return self._json({"error": "path"}, 400)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        with open(dest, "wb") as f:
+            left = n
+            while left > 0:
+                chunk = self.rfile.read(min(left, 1 << 20))
+                if not chunk:
+                    break
+                f.write(chunk)
+                left -= len(chunk)
+        return self._json({"ok": True, "root": str(root)})
 
     def _events(self):
         """Server-sent events: every log line of the current run (from the start, or after Last-Event-ID), then
@@ -473,16 +539,16 @@ def main():
 # ---- what the launcher adds to the viewer page: a "new review" sheet, and a live mode in which the collection view
 # shows the running review (its progress in the chart's column, its figures ticking, each dossier joining as it lands)
 APP_CSS = r"""
-#lx-scrim{position:fixed;inset:0;z-index:40;background:rgba(16,16,20,.3);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);
+#lx-scrim{position:fixed;inset:0;z-index:40;background:rgba(0,0,0,.55);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);
   opacity:0;pointer-events:none;transition:opacity .4s var(--ease)}
 #lx-scrim.on{opacity:1;pointer-events:auto}
 #lx-sheet{position:fixed;top:12px;right:12px;bottom:12px;z-index:41;width:min(560px,calc(100vw - 24px));background:var(--surf);border-radius:28px;
-  box-shadow:0 40px 90px -30px rgba(20,18,12,.6),0 0 0 1px rgba(20,18,12,.04);display:flex;flex-direction:column;overflow:hidden;
+  box-shadow:0 40px 90px -30px rgba(0,0,0,.9),0 0 0 1px var(--line2);display:flex;flex-direction:column;overflow:hidden;
   transform:translateX(calc(100% + 30px));visibility:hidden;transition:transform .55s var(--ease),visibility 0s linear .55s}
 #lx-sheet.on{transform:none;visibility:visible;transition:transform .55s var(--ease)}
 .lx-head{display:flex;gap:14px;align-items:flex-start;padding:26px 28px 8px}
 .lx-head > div{flex:1}
-.lx-head h2{margin:0;font:600 26px/1.15 var(--display);letter-spacing:-.025em;color:var(--ink)}
+.lx-head h2{margin:0;font:500 31px/1.15 var(--display);letter-spacing:-.005em;color:var(--ink)}
 .lx-head p{margin:6px 0 0;color:var(--muted);font-size:14px;max-width:46ch}
 .lx-x{width:40px;height:40px;flex:none;border:0;border-radius:50%;background:var(--surf2);cursor:pointer;font-size:20px;line-height:1;color:var(--ink2);
   transition:background .2s,transform .3s var(--ease)}
@@ -507,7 +573,7 @@ APP_CSS = r"""
   transition:background-color .2s,border-color .2s}
 .lx-chip.on{background:var(--blue-bg);border-color:var(--blue-line)}
 .lx-chip.on i{background-color:var(--blue);border-color:var(--blue);
-  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M1.5 5.2 4 7.6 8.6 2.6' fill='none' stroke='white' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")}
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M1.5 5.2 4 7.6 8.6 2.6' fill='none' stroke='%23111218' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")}
 .lx-chip b{display:block;font-weight:600;font-size:14px} .lx-chip small{display:block;color:var(--muted);font-size:12px}
 .lx-selinfo{margin-top:10px;font-size:13.5px;color:var(--muted);display:flex;gap:14px;align-items:center}
 .lx-selinfo button{border:0;background:none;color:var(--blue);cursor:pointer;padding:0;font-weight:500}
@@ -531,15 +597,17 @@ APP_CSS = r"""
 .lx-ritem small{grid-column:1;color:var(--muted);font-size:12.5px}
 .lx-ritem em{grid-row:1 / span 2;grid-column:2;font-style:normal;font-size:12.5px;font-weight:600;color:var(--blue);background:var(--blue-bg);
   border-radius:999px;padding:4px 11px}
-.lx-ritem.on em{background:var(--ink);color:#fff}
+.lx-ritem.on em{background:var(--ink);color:var(--on)}
 .lx-foot{padding:16px 28px 22px;border-top:1px solid var(--line);display:flex;gap:16px;align-items:center;flex-wrap:wrap}
 .lx-est{flex:1 1 200px;font-size:13.5px;color:var(--muted)} .lx-est b{color:var(--ink);font-variant-numeric:tabular-nums}
-.lx-run{height:52px;border:0;border-radius:999px;padding:0 26px 0 22px;background:var(--ink);color:#fff;font:600 16px var(--display);display:flex;gap:10px;
-  align-items:center;cursor:pointer;box-shadow:0 16px 30px -16px rgba(0,0,0,.7);transition:transform .2s var(--ease),opacity .2s}
+.lx-run{height:52px;border:0;border-radius:999px;padding:0 26px 0 22px;background:linear-gradient(135deg,var(--lilac),var(--blue));color:var(--on);font:600 16px var(--sans);display:flex;gap:10px;
+  align-items:center;cursor:pointer;box-shadow:0 16px 30px -16px rgba(169,184,255,.6);transition:transform .2s var(--ease),opacity .2s}
 .lx-run:hover:not(:disabled){transform:translateY(-2px)} .lx-run:disabled{opacity:.35;cursor:default}
 .lx-run svg{width:14px;height:14px}
+.bar #lx-new{height:36px;padding:0 15px}
+@media (max-width:720px){.bar #lx-new span:last-child{display:none}.bar #lx-new{width:36px;padding:0;justify-content:center}}
 #lx-new .pulse{width:8px;height:8px;border-radius:50%;background:var(--blue);animation:lxpulse 1.6s infinite}
-@keyframes lxpulse{0%{box-shadow:0 0 0 0 rgba(42,85,229,.55)}70%,100%{box-shadow:0 0 0 9px rgba(42,85,229,0)}}
+@keyframes lxpulse{0%{box-shadow:0 0 0 0 rgba(169,184,255,.55)}70%,100%{box-shadow:0 0 0 9px rgba(169,184,255,0)}}
 .lx-prog{container-type:inline-size}
 .lx-stop{border:0;background:var(--red-bg);color:var(--red);border-radius:999px;padding:8px 16px;font-weight:600;cursor:pointer}
 .lx-overall{height:6px;border-radius:3px;background:var(--grey-bg);margin:16px 0 4px;overflow:hidden}
@@ -555,23 +623,52 @@ APP_CSS = r"""
 .lx-seg{height:26px;border-radius:999px;background:var(--grey-bg);position:relative;overflow:hidden;display:grid;place-items:center;font:600 10.5px var(--sans);color:var(--muted)}
 .lx-seg span{position:relative;z-index:1;transition:color .35s;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;padding:0 5px}
 .lx-seg::before{content:"";position:absolute;inset:0;background:var(--blue);transform:scaleX(0);transform-origin:left;transition:transform .7s var(--ease)}
-.lx-seg.on::before{background:linear-gradient(90deg,var(--blue),#8aa6f5 50%,var(--blue)) 0 0/200% 100%;transform:scaleX(1);animation:lxflow 1.6s linear infinite}
+.lx-seg.on::before{background:linear-gradient(90deg,var(--blue),var(--lilac) 50%,var(--blue)) 0 0/200% 100%;transform:scaleX(1);animation:lxflow 1.6s linear infinite}
 .lx-seg.ok::before{transform:scaleX(1)}
 .lx-seg.bad::before{background:var(--red);transform:scaleX(1)}
-.lx-seg.on span,.lx-seg.ok span,.lx-seg.bad span{color:#fff}
+.lx-seg.on span,.lx-seg.ok span,.lx-seg.bad span{color:var(--on)}
 @keyframes lxflow{to{background-position:-200% 0}}
 .lx-done{margin-top:14px;border-radius:18px;padding:14px 16px;display:flex;gap:14px;align-items:center;flex-wrap:wrap;background:var(--blue-bg)}
 .lx-done.fail{background:var(--red-bg)}
 .lx-done .t{flex:1 1 220px;font-weight:600}
 .lx-done .t small{display:block;font-weight:400;color:var(--ink2);font-size:13px;overflow-wrap:anywhere}
 .lx-log summary{cursor:pointer;color:var(--muted);font-size:14px}
-.lx-log pre{max-height:340px;overflow:auto;background:#17171a;color:#e8e6e1;border-radius:16px;padding:14px 16px;font:12px/1.5 var(--mono);margin:12px 0 0;
+.lx-log pre{max-height:340px;overflow:auto;background:#060608;border:1px solid var(--line);color:#d9d6e3;border-radius:16px;padding:14px 16px;font:12px/1.5 var(--mono);margin:12px 0 0;
   white-space:pre-wrap;overflow-wrap:anywhere}
 .lx-cta p{color:var(--muted);margin:8px 0 18px}
 .lx-who{display:flex;flex-direction:column;align-items:center;text-align:center;gap:2px}
-#lx-toast{position:fixed;left:50%;bottom:26px;z-index:45;transform:translate(-50%,30px);opacity:0;background:var(--ink);color:#fff;border-radius:999px;
+#lx-toast{position:fixed;left:50%;bottom:26px;z-index:45;transform:translate(-50%,30px);opacity:0;background:var(--ink);color:var(--on);border-radius:999px;
   padding:12px 22px;font-size:14px;box-shadow:var(--sh3);transition:transform .5s var(--ease),opacity .4s;pointer-events:none;max-width:calc(100vw - 32px)}
 #lx-toast.on{transform:translate(-50%,0);opacity:1}
+/* the papers: a folder dropped here is copied to uploads/ on this computer */
+.lx-drop{position:relative;display:grid;justify-items:center;text-align:center;gap:6px;padding:28px 20px 24px;border-radius:22px;cursor:pointer;
+  border:1.5px dashed var(--line2);background:radial-gradient(120% 140% at 50% 0,rgba(169,184,255,.07),transparent 70%),var(--surf2);
+  transition:border-color .25s,background-color .25s,transform .25s var(--ease)}
+.lx-drop:hover,.lx-drop:focus-visible{border-color:var(--blue-line);outline:none}
+.lx-drop.over{border-color:var(--blue);background-color:var(--blue-bg);transform:scale(1.01)}
+.lx-drop .ic{width:46px;height:46px;border-radius:15px;display:grid;place-items:center;background:linear-gradient(135deg,var(--lilac),var(--blue));color:var(--on);margin-bottom:6px;
+  box-shadow:0 12px 22px -12px rgba(169,184,255,.7)}
+.lx-drop .ic svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.lx-drop b{font:500 19px/1.25 var(--display);color:var(--ink)}
+.lx-drop small{color:var(--muted);font-size:13px;max-width:40ch;line-height:1.45}
+.lx-drop .pb{width:min(260px,80%);height:4px;border-radius:2px;background:var(--surf3);overflow:hidden;margin-top:8px;opacity:0;transition:opacity .3s}
+.lx-drop .pb i{display:block;height:100%;width:100%;background:linear-gradient(90deg,var(--lilac),var(--blue));transform:scaleX(0);transform-origin:left;transition:transform .3s var(--ease)}
+.lx-drop.busy .pb{opacity:1}
+.lx-drop.done .ic{background:var(--mint)}
+.lx-src{margin-top:10px;font:12px var(--mono);color:var(--faint);overflow-wrap:anywhere}
+.lx-pickpdf{margin-top:8px;text-align:center}
+.lx-link{border:0;background:none;color:var(--blue,#9db4ff);font:600 13px var(--sans,system-ui);cursor:pointer;padding:4px 6px}
+.lx-link:hover{text-decoration:underline}
+.lx-adv{margin-top:10px}
+.lx-adv summary{cursor:pointer;color:var(--muted);font-size:13px;list-style:none}
+.lx-adv summary::before{content:"+ "}
+.lx-adv[open] summary::before{content:"− "}
+.lx-adv .lx-row{margin-top:10px}
+.lx-key{grid-column:2;display:flex;gap:8px;margin-top:10px}
+.lx-key input{flex:1;min-width:0;border:1px solid var(--line2);background:var(--bg);border-radius:12px;padding:9px 12px;font:12.5px var(--mono);color:var(--ink);outline:none}
+.lx-key input:focus{border-color:var(--blue)}
+.lx-mode small{grid-column:2;color:var(--faint);font-size:12px;margin-top:6px;line-height:1.4}
+@media (prefers-reduced-motion:reduce){.lx-drop{transition:none}}
 @media (prefers-reduced-motion:reduce){#lx-sheet,#lx-scrim,#lx-toast,.lx-seg::before,.lx-overall i{transition:none !important;animation:none !important}}
 """
 
@@ -582,7 +679,7 @@ const TOKEN = "__TOKEN__";
 let SHOWN = __RUN__;    // the run on screen ("" when none)
 const L = {
   es: {
-    newBtn: "Nueva revisión", liveBtn: "Revisión en curso",
+    newBtn: "Subir artículos", liveBtn: "Revisión en curso",
     newT: "Nueva revisión", newS: "Elige los artículos y el motor. Cada artículo aparece en esta página en cuanto termina.",
     closeA: "Cerrar", coll: "Colección", load: "Cargar", all: "Todos", none: "Ninguno", engine: "Motor",
     sel: (a, b) => `${a} de ${b} artículos`, papers: n => `${n} artículo${n === 1 ? "" : "s"}`,
@@ -592,7 +689,15 @@ const L = {
     m_local: ["Modelo local (Ollama)", "Gratis y sin internet; mucho más lento y menos preciso"],
     m_check: ["Solo comprobación", "Gratis, sin IA: lee cada PDF y archivo de datos y corre los chequeos numéricos"],
     keyenv: "✓ clave detectada", keyfile: "✓ clave leída del archivo al ejecutar",
-    nokey: "Falta la clave: define ANTHROPIC_API_KEY o inicia con --key-file", nogkey: "Falta GEMINI_API_KEY",
+    nokey: "Falta la clave de Anthropic: pégala aquí abajo", nogkey: "Falta GEMINI_API_KEY", keysess: "✓ clave de esta sesión",
+    s1: "1 · Artículos", s2: "2 · Motor", dropT: "Arrastra aquí un PDF o la carpeta de artículos",
+    dropS: "o haz clic para elegir la carpeta · una subcarpeta por artículo, con su PDF, suplementos, datos y código",
+    pickPdf: "o elige uno o varios PDF", dropUp: (k, n) => `Copiando ${k} de ${n} archivo${n === 1 ? "" : "s"}…`,
+    dropOk: n => `Listo: ${n} archivo${n === 1 ? "" : "s"} copiado${n === 1 ? "" : "s"} a uploads/ en este equipo`,
+    dropErr: "No se pudo copiar la carpeta.", adv: "Usar una carpeta que ya está en este equipo",
+    keyPh: "Pega tu clave de Anthropic (sk-ant-…)", keyUse: "Usar", keyBad: "Esa clave no parece válida (empieza con sk-).",
+    keyNote: "Queda solo en la memoria de este programa mientras está abierto: no se guarda en disco ni se muestra.",
+    introNew: "Subir mis artículos",
     noollama: "Ollama no responde en este equipo",
     langNote: "Los dossiers se escribirán en español. Para escribirlos en inglés, cambia el idioma arriba (ES / EN).",
     run: "Ejecutar revisión",
@@ -634,12 +739,12 @@ const L = {
     whoSub: (n, m) => `${n} artículo${n === 1 ? "" : "s"} · ${m}`,
     idleK: "Revisor trazable", idleT: "Revisa una colección", idleSoft: "con un clic",
     idleLede: "Elige los artículos y el motor: cada artículo aparece aquí en cuanto termina, con cada afirmación comprobada y cada cita enlazada a su fuente.",
-    idleDec: "Aún no hay revisiones en esta carpeta.", emptyIdle: "Aún no hay resultados. Pulsa «Nueva revisión».",
+    idleDec: "Aún no hay revisiones en esta carpeta.", emptyIdle: "Aún no hay resultados. Pulsa «Subir artículos».",
     ctaT: "Empieza una revisión", ctaS: "Elige los artículos y el motor; la página se llena sola mientras trabaja.",
     toast: (s, c, n) => `Revisión terminada · ${n} dossier${n === 1 ? "" : "s"} · ${s}${c ? " · " + c : ""}`,
   },
   en: {
-    newBtn: "New review", liveBtn: "Review running",
+    newBtn: "Upload papers", liveBtn: "Review running",
     newT: "New review", newS: "Pick the papers and the engine. Each paper appears on this page the moment it is done.",
     closeA: "Close", coll: "Collection", load: "Load", all: "All", none: "None", engine: "Engine",
     sel: (a, b) => `${a} of ${b} papers`, papers: n => `${n} paper${n === 1 ? "" : "s"}`,
@@ -649,7 +754,15 @@ const L = {
     m_local: ["Local model (Ollama)", "Free and offline; much slower and less accurate"],
     m_check: ["Check only", "Free, no AI: reads every PDF and data file and runs the numeric checks"],
     keyenv: "✓ key found", keyfile: "✓ key read from the file at run time",
-    nokey: "No key: set ANTHROPIC_API_KEY or start with --key-file", nogkey: "No GEMINI_API_KEY",
+    nokey: "No Anthropic key yet: paste it below", nogkey: "No GEMINI_API_KEY", keysess: "✓ key for this session",
+    s1: "1 · Papers", s2: "2 · Engine", dropT: "Drop a PDF or the folder of papers here",
+    dropS: "or click to choose the folder · one sub-folder per paper, with its PDF, supplements, data and code",
+    pickPdf: "or choose one or more PDFs", dropUp: (k, n) => `Copying ${k} of ${n} file${n === 1 ? "" : "s"}…`,
+    dropOk: n => `Done: ${n} file${n === 1 ? "" : "s"} copied to uploads/ on this computer`,
+    dropErr: "The folder could not be copied.", adv: "Use a folder already on this computer",
+    keyPh: "Paste your Anthropic key (sk-ant-…)", keyUse: "Use", keyBad: "That does not look like a key (it starts with sk-).",
+    keyNote: "Kept only in this program's memory while it runs: never written to disk or shown.",
+    introNew: "Upload my papers",
     noollama: "Ollama is not answering on this computer",
     langNote: "The dossiers will be written in English. To write them in Spanish, switch the language at the top (ES / EN).",
     run: "Run the review",
@@ -691,7 +804,7 @@ const L = {
     whoSub: (n, m) => `${n} paper${n === 1 ? "" : "s"} · ${m}`,
     idleK: "Traceable reviewer", idleT: "Review a collection", idleSoft: "in one click",
     idleLede: "Pick the papers and the engine: each paper appears here the moment it is done, every claim checked and every quote linked to its source.",
-    idleDec: "No reviews in this folder yet.", emptyIdle: "No results yet. Press “New review”.",
+    idleDec: "No reviews in this folder yet.", emptyIdle: "No results yet. Press “Upload papers”.",
     ctaT: "Start a review", ctaS: "Pick the papers and the engine; the page fills itself in while it works.",
     toast: (s, c, n) => `Review finished · ${n} dossier${n === 1 ? "" : "s"} · ${s}${c ? " · " + c : ""}`,
   }
@@ -702,14 +815,15 @@ const pretty = id => String(id).replace(/^\d+[_\s-]*/, "").replace(/_/g, " ");
 const base = p => String(p || "").replace(/[\\/]+$/, "").split(/[\\/]/).pop();
 const POST = (url, body) => fetch(url, {method: "POST", headers: {"Content-Type": "application/json", "X-Token": TOKEN}, body: JSON.stringify(body || {})});
 const PLAY = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5v11l9.5-5.5z" fill="currentColor"/></svg>';
+const UPLOAD = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4M7.5 8.5 12 4l4.5 4.5M5 15v3.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const PLUS = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>';
 
 let S = null, sel = new Set(), mode = "check", es = null, R = null, clock = null, pendingData = 0;
 
 // ---- the page's own parts: the hero button, the sheet, the log card, the toast
 const newBtn = document.createElement("button");
-newBtn.className = "pbtn"; newBtn.id = "lx-new"; newBtn.dataset.lx = "new";
-$("#acts").append(newBtn);
+newBtn.className = "pbtn dark sm"; newBtn.id = "lx-new"; newBtn.dataset.lx = "new";
+$("#tools").prepend(newBtn);  // in the top bar: always in sight, wherever the page is scrolled
 document.body.insertAdjacentHTML("beforeend", `<div id="lx-scrim" data-lx="hide"></div><section id="lx-sheet" role="dialog" aria-modal="true" aria-labelledby="lx-title"></section><div id="lx-toast" role="status"></div>`);
 const sheet = $("#lx-sheet");
 const logEl = document.createElement("section");
@@ -720,10 +834,13 @@ const logPre = logEl.querySelector("pre");
 const busy = () => !!(R && !R.final);
 const sheetOpen = () => sheet.classList.contains("on");
 function paintNewBtn(){
-  newBtn.innerHTML = busy() ? `<span class="pulse"></span>${esc(lt("liveBtn"))}` : `${PLUS}${esc(lt("newBtn"))}`;
+  newBtn.classList.toggle("dark", !busy());
+  newBtn.innerHTML = busy() ? `<span class="pulse"></span><span>${esc(lt("liveBtn"))}</span>` : `${UPLOAD}<span>${esc(lt("newBtn"))}</span>`;
 }
-// the run card under the chart gets its own "New review" button; the page was drawn before this script, so it is redrawn once
-window.JOURNEY_ACT = () => busy() ? "" : `<button class="pbtn dark sm" data-lx="new">${PLUS}${esc(lt("newBtn"))}</button>`;
+// the run card below the comb gets its own "New review" button; the page was drawn before this script, so it is redrawn once
+window.INTRO_ACT = () => busy() ? "" : `<button class="igo ghost" data-lx="new">${UPLOAD}<span>${esc(lt("introNew"))}</span></button>`;
+if (window.paintIntro) window.paintIntro();
+window.JOURNEY_ACT = () => busy() ? "" : `<button class="pbtn dark sm" data-lx="new">${UPLOAD}${esc(lt("newBtn"))}</button>`;
 if (CURRENT === "summary" && !LIVE) fillAll([[$("#sideB"), journey(), 0]]);
 function openSheet(){ renderSheet(); sheet.classList.add("on"); $("#lx-scrim").classList.add("on"); setTimeout(() => { const b = $("#lx-run"); if (b && !b.disabled) b.focus(); }, 350); }
 function hideSheet(){ sheet.classList.remove("on"); $("#lx-scrim").classList.remove("on"); }
@@ -741,34 +858,105 @@ function available(m){
 }
 function renderSheet(){
   if (!S) return;
-  const ms = ["anthropic", "local", "check"];
+  const ms = ["anthropic", "check"];  // the other engines appear only where they are set up
+  if (S.ollama && S.ollama.length) ms.splice(1, 0, "local");
   if (S.keys.gemini) ms.splice(1, 0, "gemini");
   const modes = ms.map(m => {
     const [name, desc] = lt("m_" + m);
     let st = "";
-    if (m === "anthropic") st = S.keys.anthropic ? `<div class="st ok">${esc(lt(S.keys.anthropic === "file" ? "keyfile" : "keyenv"))}</div>` : `<div class="st no">${esc(lt("nokey"))}</div>`;
+    if (m === "anthropic") st = S.keys.anthropic ? `<div class="st ok">${esc(lt(S.keys.anthropic === "file" ? "keyfile" : S.keys.anthropic === "session" ? "keysess" : "keyenv"))}</div>` : `<div class="st no">${esc(lt("nokey"))}</div>`;
     if (m === "gemini") st = S.keys.gemini ? `<div class="st ok">${esc(lt("keyenv"))}</div>` : `<div class="st no">${esc(lt("nogkey"))}</div>`;
     if (m === "local") st = S.ollama && S.ollama.length ? `<div class="st ok">✓ ${esc(S.ollama[0])}</div>` : `<div class="st no">${esc(lt("noollama"))}</div>`;
-    return `<button class="lx-mode${m === mode ? " on" : ""}${available(m) ? "" : " off"}" data-lx="mode" data-m="${m}"><span class="dot"></span><b>${esc(name)}</b><span>${esc(desc)}</span>${st}</button>`;
+    const key = m === "anthropic" && m === mode && S.keys.anthropic !== "env" && S.keys.anthropic !== "file"
+      ? `<div class="lx-key"><input type="password" id="lx-key" placeholder="${esc(lt("keyPh"))}" autocomplete="off" spellcheck="false"><button class="lx-btn" data-lx="key">${esc(lt("keyUse"))}</button></div><small>${esc(lt("keyNote"))}</small>` : "";
+    return `<div class="lx-mode${m === mode ? " on" : ""}${available(m) ? "" : " off"}" data-lx="mode" data-m="${m}" role="button" tabindex="0"><span class="dot"></span><b>${esc(name)}</b><span>${esc(desc)}</span>${st}${key}</div>`;
   }).join("");
   const chips = S.papers.map(p => `<button class="lx-chip${sel.has(p) ? " on" : ""}" data-lx="chip" data-p="${esc(p)}"><i></i><span><b>${esc(pretty(p))}</b><small>${esc(p.match(/^\d+/)?.[0] || "")}</small></span></button>`).join("");
   const runs = (S.runs || []).map(r => `<button class="lx-ritem${r.name === SHOWN ? " on" : ""}" data-lx="open" data-run="${esc(r.name)}"${busy() ? " disabled" : ""}>` +
     `<b>${esc(r.name)}</b><small>${esc(lt("rinfo", r.papers, r.seconds, r.cost, r.lang, r.model))}</small><em>${esc(lt(r.name === SHOWN ? "shown" : "ropen"))}</em></button>`).join("");
   sheet.innerHTML = `<div class="lx-head"><div><h2 id="lx-title">${esc(lt("newT"))}</h2><p>${esc(lt("newS"))}</p></div><button class="lx-x" data-lx="hide" aria-label="${esc(lt("closeA"))}">×</button></div>` +
     `<div class="lx-body">` +
-    `<div class="lx-sec"><div class="lx-cap"><span>${esc(lt("coll"))}</span><span>${esc(lt("papers", S.papers.length))}</span></div>` +
-      `<div class="lx-row"><input type="text" id="lx-coll" value="${esc(S.collection)}" spellcheck="false" autocomplete="off"><button class="lx-btn" data-lx="load">${esc(lt("load"))}</button></div>` +
+    `<div class="lx-sec"><div class="lx-cap"><span>${esc(lt("s1"))}</span><span>${esc(lt("papers", S.papers.length))}</span></div>` +
+      `<div class="lx-drop${DROP.cls}" id="lx-drop" data-lx="pick" role="button" tabindex="0"><input type="file" id="lx-file" webkitdirectory multiple hidden>` +
+        `<div class="ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H9l2 2h8.5A1.5 1.5 0 0 1 21 9.5v8A1.5 1.5 0 0 1 19.5 19h-15A1.5 1.5 0 0 1 3 17.5z"/><path d="M12 11v5M9.5 13.5 12 11l2.5 2.5"/></svg></div>` +
+        `<b>${esc(DROP.title || lt("dropT"))}</b><small id="lx-dropsub">${esc(DROP.sub || lt("dropS"))}</small><div class="pb"><i id="lx-pb"></i></div></div>` +
+      `<div class="lx-pickpdf"><input type="file" id="lx-pdf" accept=".pdf,application/pdf" multiple hidden><button class="lx-link" data-lx="pickpdf">${esc(lt("pickPdf"))}</button></div>` +
+      `<div class="lx-src">${esc(S.collection)}</div>` +
+      `<details class="lx-adv"><summary>${esc(lt("adv"))}</summary><div class="lx-row"><input type="text" id="lx-coll" value="${esc(S.collection)}" spellcheck="false" autocomplete="off"><button class="lx-btn" data-lx="load">${esc(lt("load"))}</button></div></details>` +
       (S.papers.length ? "" : `<div class="lx-msg">${esc(lt("nocoll"))}</div>`) +
       `<div class="lx-chips">${chips}</div>` +
       `<div class="lx-selinfo"><span id="lx-selinfo">${esc(lt("sel", sel.size, S.papers.length))}</span><button data-lx="all">${esc(lt("all"))}</button><button data-lx="none">${esc(lt("none"))}</button></div></div>` +
-    `<div class="lx-sec"><div class="lx-cap"><span>${esc(lt("engine"))}</span></div><div class="lx-modes">${modes}</div>` +
+    `<div class="lx-sec"><div class="lx-cap"><span>${esc(lt("s2"))}</span></div><div class="lx-modes">${modes}</div>` +
       (mode === "check" ? "" : `<div class="lx-note">${esc(lt("langNote"))}</div>`) + `</div>` +
-    (runs ? `<div class="lx-sec"><div class="lx-cap"><span>${esc(lt("prev"))}</span></div><div class="lx-runs">${runs}</div></div>` : "") +
+    (runs ? `<div class="lx-sec"><details class="lx-adv"${PREV_OPEN ? " open" : ""}><summary>${esc(lt("prev"))} · ${(S.runs || []).length}</summary><div class="lx-runs" style="margin-top:10px">${runs}</div></details></div>` : "") +
     `</div><div class="lx-foot"><div class="lx-est" id="lx-est"></div><button class="lx-run" id="lx-run" data-lx="run">${PLAY}<span>${esc(lt("run"))}</span></button></div>`;
   const inp = $("#lx-coll");
   inp.addEventListener("input", () => { S.collection = inp.value; });
   inp.addEventListener("keydown", e => { if (e.key === "Enter") reloadColl(); });
+  const kin = $("#lx-key");
+  if (kin) kin.addEventListener("keydown", e => { if (e.key === "Enter") useKey(); });
+  const drop = $("#lx-drop"), file = $("#lx-file");
+  file.addEventListener("change", () => upload([...file.files].map(f => [f.webkitRelativePath || f.name, f])));
+  const pdfs = $("#lx-pdf");
+  pdfs.addEventListener("change", () => upload([...pdfs.files].map(f => [f.name, f])));
+  drop.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " "){ e.preventDefault(); file.click(); } });
+  drop.addEventListener("dragover", e => { e.preventDefault(); drop.classList.add("over"); });
+  drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+  drop.addEventListener("drop", async e => { e.preventDefault(); drop.classList.remove("over"); upload(await dropped(e.dataTransfer)); });
   renderEst();
+}
+// ---- a dropped or chosen folder is copied, file by file, to uploads/<stamp>/ and becomes the collection
+const DROP = {cls: "", title: "", sub: ""};
+let PREV_OPEN = false;
+document.addEventListener("toggle", e => { if (e.target.closest && e.target.closest("#lx-sheet .lx-runs") === null && e.target.querySelector && e.target.querySelector(".lx-runs")) PREV_OPEN = e.target.open; }, true);
+async function dropped(dt){
+  const out = [];
+  async function walk(en, path){
+    if (en.isFile) out.push([path + en.name, await new Promise((ok, no) => en.file(ok, no))]);
+    else if (en.isDirectory){ const r = en.createReader(); let b;
+      do { b = await new Promise((ok, no) => r.readEntries(ok, no)); for (const x of b) await walk(x, path + en.name + "/"); } while (b.length); }
+  }
+  for (const en of [...dt.items].map(i => i.webkitGetAsEntry && i.webkitGetAsEntry()).filter(Boolean)) await walk(en, "");
+  return out;
+}
+async function upload(list){
+  if (busy() || DROP.cls === " busy") return;
+  list = list.filter(([p]) => !p.split("/").some(x => x.startsWith(".") || x === "__MACOSX" || x === "Thumbs.db"));
+  if (!list.length) return;
+  if (list.some(([p]) => !p.includes("/"))){
+    const slug = n => n.replace(/\.pdf$/i, "").replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 60) || "paper";
+    const loosePdf = list.filter(([p]) => !p.includes("/") && /\.pdf$/i.test(p)), first = loosePdf.length ? slug(loosePdf[0][0]) : "paper";
+    list = list.map(([p, f]) => p.includes("/") ? [p, f] : /\.pdf$/i.test(p) ? [slug(p) + "/" + p, f] : [first + "/" + p, f]);
+  }
+  const d = new Date(), z = n => String(n).padStart(2, "0");
+  const stamp = `${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}`;
+  const total = list.reduce((a, [, f]) => a + f.size, 0) || 1;
+  let sent = 0, root = "";
+  const paint = (k) => { const pb = $("#lx-pb"), sub = $("#lx-dropsub"); DROP.sub = lt("dropUp", k, list.length);
+    if (pb) pb.style.transform = `scaleX(${sent / total})`; if (sub) sub.textContent = DROP.sub; };
+  DROP.cls = " busy"; const el = $("#lx-drop"); if (el) el.classList.add("busy");
+  try {
+    for (let k = 0; k < list.length; k++){
+      paint(k + 1);
+      const [rel, f] = list[k];
+      const r = await fetch(`/api/upload?d=${stamp}&p=${encodeURIComponent(rel)}`, {method: "POST", headers: {"X-Token": TOKEN}, body: f});
+      if (!r.ok) throw new Error("upload");
+      root = (await r.json()).root; sent += f.size;
+    }
+    paint(list.length);
+    const tops = new Set(list.map(([p]) => p.split("/")[0])), nested = list.every(([p]) => p.includes("/"));
+    const coll = tops.size === 1 && nested ? root + "/" + [...tops][0] : root;  // a folder of paper folders, or the papers themselves
+    Object.assign(DROP, {cls: " done", title: [...tops].join(" · ").slice(0, 80), sub: lt("dropOk", list.length)});
+    await reloadColl(coll);
+  } catch (e) {
+    Object.assign(DROP, {cls: "", title: "", sub: lt("dropErr")}); renderSheet();
+  }
+}
+async function useKey(){
+  const kin = $("#lx-key"); if (!kin) return;
+  const r = await POST("/api/key", {key: kin.value.trim()}); kin.value = "";
+  if (!r.ok){ toast(lt("keyBad")); return; }
+  S.keys = (await r.json()).keys; renderSheet();
 }
 function renderEst(){
   const est = $("#lx-est"), run = $("#lx-run"); if (!est) return;
@@ -776,8 +964,8 @@ function renderEst(){
   est.innerHTML = busy() ? esc(lt("busy")) : n ? lt("est_" + mode, n, (n * 0.04).toFixed(2)) : esc(lt("errp"));
   run.disabled = busy() || !n || !available(mode);
 }
-async function reloadColl(){
-  const c = ($("#lx-coll").value || "").trim();
+async function reloadColl(path){
+  const c = (path || $("#lx-coll").value || "").trim();
   const r = await (await fetch("/api/papers?c=" + encodeURIComponent(c))).json();
   S.collection = c; S.papers = r.papers; sel = new Set(r.papers); renderSheet();
 }
@@ -826,11 +1014,9 @@ function liveModel(){
 }
 function liveLeft(){
   if (D.dossiers.length) return collLeft();
-  return `<section class="cardx"><div class="who"><span class="av">${ICON.doc}</span><b>${esc(D.collection_name || base(R.job.collection))}</b>` +
-    `<small>${esc(lt("whoSub", R.rows.length, R.check ? lt("m_check")[0] : engineName()))}</small></div>` +
-    `<div class="plist">${R.rows.map(r => `<div class="prow2" style="cursor:default"><span><b>${esc(pretty(r.id))}</b><small>${esc(r.id)}</small></span></div>`).join("")}</div></section>`;
+  return `<div class="hnote">${esc(lt("whoSub", R.rows.length, R.check ? lt("m_check")[0] : engineName()))}</div>` +
+    `<div class="plist">${R.rows.map(r => `<div class="prow2" style="cursor:default"><span><b>${esc(pretty(r.id))}</b><small>${esc(r.id)}</small></span></div>`).join("")}</div>`;
 }
-function liveRight(){ return D.dossiers.length ? collRight() : ""; }
 const segNames = i => i === "c" ? lt("cstages") : R.check ? lt("chk") : lt("stages");
 const detailOf = (r, i) => r.detail ? (typeof r.detail === "function" ? r.detail() : r.detail) : i === "c" ? lt("coll_sub") : lt("wait");
 function segClass(r, k){ const bad = r.state === "err"; return k < r.st ? "ok" : k === r.st && bad ? "bad" : k === r.st && r.on ? "on" : ""; }
@@ -896,7 +1082,7 @@ function attach(job, fresh){
        coll: {st: 0, on: false, detail: null}, cost: 0, final: null, model: job.model || "", skew: Date.now() / 1000 - job.now, checked: null};
   logPre.textContent = "";
   logEl.querySelector("details").open = false;
-  LIVE = {model: liveModel, el: logEl, left: liveLeft, center: progressHTML, right: liveRight};
+  LIVE = {model: liveModel, el: logEl, left: liveLeft, center: progressHTML};
   const same = SHOWN === job.out;
   SHOWN = job.out;
   paintNewBtn(); renderEst();
@@ -974,7 +1160,7 @@ function closeLive(){
 
 // ---- nothing to show yet: an invitation instead of an empty dashboard
 function idle(){
-  LIVE = {el: document.createElement("div"), left: () => "", right: () => "",
+  LIVE = {el: document.createElement("div"), left: () => "",
     model: () => Object.assign({}, summaryModel(), {kicker: esc(lt("idleK")), title: `${esc(lt("idleT"))}<span class="soft">${esc(lt("idleSoft"))}</span>`,
       lede: esc(lt("idleLede")), alerts: "", decision: "-", tone: "g", decsub: esc(lt("idleDec")), decdef: "",
       ro: {q: null, p: null, s: null, c: null}, ring: {}, rs: {q: "", p: "", s: "", c: ""}, empty: lt("emptyIdle")}),
@@ -993,11 +1179,14 @@ document.addEventListener("click", ev => {
   else if (a === "stop") POST("/api/stop");
   else if (a === "close") closeLive();
   else if (a === "load") reloadColl();
+  else if (a === "pick"){ if (!busy() && !ev.target.closest("input")) $("#lx-file").click(); }
+  else if (a === "pickpdf"){ if (!busy()) $("#lx-pdf").click(); }
+  else if (a === "key") useKey();
   else if (a === "open") openRun(el.dataset.run);
   else if (a === "all" || a === "none"){ if (busy()) return; sel = new Set(a === "all" ? S.papers : []); renderSheet(); }
   else if (a === "chip"){ if (busy()) return; const p = el.dataset.p; sel.has(p) ? sel.delete(p) : sel.add(p);
     el.classList.toggle("on", sel.has(p)); $("#lx-selinfo").textContent = lt("sel", sel.size, S.papers.length); renderEst(); }
-  else if (a === "mode"){ if (busy()) return; mode = el.dataset.m; renderSheet(); }
+  else if (a === "mode"){ if (busy() || ev.target.closest(".lx-key")) return; if (mode !== el.dataset.m){ mode = el.dataset.m; renderSheet(); } }
 });
 // while the sheet is open, the arrow keys stay in it (they would turn the papers behind it) and Escape closes it
 window.addEventListener("keydown", e => {
@@ -1014,7 +1203,7 @@ LANG_HOOKS.push(() => { paintNewBtn(); renderSheet(); logEl.querySelector("summa
   if (empty) idle();  // before the first paint: no empty dashboard flashes by
   await loadState();
   sel = new Set(S.papers);
-  mode = ["anthropic", "gemini", "local", "check"].find(available) || "check";
+  mode = "anthropic";  // the mode the results were measured with; without a key, its card asks for one
   renderSheet();
   if (S.job && S.job.status === "running") attach(S.job, false);
   else if (empty) openSheet();

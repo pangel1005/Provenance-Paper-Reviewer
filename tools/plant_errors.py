@@ -1,6 +1,6 @@
 """Make a copy of a collection with deliberately planted errors, to measure recall of the reviewer.
 
-    python tools/plant_errors.py --src <collection> --dst <new collection> --spec tools/planted_spec.json
+    python tools/plant_errors.py --src <collection> --dst <new collection> --spec benchmarks/planted_v1.json
 
 Spec: list of {"paper": folder, "file": relative path, "find": text, "replace": text, "page": optional 1-based}.
 PDF edits use redaction + re-insertion of text; CSV/text edits are plain string replacement.

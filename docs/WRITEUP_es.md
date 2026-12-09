@@ -1,4 +1,4 @@
-# Revisor de papers trazable — Writeup
+# Provenance — revisor trazable de artículos (informe)
 
 > Borrador para la pestaña *Writeups* de Kaggle. Enlaces: repositorio de GitHub (*Project links*) y video.
 
@@ -133,9 +133,12 @@ La lección principal fue que **una segunda lectura independiente vale más que 
 Los tres detectan todo, así que Haiku sigue por defecto: es 13 veces más barato que Sonnet y 30 veces más barato
 que Opus. Sonnet es más rápido solo porque escribe unas 4 veces menos tokens de salida.
 
-**Colección inicial (5 papers, configuración final): 180 s y $0,197 en total, unos $0,04 por paper.** Hay 343
-citas verificadas y 0 rechazadas en los dossiers, más 22 de 22 en el resumen de colección. Hallazgos destacados,
-todos con ubicación textual verificada:
+**Colección inicial (5 papers), ejecución final del código entregado: 120 s y $0,225 en total, unos $0,045 por
+paper.** 358 citas verificadas en los dossiers; las 4 que no se verificaron se eliminaron. Las 28 afirmaciones
+principales quedaron en 15 Verificadas, 7 Contradichas y 6 No evaluables. Ejecuciones anteriores tardaron 120–180 s
+y costaron $0,12–0,23; la mejor conservó 343 citas sin rechazar ninguna. En la validación final el conjunto v3 de
+errores sembrados dio 7/8 (falló H8), frente a 8/8 en ejecuciones anteriores con la misma configuración: cada
+ejecución varía un poco. Hallazgos destacados de nuestras ejecuciones, todos con ubicación textual verificada:
 
 * **Strittmatter 1993:** el Z = 2,44 (P = 0,014) no es reproducible. Con las medias y errores estándar del propio
   paper da Z ≈ 5,1, y con los conteos de la Tabla 1, Z ≈ 7,1. Se califica como crítico y el segundo árbitro lo
@@ -181,8 +184,12 @@ no tiene ese problema.
 * Proveedor: Anthropic API, con `anthropic` 2.17.0. Variable de entorno: `ANTHROPIC_API_KEY`.
 * Modelo: **`claude-haiku-5-5`** en todas las etapas. Esfuerzo medio para la extracción y la revisión, bajo para
   los pasos intermedios. Como máximo 8 ejecuciones de Python por paper.
-* Colección inicial: **180 s** de reloj para los 5 papers en paralelo (entre 88 y 154 s por paper), con 34
-  llamadas.
-* Costo: **$0,197 por colección, $0,039 por paper** (entre $0,021 y $0,062) a precio de lista.
+* Colección inicial: **120 s** de reloj para los 5 papers en paralelo en la ejecución final (entre 82 y 111 s
+  por paper), con 40 llamadas.
+* Costo: **$0,225 por colección, $0,045 por paper** (entre $0,027 y $0,073) a precio de lista.
 * Alternativa: Google Gemini (`gemini-4-hydrogen`, unos $0,60 por paper a precio de lista).
-* Sin búsqueda web ni recuperación externa. El sandbox no tiene red.
+* Sin búsqueda web, y el modelo nunca usa la red; el sandbox no la tiene. Lo único de fuera es lo que cita el propio
+  artículo (regla 5(a)(ii), según aclaró la organización): el código encuentra los números de acceso, repositorios,
+  archivos y suplementos que nombra el artículo, los lista en su dossier con la página donde aparecen y, si la
+  carpeta solo trae el PDF, descarga los públicos del archivo que cita el artículo (`--fetch-cited`, con límite de
+  tamaño; `off` lo desactiva). Nada busca evaluaciones de otros (regla 5(b)).

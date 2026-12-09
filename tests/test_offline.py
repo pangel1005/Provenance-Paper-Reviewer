@@ -147,6 +147,33 @@ def test_lenient_json_repairs_unescaped_quotes():
     assert Claude._parse_json(bad) == {"problem": 'text says "liver" (33%)', "quote": "a\%b", "n": [1, 2]}
 
 
+def test_tolerant_json_reads_what_the_local_repairs_cannot():
+    from types import SimpleNamespace
+
+    from reviewer.llm import Claude
+    bad = '{"quote": "He said "yes", then left", "n": 1}'
+    try:
+        Claude._parse_json(bad)
+        raise AssertionError("the local repairs alone should not read this")
+    except json.JSONDecodeError:
+        pass
+    assert Claude._parse_json(bad, tolerant=True) == {"quote": 'He said "yes", then left', "n": 1}
+    worse = '{"a": "x" "b": ["p "q", r", "s"], "t": "line1\nline2 \\% ok", "c": true,}'
+    assert Claude._parse_json(worse, tolerant=True) == {"a": "x", "b": ['p "q", r', "s"], "t": "line1\nline2 \\% ok",
+                                                         "c": True}
+    # the corrected copy is as broken as the first reply: it is read tolerantly instead of failing the whole paper
+    replies = iter([bad, '{"quote": "He said "no", then", "n": 2}'])
+
+    def fake_request(system, messages, schema, stage, tools=None, tool_choice=None, effort=None):
+        return SimpleNamespace(content=[SimpleNamespace(type="text", text=next(replies))], stop_reason="end_turn")
+
+    c = Claude.__new__(Claude)
+    c.log = lambda *a: None
+    c._request = fake_request
+    out, _ = c.structured("sys", [{"type": "text", "text": "x"}], {"type": "object"}, "test")
+    assert out == {"quote": 'He said "no", then', "n": 2}
+
+
 def test_schema_echo_gets_a_corrected_copy_and_small_issues_are_conformed():
     from types import SimpleNamespace
 
@@ -288,7 +315,9 @@ def test_rubric_labels_map_partial_by_what_contradicts_the_claim():
                                  ev("C8", "Partially supported")],
               "documented_problems": [{"severity": "major", "claim_ids": ["C5"], "problem": "p"},
                                       {"severity": "critical", "claim_ids": ["C6"], "problem": "p"}],
-              "data_code_check": {"failed": [{"claim_ids": ["C7"], "description": "d", "citations": []}]}}
+              "data_code_check": {"failed": [  # only a real recomputation (a repro output) counts against a claim
+                  {"claim_ids": ["C7"], "description": "d", "citations": [{"source": "repro/step_01.out.txt", "quote": "q"}]},
+                  {"claim_ids": ["C8"], "description": "text-only comparison", "citations": [{"source": "paper.pdf", "quote": "q"}]}]}}
     got = {e["claim_id"]: e["label"] for e in assign_rubric_labels(review)["evidence_check"]}
     assert got == {"C1": "Verified", "C2": "Contradicted", "C3": "Cannot be assessed", "C4": "Contradicted",
                    "C5": "Verified", "C6": "Contradicted", "C7": "Contradicted", "C8": "Verified"}, got
@@ -381,9 +410,13 @@ def test_major_revision_needs_strong_evidence():
         claims, {**copy.deepcopy(base), "evidence_check": ev("Partially supported", "contradicts")}, [])
     assert strong["recommendation"]["decision"] == "Major revision"
     failed = copy.deepcopy(base)
-    failed["data_code_check"]["failed"] = [{"claim_ids": ["C1"], "description": "d", "citations": []}]
+    failed["data_code_check"]["failed"] = [{"claim_ids": ["C1"], "description": "d",
+                                            "citations": [{"source": "repro/step_01.out.txt", "quote": "q"}]}]
+    assert calibrate_recommendation(claims, copy.deepcopy({**failed, "evidence_check": ev("Supported")}), [])[
+        "recommendation"]["decision"] == "Major revision"
+    failed["data_code_check"]["failed"][0]["citations"] = [{"source": "paper.pdf", "quote": "q"}]  # no run of ours
     assert calibrate_recommendation(claims, {**failed, "evidence_check": ev("Supported")}, [])["recommendation"][
-        "decision"] == "Major revision"
+        "decision"] == "Minor revision"
 
 def test_second_referee_can_tie_hunt_problems_to_claims():
     """--link-claims: a confirmed problem the referee says contradicts a claim turns that claim Contradicted; unknown
@@ -498,6 +531,176 @@ def test_wrong_key_stops_the_run_early():
                 os.environ.pop(k, None)
             else:
                 os.environ[k] = v
+
+
+def test_pdf_words_set_as_separate_spans_are_not_glued():
+    """A justified PDF stores each word on its own, with no space character: the text must still read as words."""
+    import pymupdf
+
+    from reviewer.ingest import read_pdf
+    words = "The allele frequency was significantly higher in late onset familial patients".split()
+    with tempfile.TemporaryDirectory() as t:
+        doc = pymupdf.open()
+        page = doc.new_page()
+        x = 72.0
+        for w in words:
+            page.insert_text((x, 100), w, fontsize=10)
+            x += pymupdf.get_text_length(w, fontsize=10) + 3.2
+        doc.save(Path(t) / "p.pdf")
+        doc.close()
+        d = read_pdf(Path(t) / "p.pdf", "p.pdf")
+    assert " ".join(words) in d.pages[0], d.pages[0]
+
+
+def test_a_quote_with_a_changed_number_is_not_a_citation():
+    """Spacing and punctuation may differ between quote and source; a decimal point or a number may not."""
+    text = ("The event rate fell by 15% in the treated group over twelve months of follow-up (P = 0.04).\n"
+            "In the placebo group the rate was 1.5 per 100 person-years.")
+    lines = [PdfLine(1, l, "Results") for l in text.splitlines()]
+    r = CitationResolver(PaperBundle("P1", Path("."), PdfDoc("paper.pdf", [text], lines, []), [], [], ""))
+    q = lambda s: r.resolve({"source": "paper.pdf", "page": 1, "quote": s})
+    assert q("The event rate fell by 15% in the treated group").status == "exact"
+    assert q("the event rate fell by 15 % in the treated   group").ok          # spacing is free
+    assert not q("The event rate fell by 1.5% in the treated group").ok        # a decimal point is not
+    assert not q("The event rate fell by 45% in the treated group over twelve months of follow-up (P = 0.04)").ok
+    assert q("the rate was 1.5 per 100 person-years").status == "exact"
+    assert not q("the rate was 15 per 100 person-years").ok
+
+
+def test_the_cited_page_wins_when_the_quote_is_printed_twice():
+    s = "The genotype score was associated with incident diabetes after adjustment."
+    pages = ["Abstract\n" + s, "Other text on page two.", "Table 3 results\n" + s]
+    lines = [PdfLine(i + 1, l, "S") for i, p in enumerate(pages) for l in p.splitlines()]
+    r = CitationResolver(PaperBundle("P1", Path("."), PdfDoc("paper.pdf", pages, lines, []), [], [], ""))
+    assert r.resolve({"source": "paper.pdf", "page": 3, "quote": s}).page == 3
+    assert r.resolve({"source": "paper.pdf", "page": 2, "quote": s}).page == 1   # not on the cited page: the first one
+    assert r.resolve({"source": "paper.pdf", "quote": s}).page == 1
+
+
+def test_a_loose_pdf_beside_the_paper_folders_does_not_merge_the_collection():
+    from reviewer.ingest import discover_papers
+    with tempfile.TemporaryDirectory() as t:
+        root = Path(t)
+        for n in ("p1", "p2"):
+            (root / n).mkdir()
+            (root / n / "article.pdf").write_bytes(b"%PDF-1.4")
+        (root / "instructions.pdf").write_bytes(b"%PDF-1.4")
+        assert [p.name for p in discover_papers(root)] == ["p1", "p2"]
+        one = root / "p1"                                  # one paper: its PDF with supplements and data beside it
+        (one / "supplements").mkdir()
+        (one / "supplements" / "s1.pdf").write_bytes(b"%PDF-1.4")
+        (one / "data").mkdir()
+        (one / "data" / "extra.pdf").write_bytes(b"%PDF-1.4")
+        assert discover_papers(one) == [one.resolve()]
+
+
+def test_csv_files_keep_every_row_whatever_the_delimiter():
+    from reviewer.formats import read_tables
+    with tempfile.TemporaryDirectory() as t:
+        f = Path(t) / "semi.csv"
+        f.write_text("id;group;value\n1;A;3,5\n2;B;4,25\n3;C;7\n", encoding="utf-8")
+        assert read_tables(f)["(csv)"].values.tolist() == [["id", "group", "value"], ["1", "A", "3,5"], ["2", "B", "4,25"], ["3", "C", "7"]]
+        g = Path(t) / "ragged.csv"
+        g.write_text("Table S1. A title line\na,b,c\n1,2,3\n4,5,6,7\n", encoding="utf-8")
+        df = read_tables(g)["(csv)"]
+        assert df.shape == (4, 4) and df.values.tolist()[3] == ["4", "5", "6", "7"]
+        h = Path(t) / "plain.csv"
+        h.write_text('a,b\n1,"x, y"\n', encoding="utf-8")
+        assert read_tables(h)["(csv)"].values.tolist() == [["a", "b"], ["1", "x, y"]]
+
+
+def test_two_findings_each_called_the_copy_of_the_other_keep_one():
+    from reviewer.pipeline import _merge_hunts, verify_problems
+
+    class FakeLLM:
+        def structured(self, system, blocks, schema, stage, effort=None):
+            return {"items": [{"index": 0, "verdict": "confirmed", "severity": "major", "reason": ""},
+                              {"index": 1, "verdict": "duplicate", "severity": "major", "reason": "same as #2"},
+                              {"index": 2, "verdict": "duplicate", "severity": "major", "reason": "same as #1"},
+                              {"index": 3, "verdict": "duplicate", "severity": "minor", "reason": "same as #0"}]}, None
+
+    c = lambda q: [{"source": "paper.pdf", "page": 1, "locator": "", "quote": q}]
+    review = {"documented_problems": [
+        {"problem": "The abstract reports 0.681 but Table 2 reports 0.581", "severity": "major", "citations": c("0.681")},
+        {"problem": "No independent validation cohort was used for the classifier", "severity": "major", "citations": c("trained and tested")},
+        {"problem": "The classifier lacks validation in an independent cohort", "severity": "major", "citations": c("trained and tested")},
+        {"problem": "Abstract 0.681 disagrees with the Table 2 value 0.581", "severity": "minor", "citations": c("0.581")}]}
+    verify_problems(FakeLLM(), "P1", review, [], log=lambda *a: None)
+    kept = [p["problem"] for p in review["documented_problems"]]
+    assert len(kept) == 2 and kept[1].startswith("No independent validation"), kept
+
+    class Fut:
+        def result(self, timeout=None):
+            return {"problems": [{"problem": "x", "claim_ids": ["abstract_claim_7"], "citations": [{"quote": "q"}]}]}, None
+
+    class P:
+        resolver = None
+    import reviewer.pipeline as pl
+    old, pl.verify_citations = pl.verify_citations, lambda *a, **k: 0
+    try:
+        rv = {}
+        assert _merge_hunts(rv, [Fut()], P(), [], []) == 1
+    finally:
+        pl.verify_citations = old
+    assert rv["documented_problems"][0]["claim_ids"] == []   # the hunt never saw the claims: its ids are not kept
+
+
+def test_sandbox_prints_unicode_and_keeps_a_long_purpose_out_of_the_code():
+    import os
+
+    from reviewer.sandbox import Sandbox
+    with tempfile.TemporaryDirectory() as t:
+        (Path(t) / "p").mkdir()
+        os.environ["DEMO_API_KEY"] = "not-a-real-key"
+        try:
+            r = Sandbox(Path(t) / "p", Path(t) / "r", "p").run(
+                'import os\nprint("β ≤ 0.05 ±", os.environ.get("DEMO_API_KEY"))', "Check claim C1\nand also C2")
+        finally:
+            del os.environ["DEMO_API_KEY"]
+    assert r["ok"] and "β ≤ 0.05 ± None" in r["output"], r["output"]
+
+
+def test_an_acronym_is_a_cohort_only_when_written_as_one():
+    from types import SimpleNamespace
+
+    from reviewer.checks import shared_resource_signals
+    def sig(text):
+        doc = PdfDoc("paper.pdf", [text], [PdfLine(1, text, "S")], [])
+        return shared_resource_signals(SimpleNamespace(all_pdfs=lambda: [doc], data_files=[], main_pdf=doc, other_pdfs=[]))
+    assert sig("The flow diagram shows that these genes encode proteins.")["cohorts_or_resources"] == []
+    assert sig("Replicated in DIAGRAM and the framingham offspring study.")["cohorts_or_resources"] == ["Framingham", "DIAGRAM"]
+
+
+
+def test_resources_the_paper_cites_are_found_with_their_place_and_status():
+    import tempfile
+    from types import SimpleNamespace
+
+    from reviewer.resources import cited_resources, fetch_cited, needs_fetch, prompt_block
+    p1 = "Title page"
+    p2 = ("Data are deposited in GEO under GSE12345 and the code is at https://github.com/lab/fast-\nreview. "
+          "Genotypes are in dbGaP phs000007.v29.p10; other data are available upon reasonable request. See Table S2.")
+    doc = PdfDoc("paper.pdf", [p1, p2], [PdfLine(2, p2, "S")], [])
+    data = [SimpleNamespace(rel_path="data/GSE12345_series_matrix.txt")]
+    b = SimpleNamespace(paper_id="P", all_pdfs=lambda: [doc], data_files=data, main_pdf=doc, other_pdfs=[])
+    res = {(r["kind"], r["id"]): r for r in cited_resources(b)}
+    assert res[("GEO", "GSE12345")]["status"] == "in folder", res
+    gh = res[("GitHub", "github.com/lab/fast-review")]  # an address broken at a hyphen is joined again
+    assert gh["status"] == "not found by name" and gh["citation"]["page"] == 2
+    assert res[("dbGaP", "phs000007.v29.p10")]["access"] == "controlled"
+    assert ("On request", "data or code on request") in res and any(k[0] == "Supplementary" for k in res)
+    assert "GSE12345" in prompt_block(list(res.values()))
+    # nothing is downloaded for what needs an account or is already there; no network is touched here
+    only = [r for r in res.values() if r["kind"] in ("GEO", "dbGaP")]
+    with tempfile.TemporaryDirectory() as d:
+        assert fetch_cited(Path(d), only, Path(d) / "cited", log=lambda *a: None) == []
+        f = Path(d) / "paper"
+        f.mkdir()
+        (f / "paper.pdf").write_bytes(b"%PDF")
+        (f / "README.md").write_text("x")
+        assert needs_fetch(f, "auto") and not needs_fetch(f, "off")
+        (f / "data.csv").write_text("a,b")
+        assert not needs_fetch(f, "auto") and needs_fetch(f, "all")
 
 
 if __name__ == "__main__":
