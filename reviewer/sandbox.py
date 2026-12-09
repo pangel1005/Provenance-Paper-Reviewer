@@ -47,6 +47,16 @@ class Sandbox:
         self.max_output = max_output
         self.n = 0
 
+    def _relative(self, out: str) -> str:
+        """Folders of this machine written as names (a traceback names the script's full path): the output is the
+        same on every machine and in every run folder, so a recorded run replays exactly, and no local path is shown."""
+        names = [(self.repro_dir.resolve(), "repro"), (self.paper_dir, "PAPER_DIR"),
+                 (Path(sys.prefix).resolve(), "<python>"), (Path(sys.base_prefix).resolve(), "<python>")]
+        for folder, name in sorted(names, key=lambda x: -len(str(x[0]))):
+            for form in {str(folder), folder.as_posix()}:
+                out = out.replace(form + "\\", name + "/").replace(form + "/", name + "/").replace(form, name)
+        return out
+
     def run(self, code: str, purpose: str = "") -> dict:
         self.n += 1
         name = f"step_{self.n:02d}.py"
@@ -79,6 +89,7 @@ class Sandbox:
             ok = p.returncode == 0
         except subprocess.TimeoutExpired:
             out, ok = f"TIMEOUT after {self.timeout}s", False
+        out = self._relative(out)
         if len(out) > self.max_output:
             out = out[: self.max_output // 2] + f"\n...[{len(out) - self.max_output} chars truncated]...\n" + out[-self.max_output // 2:]
         (self.repro_dir / f"step_{self.n:02d}.out.txt").write_text(out, encoding="utf-8")

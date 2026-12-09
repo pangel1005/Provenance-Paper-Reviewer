@@ -16,6 +16,7 @@ import urllib.error
 import urllib.request
 
 from .jsoncheck import conform, schema_issues, severe
+from . import recording
 from .llm import FINAL_ANSWER_NOTE, FINAL_PART_NOTES, RUN_PYTHON_TOOL, LLMError, Usage
 
 # $ per million tokens: (input, output including reasoning, cached input), OpenAI list prices. A model not listed is
@@ -117,6 +118,18 @@ class OpenAI:
         self.models_used[m] = self.models_used.get(m, 0) + 1
 
     def _post(self, body: dict, stage: str) -> dict:
+        rec = recording.RECORDER
+        if rec is not None and rec.replaying:  # a recorded run: the reply comes from the recording
+            if self._no_effort:
+                body.pop("reasoning_effort", None)
+            r = rec.get("openai", stage, body)
+            data, flags = r["data"], r.get("flags", {})
+            for k, v in flags.items():  # how the client had adapted to the model when this reply was recorded
+                setattr(self, k, v)
+            m = data.get("model") or self.model
+            self.models_used[m] = self.models_used.get(m, 0) + 1
+            self.usage.add_replayed(stage)
+            return data
         last = ""
         for attempt in range(8):
             if self._no_effort:
@@ -131,6 +144,10 @@ class OpenAI:
             if status == 200:
                 data = json.loads(text)
                 self._account(data, stage)
+                if rec is not None:
+                    rec.put("openai", stage, body, {"data": data, "flags": {
+                        "_no_effort": self._no_effort, "_tools_no_effort": self._tools_no_effort,
+                        "_loose_schema": self._loose_schema}})
                 return data
             msg = text[:600]
             last = f"OpenAI error {status}: {msg}"

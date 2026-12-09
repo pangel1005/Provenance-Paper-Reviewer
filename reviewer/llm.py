@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 
 import anthropic
 
-from . import schemas
+from . import recording, schemas
 from .jsoncheck import conform, schema_issues, severe
 
 # $ per million tokens: (input, output, cache_read, cache_write_5m)
@@ -66,6 +66,13 @@ class Usage:
             s["input"] += it + cw
             s["output"] += ot
             s["cache_read"] += cr
+
+    def add_replayed(self, stage: str):
+        """A reply served from a recording: one call, no tokens, no cost."""
+        with self.lock:
+            self.calls += 1
+            s = self.by_stage.setdefault(stage, {"calls": 0, "cost_usd": 0.0, "input": 0, "output": 0, "cache_read": 0})
+            s["calls"] += 1
 
     def as_dict(self):
         return {"calls": self.calls, "input_tokens": self.input_tokens, "output_tokens": self.output_tokens,
@@ -320,6 +327,14 @@ LOOSE_JSON_NOTE = ("\n\nOUTPUT FORMAT: when you give your final answer (not a to
                    "verbatim quotes from the paper often contain them):\n")
 
 
+def _rebuild_message(r: dict):
+    """A recorded Messages-API reply as the SDK object it was (so the conversation continues exactly as recorded)."""
+    from anthropic.types import parsed_message
+    from anthropic.types.beta import parsed_beta_message
+    cls = parsed_beta_message.ParsedBetaMessage if "Beta" in r.get("cls", "") else parsed_message.ParsedMessage
+    return cls.model_validate(r["data"])
+
+
 class Claude:
     # schemas the API refused to compile for constrained decoding ("grammar too large"); shared by all instances
     _loose_schemas: set = set()
@@ -367,6 +382,24 @@ class Claude:
             kwargs["tools"] = tools
             if tool_choice:
                 kwargs["tool_choice"] = tool_choice
+        rec = recording.RECORDER
+        if rec is not None and rec.replaying:  # a recorded run: the reply comes from the recording, never the network
+            try:
+                r = rec.get("anthropic", stage, kwargs)
+            except recording.ReplayMiss:
+                if "format" not in output_config:
+                    raise
+                # the recorded run had to give this schema in the prompt ("grammar too large"): do the same
+                self._loose_schemas.add(skey)
+                return self._request_once(system, messages, schema, stage, tools, tool_choice, effort, started)
+            msg = _rebuild_message(r)
+            if started is not None:
+                started.set()
+            self.models_used[msg.model or self.model] = self.models_used.get(msg.model or self.model, 0) + 1
+            self.usage.add_replayed(stage)
+            if msg.stop_reason == "refusal":
+                raise LLMError("model refused (recorded)")
+            return msg
         for attempt in range(3):
             try:
                 stream = (self.client.beta.messages.stream(betas=[FALLBACK_BETA], fallbacks="default", **kwargs)
@@ -397,6 +430,8 @@ class Claude:
         served = getattr(msg, "model", self.model) or self.model
         self.models_used[served] = self.models_used.get(served, 0) + 1
         self.usage.add(served, msg.usage, stage)
+        if rec is not None:
+            rec.put("anthropic", stage, kwargs, {"cls": type(msg).__name__, "data": msg.model_dump(mode="json")})
         if msg.stop_reason == "refusal":
             raise LLMError(f"model refused ({getattr(msg, 'stop_details', None)})")
         return msg

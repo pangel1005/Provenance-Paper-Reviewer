@@ -856,6 +856,38 @@ def test_sandbox_prints_unicode_and_keeps_a_long_purpose_out_of_the_code():
     assert r["ok"] and "β ≤ 0.05 ± None" in r["output"], r["output"]
 
 
+def test_script_output_names_no_folder_of_this_machine():
+    """A traceback names the script by its full path: the output says repro/... instead, so it is the same in every
+    run folder (a recorded run replays exactly) and shows no local path."""
+    from reviewer.sandbox import Sandbox
+    with tempfile.TemporaryDirectory() as t:
+        (Path(t) / "p").mkdir()
+        r = Sandbox(Path(t) / "p", Path(t) / "run" / "r", "p").run("import os; print(os.environ['PAPER_DIR']); 1/0")
+    out = r["output"]
+    assert not r["ok"] and "ZeroDivisionError" in out and 'repro/step_01.py' in out and "PAPER_DIR" in out, out
+    assert str(Path(t)) not in out and Path(t).as_posix() not in out, out
+
+
+def test_a_replay_finds_a_reply_by_position_when_a_tool_output_differs():
+    """If a script prints something slightly different on replay, the reply is found by paper, stage and position."""
+    from reviewer import recording
+    base = {"model": "m", "system": "s", "messages": [{"role": "user", "content": "paper"},
+                                                       {"role": "assistant", "content": "", "tool_calls": []},
+                                                       {"role": "tool", "tool_call_id": "1", "content": "Z = 5.07 (run A)"}]}
+    with tempfile.TemporaryDirectory() as d:
+        rec = recording.Recorder("record")
+        rec.put("openai", "review", base, {"data": "DONE"})
+        rec.save(Path(d), {})
+        rep = recording.Recorder("replay", Path(d) / recording.FILE)
+        other = dict(base, messages=base["messages"][:2] + [dict(base["messages"][2], content="Z = 5.07 (run B)")])
+        assert rep.get("openai", "review", other) == {"data": "DONE"} and rep.hits["loose"] == 1
+        try:
+            rep.get("openai", "review", dict(base, messages=base["messages"][:1]))
+            raise AssertionError("expected a miss")
+        except recording.ReplayMiss:
+            pass
+
+
 def test_an_acronym_is_a_cohort_only_when_written_as_one():
     from types import SimpleNamespace
 
@@ -897,6 +929,118 @@ def test_resources_the_paper_cites_are_found_with_their_place_and_status():
         assert needs_fetch(f, "auto") and not needs_fetch(f, "off")
         (f / "data.csv").write_text("a,b")
         assert not needs_fetch(f, "auto") and needs_fetch(f, "all")
+
+
+def test_a_finished_run_is_rechecked_without_a_model():
+    """--audit: every citation is looked up again in its file (on its page) and the inputs against their SHA-256."""
+    from reviewer import audit
+    with tempfile.TemporaryDirectory() as d:
+        coll, out = Path(d) / "papers", Path(d) / "run"
+        (coll / "P1").mkdir(parents=True)
+        b = make_bundle(coll / "P1")
+        (out / "P1").mkdir(parents=True)
+        dossier = {"paper_id": "P1", "claims": [{"claim_id": "C1", "citations": [
+            {"paper_id": "P1", "source": "paper.pdf", "page": 1, "quote": "The odds ratio was 2.60 (95% CI, 1.68 to 4.02)"},
+            {"paper_id": "P1", "source": "data/t.csv", "page": 0, "quote": "placebo 206 41"}]}]}
+        (out / "P1" / "dossier.json").write_text(json.dumps(dossier), encoding="utf-8")
+        (out / "run_report.json").write_text(json.dumps({"inputs": {"P1": audit.fingerprints(coll / "P1")}}), encoding="utf-8")
+        real = audit.load_paper
+        audit.load_paper = lambda folder: b
+        try:
+            r = audit.audit_run(coll, out, log=lambda *a: None)
+            assert r["ok"] and r["verified"] == r["citations"] == 2, r
+            dossier["claims"][0]["citations"][0]["page"] = 5  # the quote exists, but not on the page cited
+            dossier["claims"][0]["citations"][1]["quote"] = "placebo 999 41"  # a changed number
+            (out / "P1" / "dossier.json").write_text(json.dumps(dossier), encoding="utf-8")
+            (coll / "P1" / "data" / "t.csv").write_text("group,n,deaths\ntreated,204,26\n", encoding="utf-8")
+            r = audit.audit_run(coll, out, log=lambda *a: None)
+            assert not r["ok"] and r["verified"] == 0 and len(r["failed"]) == 2
+            assert r["files_changed"] == ["P1/data/t.csv"]
+            assert (out / "citation_recheck.json").is_file()
+        finally:
+            audit.load_paper = real
+
+
+def test_a_recorded_run_replays_without_calling_any_model():
+    """Every reply is recorded; a replay answers from the recording (Claude and GPT) and never calls the API."""
+    import os
+    from anthropic.types import parsed_message
+
+    from reviewer import llm, recording
+    from reviewer.openai_llm import OpenAI
+
+    schema = {"type": "object", "properties": {"verdict": {"type": "string"}}, "required": ["verdict"],
+              "additionalProperties": False}
+    reply = {"id": "m1", "type": "message", "role": "assistant", "model": "claude-haiku-5-5", "stop_reason": "end_turn",
+             "stop_sequence": None, "content": [{"type": "text", "text": '{"verdict": "Verified"}'}],
+             "usage": {"input_tokens": 10, "output_tokens": 5}}
+
+    class Stream:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def __iter__(self):
+            return iter([])
+
+        def get_final_message(self):
+            return parsed_message.ParsedMessage.model_validate(reply)
+
+    sent = []
+
+    class Live:
+        class messages:
+            @staticmethod
+            def stream(**kw):
+                sent.append(kw)
+                return Stream()
+
+    class Offline:
+        class messages:
+            @staticmethod
+            def stream(**kw):
+                raise AssertionError("a replay must not call the API")
+
+    def gpt_send(path, body=None):
+        sent.append(body)
+        return 200, {}, json.dumps({"model": "gpt-6-luna", "usage": {"prompt_tokens": 9, "completion_tokens": 3},
+                                    "choices": [{"message": {"role": "assistant", "content": '{"verdict": "Contradicted"}'},
+                                                 "finish_reason": "stop"}]})
+
+    def no_send(path, body=None):
+        raise AssertionError("a replay must not call the API")
+
+    user = [{"type": "text", "text": "the paper"}]
+    os.environ["OPENAI_API_KEY"] = "test-key"
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            recording.RECORDER = recording.Recorder("record")
+            c = llm.Claude("claude-haiku-5-5", use_fallbacks=False, api_key="x")
+            c.client = Live
+            g = OpenAI(model="gpt-6-luna")
+            g._send = gpt_send
+            first = (c.structured("sys", user, schema, "extract")[0], g.structured("sys", user, schema, "extract")[0])
+            assert first == ({"verdict": "Verified"}, {"verdict": "Contradicted"}) and len(sent) == 2
+            assert recording.RECORDER.save(Path(d), {}).name == recording.FILE
+
+            recording.RECORDER = recording.Recorder("replay", Path(d) / recording.FILE)
+            c2 = llm.Claude("claude-haiku-5-5", use_fallbacks=False, api_key="x")
+            c2.client = Offline
+            g2 = OpenAI(model="gpt-6-luna")
+            g2._send = no_send
+            again = (c2.structured("sys", user, schema, "extract")[0], g2.structured("sys", user, schema, "extract")[0])
+            assert again == first and recording.RECORDER.hits["exact"] == 2
+            assert c2.usage.cost_usd == 0 and c2.usage.calls == 1
+            try:  # a request that was never recorded stops the replay instead of calling a model
+                g2.structured("sys", [{"type": "text", "text": "another paper"}], schema, "extract")
+                raise AssertionError("expected a replay miss")
+            except recording.ReplayMiss:
+                pass
+    finally:
+        recording.RECORDER = None
+        del os.environ["OPENAI_API_KEY"]
 
 
 if __name__ == "__main__":

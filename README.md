@@ -56,7 +56,25 @@ that provider is used. GPT-6 Luna found the same 8 of 8 planted errors (section 
   notes in the margin beside the passages they cite.
 * `outputs/run1/<paper_id>/dossier.md`: the review dossier, one per paper.
 * `outputs/run1/collection_summary.md`: the collection summary.
-* `outputs/run1/run_report.json`: time, tokens and cost per paper.
+* `outputs/run1/run_report.json`: time, tokens and cost per paper, and the SHA-256 of every input file.
+* `outputs/run1/model_responses.json.gz`: every model reply of the run (see step 4).
+
+**4. Check it yourself, without a key and at no cost.**
+
+```bash
+# re-check every citation, word for word, in its file and on its page, and the input files against their SHA-256
+python run_review.py --collection path/to/AI_Robotix_Hackathon_Papers --out outputs/run1 --audit
+
+# run the whole review again from the recorded model replies: same settings, same dossiers, no model call
+python run_review.py --collection path/to/AI_Robotix_Hackathon_Papers --replay outputs/run1 --out outputs/run1_again
+```
+
+The audit calls no model: on our submitted run it found all 366 citations again (362 word for word, 4 after
+normalising hyphens and line breaks). A replay reads the files, runs the Python re-analyses in the sandbox, searches
+every citation and applies every rule for real; only the model replies come from the recording, looked up by a
+SHA-256 of each request. Our recorded run of the starter collection (GPT-6 Luna, 61 replies) replays in 40 s with
+all 5 dossiers and the summary identical. The recording quotes the papers, so it is not in this repository (the
+competition data must not be redistributed); it is attached to the submission.
 
 `--collection` also accepts a single paper folder, or a folder holding just a PDF.
 
@@ -115,11 +133,13 @@ reviewer/              the pipeline (a Python package)
   jsoncheck.py           schema validation and repair of model answers
   sandbox.py             runs the reviewer's Python in an isolated process with no network
   locate.py              finds every quote in its file and rewrites its location; drops what it cannot find
+  audit.py               --audit: re-checks a finished run's citations and input files, no model call
+  recording.py           records every model reply; --replay repeats a run from them, no key
   render.py              dossier.md and collection_summary.md
   collection.py          cross-paper overlaps and the collection summary
   viewer.py              the offline index.html
   xlsx_cache.py          each Excel sheet parsed once per run
-tests/test_offline.py  36 tests that need no key, no data and no network: python tests/test_offline.py
+tests/test_offline.py  40 tests that need no key, no data and no network: python tests/test_offline.py
 notebooks/             the same run from a notebook (Kaggle, Colab, Jupyter)
 benchmarks/            planted-error sets v1–v3 (what is changed in which paper, and what a reviewer should say)
 tools/                 plant errors, score a run, summarise a run, run the full API validation
@@ -190,7 +210,25 @@ Añade `--lang es` para que los dossiers salgan en español.
   **PDF anotado**, con las notas de la revisión en el margen junto a los pasajes que citan.
 * `outputs/run1/<paper_id>/dossier.md`: el dossier de revisión, uno por artículo.
 * `outputs/run1/collection_summary.md`: el resumen de la colección.
-* `outputs/run1/run_report.json`: tiempo, tokens y costo por artículo.
+* `outputs/run1/run_report.json`: tiempo, tokens y costo por artículo, y el SHA-256 de cada archivo de entrada.
+* `outputs/run1/model_responses.json.gz`: todas las respuestas del modelo en esa ejecución (ver el paso 4).
+
+**4. Compruébalo tú, sin clave y sin costo.**
+
+```bash
+# vuelve a buscar cada cita, palabra por palabra, en su archivo y en su página, y compara los archivos con su SHA-256
+python run_review.py --collection ruta/a/AI_Robotix_Hackathon_Papers --out outputs/run1 --audit
+
+# repite la revisión entera con las respuestas grabadas: mismos ajustes, mismos dossiers, ninguna llamada a un modelo
+python run_review.py --collection ruta/a/AI_Robotix_Hackathon_Papers --replay outputs/run1 --out outputs/run1_otra
+```
+
+La auditoría no llama a ningún modelo: en nuestra ejecución entregada volvió a encontrar las 366 citas (362 palabra
+por palabra y 4 tras normalizar guiones y saltos de línea). La repetición lee los archivos, ejecuta los reanálisis en
+Python, busca cada cita y aplica cada regla de verdad; solo las respuestas del modelo salen de la grabación, buscadas
+por el SHA-256 de cada petición. Nuestra ejecución grabada de la colección inicial (GPT-6 Luna, 61 respuestas) se
+repite en 40 s con los 5 dossiers y el resumen idénticos. La grabación cita los artículos, así que no está en este
+repositorio (los datos del concurso no se pueden redistribuir); va adjunta a la entrega.
 
 `--collection` acepta también la carpeta de un solo artículo, o una carpeta con un PDF suelto.
 
@@ -238,8 +276,8 @@ Las siete secciones requeridas, en este orden:
 |---|---|
 | `run_review.py` | el comando principal (el que corren los jueces) |
 | `launcher.py`, `Iniciar_demo.bat` | la página de demo, opcional: el mismo proceso, lanzado desde el navegador |
-| `reviewer/` | el revisor, un archivo por tarea: lectura (`ingest.py`), chequeos numéricos (`checks.py`), recursos citados (`resources.py`), el flujo de cada artículo (`pipeline.py`), clientes de modelos (`llm.py`), entorno aislado (`sandbox.py`), verificación de citas (`locate.py`), dossiers (`render.py`), resumen de colección (`collection.py`) y la página de resultados (`viewer.py`) |
-| `tests/` | 36 tests sin clave, sin datos y sin red: `python tests/test_offline.py` |
+| `reviewer/` | el revisor, un archivo por tarea: lectura (`ingest.py`), chequeos numéricos (`checks.py`), recursos citados (`resources.py`), el flujo de cada artículo (`pipeline.py`), clientes de modelos (`llm.py`), entorno aislado (`sandbox.py`), verificación de citas (`locate.py`), auditoría sin modelo (`audit.py`), grabar y repetir (`recording.py`), dossiers (`render.py`), resumen de colección (`collection.py`) y la página de resultados (`viewer.py`) |
+| `tests/` | 40 tests sin clave, sin datos y sin red: `python tests/test_offline.py` |
 | `notebooks/` | la misma ejecución desde un notebook (Kaggle, Colab, Jupyter) |
 | `benchmarks/` | los conjuntos de errores sembrados v1–v3 |
 | `tools/` | sembrar errores, puntuar una ejecución, resumirla y la validación completa con la API |
@@ -383,7 +421,7 @@ key), a local Ollama model (free, slow), or `--check` (free, no model). Each run
 `outputs/demo_<date-time>`; earlier runs are listed in the New review panel and open in place. The language of the
 page is the language of the dossiers it starts (`--lang es` or `en`).
 
-Offline tests (no key, no data, no network): `python tests/test_offline.py` (36 tests). See the repository
+Offline tests (no key, no data, no network): `python tests/test_offline.py` (40 tests). See the repository
 layout at the top for where each part of the code lives.
 
 To measure recall on planted errors: `python tools/plant_errors.py --src <collection> --dst <copy> --spec benchmarks/planted_v2.json`,

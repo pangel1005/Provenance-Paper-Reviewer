@@ -136,6 +136,14 @@ def build_parser() -> argparse.ArgumentParser:
                     help="language the reviews are written in (default en); quotes stay verbatim, in the paper's language")
     io.add_argument("--check", action="store_true",
                     help="no API key needed: read every paper and data file, run the numeric checks, report problems, exit")
+    io.add_argument("--audit", action="store_true",
+                    help="no API key and no model calls: re-check every citation of the finished run in --out against the "
+                         "files in --collection (word for word, on the cited page) and the input files against the "
+                         "run's SHA-256 fingerprints; writes citation_recheck.json")
+    io.add_argument("--replay", metavar="RUN_FOLDER",
+                    help="no API key and no cost: run the whole review again from the model replies recorded in "
+                         "RUN_FOLDER/model_responses.json.gz (written by every run), with that run's settings. Files, "
+                         "Python re-analyses, citation checks and rules run for real; the dossiers come out the same")
 
     m = ap.add_argument_group("models")
     m.add_argument("--provider", choices=["anthropic", "openai", "gemini", "local"], default=os.environ.get("REVIEW_PROVIDER") or _default_provider(),
@@ -187,8 +195,27 @@ def stage_config(args, model: str) -> dict:
             "hunt_items": args.hunt_items, "verify_model": args.verify_model, "link_claims": args.link_claims}
 
 
+REPLAY_KEEP = {"collection", "out", "papers", "resume", "check", "audit", "replay", "workers"}
+
+
 def main():
     args = build_parser().parse_args()
+    from reviewer import recording
+    if args.replay:
+        rdir = Path(args.replay).resolve()
+        if not (rdir / recording.FILE).is_file() or not (rdir / "run_report.json").is_file():
+            sys.exit(f"--replay needs {recording.FILE} and run_report.json in {rdir} (written by every run since Dec 9)")
+        settings = json.loads((rdir / "run_report.json").read_text(encoding="utf-8")).get("settings", {})
+        for k, v in settings.items():
+            if k not in REPLAY_KEEP and hasattr(args, k):
+                setattr(args, k, v)
+        if args.provider not in ("anthropic", "openai"):
+            sys.exit("--replay works with runs recorded with Claude or GPT")
+        recording.RECORDER = recording.Recorder("replay", rdir / recording.FILE)
+        # the client objects want a key; no request ever leaves this machine in a replay
+        os.environ.setdefault({"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY"}[args.provider], "replay-no-key")
+    else:
+        recording.RECORDER = recording.Recorder("record")
     for k, v in PRESETS.get(args.preset, {}).items():
         setattr(args, k, v)
     from reviewer import prompts
@@ -203,6 +230,9 @@ def main():
         sys.exit(f"No paper folders found in {collection}")
     if args.check:
         sys.exit(preflight(folders))
+    if args.audit:
+        from reviewer.audit import audit_run
+        sys.exit(0 if audit_run(collection, out_root, log)["ok"] else 1)
     model = args.model or DEFAULT_MODELS[args.provider]
     key_vars = {"gemini": ("GEMINI_API_KEY", "GOOGLE_API_KEY"), "anthropic": ("ANTHROPIC_API_KEY",),
                 "openai": ("OPENAI_API_KEY",), "local": ()}[args.provider]
@@ -210,13 +240,13 @@ def main():
         sys.exit(f"No API key: set {' or '.join(key_vars)} (provider {args.provider}, model {model}), e.g.\n"
                  f"    export {key_vars[0]}=...            (Windows PowerShell: $env:{key_vars[0]}=\"...\")\n"
                  f"To check that every paper and data file can be read without a key, add --check.")
-    if args.provider == "anthropic":
+    if args.provider == "anthropic" and not args.replay:
         hunt = [] if args.hunt_model in (None, "same", "off", "none") else [x.split("=")[-1] for x in args.hunt_model.split(",")]
         bad = check_access([model, args.verify_model, args.collection_model, *hunt])
         if bad:
             sys.exit(f"The API rejected the key or model, so no review was started: {bad}. "
                      "Check ANTHROPIC_API_KEY and --model.")
-    if args.provider == "openai":
+    if args.provider == "openai" and not args.replay:
         from reviewer.openai_llm import check_access as openai_access
         bad = openai_access([model, args.verify_model, args.collection_model])
         if bad:
@@ -305,8 +335,20 @@ def main():
     (out_root / "collection_summary.json").write_text(json.dumps({"summary": summary, "overlaps": overlaps, "run": run,
                                                                    "citation_audit": caudit}, indent=2, ensure_ascii=False), encoding="utf-8")
     (out_root / "collection_summary.md").write_text(render_collection(summary, ordered, overlaps, run), encoding="utf-8")
+    from reviewer.audit import fingerprints
     report = {"run": run, "per_paper": {d["paper_id"]: d.get("run", {}) for d in ordered},
-              "collection_usage": cl.usage.as_dict(), "settings": vars(args)}
+              "collection_usage": cl.usage.as_dict(), "settings": vars(args),
+              "inputs": {f.name: fingerprints(f) for f in folders}}  # SHA-256 of every input file, for --audit
+    if args.replay:
+        rec = recording.RECORDER
+        report["replay"] = {"from": str(Path(args.replay).resolve()), "replies_used": len(rec.used),
+                            "replies_recorded": len(rec.replies), "matched": rec.hits}
+        log(f"Replay: {len(rec.used)} of {len(rec.replies)} recorded replies used "
+            f"({rec.hits['exact']} by exact request, {rec.hits['loose']} by paper, stage and position); no model was called")
+    else:
+        saved = recording.RECORDER.save(out_root, {"run": run, "settings": vars(args)})
+        if saved:
+            log(f"Model replies recorded in {saved.name}: `--replay {out_root}` repeats this run with no key and no cost")
     (out_root / "run_report.json").write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
     try:  # offline HTML viewer; never fails the run
         from reviewer.viewer import build_viewer
