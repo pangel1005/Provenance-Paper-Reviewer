@@ -179,6 +179,73 @@ def _postprocess(claims: list, review: dict, log_notes: list) -> dict:
     return review
 
 
+SEVERITY_RANK = {"minor": 0, "major": 1, "critical": 2}
+_NUM = re.compile(r"(?<![\w.])\d[\d,]*(?:\.\d+)?(?![\d\w])")
+
+
+def _numbers(text: str) -> set:
+    return {n.replace(",", "") for n in _NUM.findall(text or "")}
+
+
+def _rounding_only(p: dict) -> bool:
+    """The problem compares exactly two numbers, and the coarser one is the finer one rounded (4% and 4.1%;
+    9.3 and 9.26). The rules call a difference explained by rounding alone minor."""
+    # labels are not values: "Table 4", "Fig. 2", "p. 5", "C3", "step 02"
+    text = re.sub(r"\b(?:Tables?|Fig(?:ure)?s?\.?|Extended Data Fig\.?|Supplementary|S|p|pp|page|step|row|column|line|"
+                  r"lines|C|H|Section)\.?\s*S?\d+[A-Za-z]?\b", " ", p.get("problem", ""))
+    vals = {(n.replace(",", ""), unit) for n, unit in re.findall(r"(?<![\w.])(\d[\d,]*(?:\.\d+)?)(?![\d\w])\s*(%?)", text)}
+    nums = {n for n, _ in vals}
+    if len(nums) != 2 or len({u for _, u in vals}) != 1:
+        return False
+    def places(n):
+        return len(n.split(".")[1]) if "." in n else 0
+    coarse, fine = sorted(nums, key=places)
+    if places(coarse) >= places(fine):
+        return False
+    from decimal import ROUND_HALF_UP, Decimal
+    return (Decimal(fine).quantize(Decimal(1).scaleb(-places(coarse)), rounding=ROUND_HALF_UP) == Decimal(coarse)
+            and Decimal(fine) != Decimal(coarse))
+
+
+def _same_problem(a: dict, b: dict) -> bool:
+    """Two findings are one problem when they name a number in common and quote the same passage (six or more
+    consecutive words in common): the main review and the error hunt often report the same thing twice."""
+    def grams(x):
+        out = set()
+        for c in x.get("citations", []):
+            w = re.findall(r"[\w.,%]+", (c.get("quote") or "").lower())
+            out |= {" ".join(w[i:i + 6]) for i in range(len(w) - 5)}
+        return out
+    shared = {n for n in _numbers(a.get("problem", "")) & _numbers(b.get("problem", "")) if len(n.replace(".", "")) >= 2}
+    return bool(shared) and bool(grams(a) & grams(b))
+
+
+def tidy_problems(review: dict, log_notes: list) -> dict:
+    """Deterministic clean-up after the second referee: merge findings that report the same problem (the most
+    severe copy stays, with the citations of both), and lower to minor a problem explained by rounding alone."""
+    kept: list = []
+    for p in review.get("documented_problems", []):
+        twin = next((k for k in kept if _same_problem(k, p)), None)
+        if twin is None:
+            kept.append(p)
+            continue
+        keep, drop = (p, twin) if SEVERITY_RANK.get(p.get("severity"), 0) > SEVERITY_RANK.get(twin.get("severity"), 0) else (twin, p)
+        quotes = {c.get("quote") for c in keep.get("citations", [])}
+        keep["citations"] = keep.get("citations", []) + [c for c in drop.get("citations", []) if c.get("quote") not in quotes]
+        for k in ("claim_ids", "contradicts_claims"):
+            if keep.get(k) or drop.get(k):
+                keep[k] = list(dict.fromkeys((keep.get(k) or []) + (drop.get(k) or [])))
+        kept[kept.index(twin)] = keep
+        log_notes.append(f"problem merged with the same problem reported twice: {drop.get('problem', '')[:90]}")
+    for p in kept:
+        if p.get("severity") in ("major", "critical") and _rounding_only(p):
+            log_notes.append(f"problem severity {p.get('severity')} -> minor (a difference explained by rounding alone): "
+                             f"{p.get('problem', '')[:80]}")
+            p["severity"] = "minor"
+    review["documented_problems"] = kept
+    return review
+
+
 DECISION_ORDER = ["Accept", "Minor revision", "Major revision", "Reject"]
 
 
@@ -637,6 +704,7 @@ def review_paper(folder: Path, out_root: Path, make_llm, cfg: dict, log=print) -
         if cfg.get("verify", True):
             review = verify_problems(stage_llm(cfg.get("verify_model")), pid, review, notes, log,
                                      design=_design_text(extract), claims=claims if cfg.get("link_claims") else None)
+        review = tidy_problems(review, notes)
         review = calibrate_recommendation(claims, review, notes)
         dossier = {"paper_id": pid, "summary": _limit_words(extract.get("summary", "")), "study": extract.get("study", {}),
                    "claims": claims, "corrections_or_errata": extract.get("corrections_or_errata", ""),
@@ -699,6 +767,28 @@ def _write_outputs(out: Path, folder: Path, dossier: dict, audit: list, extract,
     _write_whole(out / "dossier.md", md)
 
 
+def relocate_citations(d: dict, resolver: CitationResolver) -> int:
+    """Find every PDF citation of a saved dossier again with the current reader: its page and section follow any
+    fix to how the PDF is read. The quote is not changed, and one that is no longer found keeps its old location."""
+    changed = 0
+
+    def walk(x):
+        nonlocal changed
+        if isinstance(x, dict):
+            if "quote" in x and str(x.get("source", "")).lower().endswith(".pdf"):
+                r = resolver.resolve(x)
+                if r.ok and (x.get("section"), x.get("page")) != (r.section, r.page):
+                    x["section"], x["page"] = r.section, r.page
+                    changed += 1
+            for v in x.values():
+                walk(v)
+        elif isinstance(x, list):
+            for v in x:
+                walk(v)
+    walk(d)
+    return changed
+
+
 def refinalize_dossier(folder: Path, out_root: Path, log=print) -> dict | None:
     """Re-use an existing dossier.json (from an earlier run of this pipeline) without calling the model again:
     refresh the deterministic parts (resource signals, recommendation calibration) and re-render it.
@@ -712,12 +802,15 @@ def refinalize_dossier(folder: Path, out_root: Path, log=print) -> dict | None:
         d = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(d, dict) or d.get("error"):
             return None
-        signals = shared_resource_signals(load_paper(folder))
+        bundle = load_paper(folder)
+        signals = shared_resource_signals(bundle)
     except Exception as e:  # a damaged dossier is not reused: the paper is reviewed again
         log(f"[{folder.name}] the saved dossier cannot be reused ({type(e).__name__}); reviewing the paper again")
         return None
     d["shared_resource_signals"] = signals
     notes = d.setdefault("postprocessing_notes", [])
+    relocate_citations(d, CitationResolver(bundle, out / "repro"))
+    d["review"] = tidy_problems(d.get("review", {}), notes)
     d["review"] = calibrate_recommendation(d.get("claims", []), d.get("review", {}), notes)
     d["postprocessing_notes"] = list(dict.fromkeys(notes))
     _write_whole(path, json.dumps(d, indent=2, ensure_ascii=False))

@@ -162,12 +162,14 @@ problem:
 - "not_shown": the quotes do not show a problem (the values refer to different quantities, subgroups, units or
   rounding; the reviewer misread a table; the issue is a matter of taste). In particular: two sample sizes that
   belong to different analyses or units (alleles vs persons, all patients vs a subset, a sample the quotes say was
-  excluded), or a confidence interval that fits once the unit is counted right, are "not_shown".
+  excluded), a confidence interval that fits once the unit is counted right, or two time spans that belong to
+  different parts of one design (a pooled analysis of shorter periods within a longer follow-up), are "not_shown".
+  Two values that agree after rounding (4.1% and "about 4%" or "at most 4%") are minor at most.
 Severity: critical = invalidates or reverses a main claim; major = a key number, sample size, effect size, CI or P
 value is wrong/inconsistent (abstract included), an analysis cannot be reproduced, or a claim is clearly overstated;
 minor = presentation only (wording, formatting, a label) - never a wrong number.
-A number that differs between the abstract and the body/tables/data is at least MAJOR even if it looks like a
-typo: readers rely on the abstract, and a reviewer cannot know which value is right. Calling it a "typo" is
+A number that differs between the abstract and the body/tables/data (beyond rounding) is at least MAJOR even if it
+looks like a typo: readers rely on the abstract, and a reviewer cannot know which value is right. Calling it a "typo" is
 not a reason to lower the severity. Be strict about evidence but do not dismiss a real numeric inconsistency."""
 
 VERIFY_TASK = """Paper {paper_id}. Study design, from the claim extraction (use it to judge wording problems):

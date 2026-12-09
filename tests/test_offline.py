@@ -581,6 +581,55 @@ def test_a_larger_body_line_is_not_taken_for_a_section_heading():
     assert not any(s.startswith(("ApoE surrounding", "Kathleen Bryan")) for s in sections), sections
 
 
+def test_the_same_problem_reported_twice_is_merged_and_rounding_is_minor():
+    """The main review and the error hunt often report one problem twice: one copy stays, the most severe, with the
+    citations of both. A difference explained by rounding alone is minor; a label such as "Table 4" is not a value."""
+    from reviewer.pipeline import tidy_problems
+
+    def cite(q):
+        return {"source": "paper.pdf", "page": 5, "quote": q}
+    a = {"problem": "Garbled sentence: 8.4% 'had no risk allele at half or more'.", "severity": "minor",
+         "citations": [cite("and 8.4% had no risk allele at half or more")]}
+    b = {"problem": "Results say 8.4% had no risk allele at half or more loci; the Discussion says the opposite.",
+         "severity": "major", "citations": [cite("had no risk allele at half or more (9 of 18 SNPs) of the loci."),
+                                             cite("only a small percentage of people had at least one risk allele")]}
+    other = {"problem": "Survival is 3.8 months in the text but 3.8 years in Table 4.", "severity": "major",
+             "citations": [cite("a median overall survival of 3.8 months")]}
+    rounding = {"problem": "The Abstract says at most 4% were reclassified; the Results report 4.1%.", "severity": "major",
+                "citations": [cite("reclassification of, at most, 4% of the subjects")]}
+    notes: list = []
+    out = tidy_problems({"documented_problems": [a, b, other, rounding]}, notes)["documented_problems"]
+    assert len(out) == 3, notes
+    assert out[0]["severity"] == "major" and len(out[0]["citations"]) == 3
+    assert out[1]["severity"] == "major", "3.8 months vs years is not rounding"
+    assert out[2]["severity"] == "minor"
+
+
+def test_figures_and_tables_after_the_references_are_their_own_sections():
+    """Science prints figure legends and tables after the reference list: a quote from them is not in 'References'.
+    A larger row label inside such a table is not a heading."""
+    import pymupdf
+
+    from reviewer.ingest import read_pdf
+    with tempfile.TemporaryDirectory() as t:
+        doc = pymupdf.open()
+        page = doc.new_page()
+        rows = [("References and Notes", 14), ("1. A. Author, J. Biol. 2, 3 (2001).", 10),
+                ("Fig. 2. Overall survival according to mutation status.", 10),
+                ("Table 1. Summary of genomic analyses", 10), ("Copy number analysis", 13),
+                ("Number of samples analyzed 22", 10)]
+        y = 80
+        for text, size in rows:
+            page.insert_text((72, y), text, fontsize=size)
+            y += 20
+        doc.save(Path(t) / "p.pdf")
+        doc.close()
+        d = read_pdf(Path(t) / "p.pdf", "p.pdf")
+    by_text = {ln.text: ln.section for ln in d.lines}
+    assert by_text["Fig. 2. Overall survival according to mutation status."] == "Fig. 2", by_text
+    assert by_text["Number of samples analyzed 22"] == "Table 1", by_text
+
+
 def test_a_quote_with_a_changed_number_is_not_a_citation():
     """Spacing and punctuation may differ between quote and source; a decimal point or a number may not."""
     text = ("The event rate fell by 15% in the treated group over twelve months of follow-up (P = 0.04).\n"

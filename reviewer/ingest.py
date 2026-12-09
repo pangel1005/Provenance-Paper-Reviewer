@@ -33,6 +33,7 @@ KNOWN_HEADINGS = re.compile(
     re.I,
 )
 CAPTION_RE = re.compile(r"^\s*(Table|Fig\.?|Figure|Extended Data Fig\.?|Supplementary Table|Supplementary Fig\.?)\s*(S?\d+[A-Za-z]?)\b", re.I)
+REFS_RE = re.compile(r"^(references|references and notes|literature cited|bibliography)$", re.I)
 # words a heading never ends on: a line ending on one is a sentence that goes on in the next line
 FUNCTION_WORDS = {"a", "an", "the", "of", "to", "in", "on", "at", "by", "for", "from", "with", "and", "or", "but",
                   "as", "is", "was", "were", "are", "be", "been", "that", "which", "than", "into", "onto", "between"}
@@ -223,6 +224,8 @@ def read_pdf(path: Path, rel: str) -> PdfDoc:
     body = max(size_hist, key=size_hist.get) if size_hist else 10.0
 
     section = "Front matter"
+    in_back = False  # after the reference list: figures and tables printed at the end (Science) are sections of their own
+    in_caption = False  # inside such a figure or table, a larger line is a row or panel label, not a heading
     # a journal's running head ("RESEARCH", "Article") is printed on every page: it is not a section of the paper
     seen_on: dict[str, set] = {}
     for pno, page_lines in enumerate(raw, start=1):
@@ -258,8 +261,10 @@ def read_pdf(path: Path, rel: str) -> PdfDoc:
             dangling = bool(words) and words[-1].lower().strip(".,;:") in FUNCTION_WORDS
             is_styled = looks_heading and not dangling and not mid_sentence and (
                 (size >= body + 1.5 and len(words) <= 10) or (bold and 1 <= len(words) <= 5 and len(text) <= 45))
-            if is_known or is_styled:
-                section = re.sub(r"[\s.:]+$", "", text)[:80]
+            if is_known or (is_styled and not in_caption):
+                # an apostrophe the PDF font does not map comes out as U+FFFD ("Alzheimer�s disease")
+                section = re.sub(r"(?<=[A-Za-z])�(?=s)", "’", re.sub(r"[\s.:]+$", "", text))[:80]
+                in_back, in_caption = bool(REFS_RE.match(section)), False
             m = CAPTION_RE.match(text)
             if m and len(text) > 6:
                 kw = m.group(1).rstrip(".")
@@ -267,6 +272,8 @@ def read_pdf(path: Path, rel: str) -> PdfDoc:
                 if kw.lower().endswith(" fig"):
                     kw += "."
                 captions.append({"label": f"{kw} {m.group(2)}", "page": pno, "text": text[:160]})
+                if in_back:
+                    section, in_caption = f"{kw} {m.group(2)}", True
             lines.append(PdfLine(pno, text, section))
     return PdfDoc(rel, pages, lines, captions)
 

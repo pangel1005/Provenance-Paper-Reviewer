@@ -13,7 +13,7 @@ section, or data sheet + cell, or reproduction script + line. A quote that canno
 |---|---|
 | Papers / main claims | 5 papers, 28 claims: **15 Verified · 7 Contradicted · 6 Cannot be assessed** |
 | Citations | **358 verified** verbatim in the dossiers; 4 that did not verify were removed automatically |
-| Planted-error test (8 hard errors) | **7/8** found in the final validation run, 8/8 in earlier runs of the same settings ([section 4](#4-results)) |
+| Planted-error test (8 hard errors) | **8/8** found with the final code; 7/8 in the validation run before it ([section 4](#4-results)) |
 | Time and cost | **2 minutes and $0.22 for all 5 papers** (≈ $0.045 per paper), Claude Haiku 5.5 |
 
 **Why 7 of 28 and not 28 of 28?** *Contradicted* means the paper's own materials hold evidence against that claim. In
@@ -111,7 +111,7 @@ reviewer/              the pipeline (a Python package)
   collection.py          cross-paper overlaps and the collection summary
   viewer.py              the offline index.html
   xlsx_cache.py          each Excel sheet parsed once per run
-tests/test_offline.py  31 tests that need no key, no data and no network: python tests/test_offline.py
+tests/test_offline.py  33 tests that need no key, no data and no network: python tests/test_offline.py
 benchmarks/            planted-error sets v1–v3 (what is changed in which paper, and what a reviewer should say)
 tools/                 plant errors, score a run, summarise a run, run the full API validation
 docs/                  write-up (English and Spanish)
@@ -138,7 +138,7 @@ elimina; nunca se muestra.
 |---|---|
 | Artículos / afirmaciones principales | 5 artículos, 28 afirmaciones: **15 Verificadas · 7 Contradichas · 6 No evaluables** |
 | Citas | **358 verificadas** palabra por palabra en los dossiers; las 4 que no se verificaron se eliminaron solas |
-| Prueba de errores sembrados (8 errores difíciles) | **7/8** en la validación final; 8/8 en ejecuciones anteriores con la misma configuración ([sección 4](#4-results)) |
+| Prueba de errores sembrados (8 errores difíciles) | **8/8** con el código final; 7/8 en la validación anterior ([sección 4](#4-results)) |
 | Tiempo y costo | **2 minutos y $0.22 por los 5 artículos** (≈ $0.045 por artículo), Claude Haiku 5.5 |
 
 **¿Por qué 7 de 28 y no 28 de 28?** «Contradicha» significa que los propios materiales del artículo tienen pruebas en
@@ -222,7 +222,7 @@ Las siete secciones requeridas, en este orden:
 | `run_review.py` | el comando principal (el que corren los jueces) |
 | `launcher.py`, `Iniciar_demo.bat` | la página de demo, opcional: el mismo proceso, lanzado desde el navegador |
 | `reviewer/` | el revisor, un archivo por tarea: lectura (`ingest.py`), chequeos numéricos (`checks.py`), recursos citados (`resources.py`), el flujo de cada artículo (`pipeline.py`), clientes de modelos (`llm.py`), entorno aislado (`sandbox.py`), verificación de citas (`locate.py`), dossiers (`render.py`), resumen de colección (`collection.py`) y la página de resultados (`viewer.py`) |
-| `tests/` | 31 tests sin clave, sin datos y sin red: `python tests/test_offline.py` |
+| `tests/` | 33 tests sin clave, sin datos y sin red: `python tests/test_offline.py` |
 | `benchmarks/` | los conjuntos de errores sembrados v1–v3 |
 | `tools/` | sembrar errores, puntuar una ejecución, resumirla y la validación completa con la API |
 | `docs/` | el writeup en inglés y en español (`docs/WRITEUP_es.md` es la documentación técnica completa en español) |
@@ -365,7 +365,7 @@ key), a local Ollama model (free, slow), or `--check` (free, no model). Each run
 `outputs/demo_<date-time>`; earlier runs are listed in the New review panel and open in place. The language of the
 page is the language of the dossiers it starts (`--lang es` or `en`).
 
-Offline tests (no key, no data, no network): `python tests/test_offline.py` (31 tests). See the repository
+Offline tests (no key, no data, no network): `python tests/test_offline.py` (33 tests). See the repository
 layout at the top for where each part of the code lives.
 
 To measure recall on planted errors: `python tools/plant_errors.py --src <collection> --dst <copy> --spec benchmarks/planted_v2.json`,
