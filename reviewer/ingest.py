@@ -33,6 +33,9 @@ KNOWN_HEADINGS = re.compile(
     re.I,
 )
 CAPTION_RE = re.compile(r"^\s*(Table|Fig\.?|Figure|Extended Data Fig\.?|Supplementary Table|Supplementary Fig\.?)\s*(S?\d+[A-Za-z]?)\b", re.I)
+# words a heading never ends on: a line ending on one is a sentence that goes on in the next line
+FUNCTION_WORDS = {"a", "an", "the", "of", "to", "in", "on", "at", "by", "for", "from", "with", "and", "or", "but",
+                  "as", "is", "was", "were", "are", "be", "been", "that", "which", "than", "into", "onto", "between"}
 
 
 @dataclass
@@ -241,7 +244,20 @@ def read_pdf(path: Path, rel: str) -> PdfDoc:
                              and all(len(w) <= 20 for w in words) and size >= body - 0.5
                              and any(len(re.sub(r"[^A-Za-z]", "", w)) >= 4 for w in words)
                              and not re.search(r"[.?!] \S", text) and not runs_on and text not in running)
-            is_styled = looks_heading and ((size >= body + 1.5 and len(words) <= 10) or (bold and 1 <= len(words) <= 5 and len(text) <= 45))
+            # a heading does not end on a function word ("... similar in appearance to"), and it does not start in the
+            # middle of a sentence: the line before it ends one, or is short (a paragraph's last line, another heading).
+            # Scanned papers print some body lines larger than the rest, which otherwise pass for headings.
+            k = i - 1  # the line before, skipping a running head printed between two halves of a sentence
+            while k >= 0 and (page_lines[k][0] in running or re.search(r"\((19|20)\d{2}\)", page_lines[k][0])):
+                k -= 1
+            prev = page_lines[k][0] if k >= 0 else ""
+            pw = prev.split()
+            open_end = len(pw) >= 6 and not re.search(r"[.:?!)\]]$", prev)
+            mid_sentence = len(pw) >= 6 and (prev.endswith(("-", ",")) or pw[-1].lower() in FUNCTION_WORDS
+                                             or CAPTION_RE.match(prev) is not None or (open_end and text.endswith(".")))
+            dangling = bool(words) and words[-1].lower().strip(".,;:") in FUNCTION_WORDS
+            is_styled = looks_heading and not dangling and not mid_sentence and (
+                (size >= body + 1.5 and len(words) <= 10) or (bold and 1 <= len(words) <= 5 and len(text) <= 45))
             if is_known or is_styled:
                 section = re.sub(r"[\s.:]+$", "", text)[:80]
             m = CAPTION_RE.match(text)

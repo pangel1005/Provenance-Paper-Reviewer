@@ -552,6 +552,35 @@ def test_pdf_words_set_as_separate_spans_are_not_glued():
     assert " ".join(words) in d.pages[0], d.pages[0]
 
 
+def test_a_larger_body_line_is_not_taken_for_a_section_heading():
+    """A scanned paper prints some body lines in a larger font. A line that ends on a function word, or ends a sentence
+    begun on the line before, is not a heading; a real heading still is."""
+    import pymupdf
+
+    from reviewer.ingest import read_pdf
+    body = ["The binding of apolipoprotein E to the peptide was measured in samples",
+            "from patients with late onset familial disease and from matched controls",
+            "using the same protocol for every sample that was described before and",
+            "Kathleen Bryan Alzheimer Disease Research Center Brain Bank.",
+            "The antiserum stained plaques in every tissue that was examined here.",
+            "ApoE surrounding blood vessels was similar in appearance to",
+            "the staining seen in plaques of the same patients in this series."]
+    with tempfile.TemporaryDirectory() as t:
+        doc = pymupdf.open()
+        page = doc.new_page()
+        page.insert_text((72, 80), "Immunoblot Detection", fontsize=14)
+        y = 110
+        for i, line in enumerate(body):
+            page.insert_text((72, y), line, fontsize=13 if i in (3, 5) else 10)
+            y += 16
+        doc.save(Path(t) / "p.pdf")
+        doc.close()
+        d = read_pdf(Path(t) / "p.pdf", "p.pdf")
+    sections = {ln.section for ln in d.lines}
+    assert "Immunoblot Detection" in sections, sections
+    assert not any(s.startswith(("ApoE surrounding", "Kathleen Bryan")) for s in sections), sections
+
+
 def test_a_quote_with_a_changed_number_is_not_a_citation():
     """Spacing and punctuation may differ between quote and source; a decimal point or a number may not."""
     text = ("The event rate fell by 15% in the treated group over twelve months of follow-up (P = 0.04).\n"

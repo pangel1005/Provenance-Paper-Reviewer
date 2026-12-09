@@ -8,6 +8,18 @@ Reviewers rarely have time to re-run code or check every number, and their repor
 evidence is. Our system does both: it **re-does the analyses** from the supplied data, and it **backs every
 statement with a citation that code has verified** against the actual file.
 
+## At a glance: each judging criterion
+
+| Criterion | What Provenance does | Evidence |
+|---|---|---|
+| **Traceability** (25) | The model must quote; code finds every quote in the cited file and rewrites its location (paper ID, file, page, section, table cell or script line). A quote it cannot find is removed, never shown, and a verdict left without evidence becomes *Cannot be assessed*. | 358 citations verified on the starter collection, 4 removed automatically; every one opens on its highlighted PDF page in the viewer |
+| **Review quality** (30) | Re-runs the analyses in a Python sandbox, then two independent error hunts and a second referee. All seven dossier sections, with documented problems kept apart from missing information. | 7–8 of 8 hard planted errors found, all graded major; 28 claims: 15 Verified, 7 Contradicted, 6 Cannot be assessed |
+| **Judgment under uncertainty** (10) | *Cannot be assessed* when the material is missing; confidence capped when a third of the claims cannot be assessed; a recommendation cannot contradict the review's own findings, nor go beyond what strong evidence allows; doubts become questions for the authors. | Every adjustment is written into the dossier |
+| **Reproducibility** (10) | One install, one command; a free check without a key; every re-analysis saved as a script with its output; pinned dependencies; Docker. | 31 offline tests; tested from a clean clone on Windows |
+| **Speed** (10) | Everything that can start at once does; papers in parallel. | 2 minutes for the 5 papers (about 100 s each) |
+| **Cost** (10) | The cheapest Claude model for every stage. Code, not a bigger model, guarantees the citations. | **$0.22 for the 5 papers, about $0.045 per paper**; Sonnet and Opus found the same planted errors at 13× and 30× the cost |
+| **Write-up** (5) | This document, in English and Spanish, with a documented failure and the full run details. | `docs/WRITEUP.md`, `docs/WRITEUP_es.md` |
+
 ## Core idea: never trust the model about *where* something is
 
 1. The model must cite with a **verbatim quote**: 8–40 words of a PDF, the exact value of a table cell, or a line

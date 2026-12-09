@@ -8,6 +8,18 @@ Los revisores no tienen tiempo de re-ejecutar el código ni verificar cada núme
 *dónde* está la evidencia. Nuestro sistema hace las dos cosas: **rehace los análisis** con los datos
 suministrados y **demuestra cada afirmación con una cita verificada por código**.
 
+## De un vistazo: cada criterio de evaluación
+
+| Criterio | Qué hace Provenance | Pruebas |
+|---|---|---|
+| **Trazabilidad** (25) | El modelo tiene que citar; el código encuentra cada cita en el archivo citado y reescribe su ubicación (ID del artículo, archivo, página, sección, celda de tabla o línea de script). Una cita que no encuentra se elimina, nunca se muestra, y un veredicto que se queda sin pruebas pasa a *No evaluable*. | 358 citas verificadas en la colección inicial, 4 eliminadas solas; cada una abre su página del PDF resaltada en el visor |
+| **Calidad de la revisión** (30) | Vuelve a correr los análisis en un entorno de Python aislado, con dos búsquedas de errores independientes y un segundo revisor. Las siete secciones del dossier, con los problemas documentados separados de la información que falta. | 7–8 de 8 errores sembrados difíciles encontrados, todos calificados como mayores; 28 afirmaciones: 15 Verificadas, 7 Contradichas, 6 No evaluables |
+| **Juicio ante la incertidumbre** (10) | *No evaluable* cuando falta material; confianza limitada cuando un tercio de las afirmaciones no se puede evaluar; la recomendación no puede contradecir los hallazgos de la propia revisión ni ir más allá de lo que permiten las pruebas fuertes; las dudas se convierten en preguntas para los autores. | Cada ajuste queda escrito en el dossier |
+| **Reproducibilidad** (10) | Una instalación y un comando; una comprobación gratis sin clave; cada reanálisis guardado como script con su salida; dependencias con versión fija; Docker. | 31 tests sin red; probado desde un clon limpio en Windows |
+| **Velocidad** (10) | Todo lo que puede empezar a la vez empieza a la vez; los artículos van en paralelo. | 2 minutos para los 5 artículos (unos 100 s cada uno) |
+| **Coste** (10) | El modelo de Claude más barato en todas las etapas. Las citas las garantiza el código, no un modelo más grande. | **$0,22 por los 5 artículos, unos $0,045 por artículo**; Sonnet y Opus encontraron los mismos errores sembrados a 13 y 30 veces el costo |
+| **Writeup** (5) | Este documento, en inglés y en español, con un fallo documentado y todos los detalles de la ejecución. | `docs/WRITEUP.md`, `docs/WRITEUP_es.md` |
+
 ## Idea central: nunca confiar en el modelo sobre *dónde* está algo
 
 1. El modelo debe citar con una **cita textual** (8–40 palabras de un PDF, el valor exacto de una celda, o una

@@ -111,7 +111,7 @@ reviewer/              the pipeline (a Python package)
   collection.py          cross-paper overlaps and the collection summary
   viewer.py              the offline index.html
   xlsx_cache.py          each Excel sheet parsed once per run
-tests/test_offline.py  30 tests that need no key, no data and no network: python tests/test_offline.py
+tests/test_offline.py  31 tests that need no key, no data and no network: python tests/test_offline.py
 benchmarks/            planted-error sets v1–v3 (what is changed in which paper, and what a reviewer should say)
 tools/                 plant errors, score a run, summarise a run, run the full API validation
 docs/                  write-up (English and Spanish)
@@ -222,7 +222,7 @@ Las siete secciones requeridas, en este orden:
 | `run_review.py` | el comando principal (el que corren los jueces) |
 | `launcher.py`, `Iniciar_demo.bat` | la página de demo, opcional: el mismo proceso, lanzado desde el navegador |
 | `reviewer/` | el revisor, un archivo por tarea: lectura (`ingest.py`), chequeos numéricos (`checks.py`), recursos citados (`resources.py`), el flujo de cada artículo (`pipeline.py`), clientes de modelos (`llm.py`), entorno aislado (`sandbox.py`), verificación de citas (`locate.py`), dossiers (`render.py`), resumen de colección (`collection.py`) y la página de resultados (`viewer.py`) |
-| `tests/` | 30 tests sin clave, sin datos y sin red: `python tests/test_offline.py` |
+| `tests/` | 31 tests sin clave, sin datos y sin red: `python tests/test_offline.py` |
 | `benchmarks/` | los conjuntos de errores sembrados v1–v3 |
 | `tools/` | sembrar errores, puntuar una ejecución, resumirla y la validación completa con la API |
 | `docs/` | el writeup en inglés y en español (`docs/WRITEUP_es.md` es la documentación técnica completa en español) |
@@ -365,7 +365,7 @@ key), a local Ollama model (free, slow), or `--check` (free, no model). Each run
 `outputs/demo_<date-time>`; earlier runs are listed in the New review panel and open in place. The language of the
 page is the language of the dossiers it starts (`--lang es` or `en`).
 
-Offline tests (no key, no data, no network): `python tests/test_offline.py` (30 tests). See the repository
+Offline tests (no key, no data, no network): `python tests/test_offline.py` (31 tests). See the repository
 layout at the top for where each part of the code lives.
 
 To measure recall on planted errors: `python tools/plant_errors.py --src <collection> --dst <copy> --spec benchmarks/planted_v2.json`,
