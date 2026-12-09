@@ -4,8 +4,9 @@
     python run_review.py --collection path/to/collection --out outputs
 
 Provider/model: --provider anthropic (default, needs ANTHROPIC_API_KEY; model claude-haiku-5-5),
---provider gemini (needs GEMINI_API_KEY; model gemini-4-hydrogen) or --provider local (a model served by Ollama
-on this machine, no key; for offline testing - much slower and weaker). With only one key set, that provider is used.
+--provider openai (needs OPENAI_API_KEY; model gpt-5-mini), --provider gemini (needs GEMINI_API_KEY; model
+gemini-4-hydrogen) or --provider local (a model served by Ollama on this machine, no key; for offline testing -
+much slower and weaker). With only one key set, that provider is used.
 """
 from __future__ import annotations
 
@@ -27,7 +28,8 @@ from reviewer.llm import Usage
 from reviewer.pipeline import refinalize_dossier, review_paper, write_fallback_dossier
 from reviewer.render import render_collection
 
-DEFAULT_MODELS = {"anthropic": "claude-haiku-5-5", "gemini": "gemini-4-hydrogen", "local": "qwen3.5:4b"}
+DEFAULT_MODELS = {"anthropic": "claude-haiku-5-5", "openai": "gpt-5-mini", "gemini": "gemini-4-hydrogen",
+                  "local": "qwen3.5:4b"}
 LOCAL_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434")  # Ollama speaks the Messages API
 _print_lock = threading.Lock()
 
@@ -36,6 +38,8 @@ def _default_provider() -> str:
     """Anthropic (Claude Haiku) is the benchmarked default; Gemini is used when only a Gemini key is set."""
     if os.environ.get("ANTHROPIC_API_KEY"):
         return "anthropic"
+    if os.environ.get("OPENAI_API_KEY"):
+        return "openai"
     if os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY"):
         return "gemini"
     return "anthropic"
@@ -134,11 +138,11 @@ def build_parser() -> argparse.ArgumentParser:
                     help="no API key needed: read every paper and data file, run the numeric checks, report problems, exit")
 
     m = ap.add_argument_group("models")
-    m.add_argument("--provider", choices=["anthropic", "gemini", "local"], default=os.environ.get("REVIEW_PROVIDER") or _default_provider(),
-                   help="default: anthropic if ANTHROPIC_API_KEY is set, else gemini if GEMINI_API_KEY (or GOOGLE_API_KEY) "
-                        "is set. 'local': an Ollama model at $OLLAMA_URL (default http://localhost:11434), no key; "
+    m.add_argument("--provider", choices=["anthropic", "openai", "gemini", "local"], default=os.environ.get("REVIEW_PROVIDER") or _default_provider(),
+                   help="default: anthropic if ANTHROPIC_API_KEY is set, else openai if OPENAI_API_KEY is set, else "
+                        "gemini if GEMINI_API_KEY (or GOOGLE_API_KEY) is set. 'local': an Ollama model at $OLLAMA_URL (default http://localhost:11434), no key; "
                         "give it a context of at least 32k tokens (OLLAMA_CONTEXT_LENGTH=32768 on the server)")
-    m.add_argument("--model", default=os.environ.get("REVIEW_MODEL"), help="main model (default: claude-haiku-5-5)")
+    m.add_argument("--model", default=os.environ.get("REVIEW_MODEL"), help="main model (default: claude-haiku-5-5; openai: gpt-5-mini; gemini: gemini-4-hydrogen)")
     m.add_argument("--preset", choices=sorted(PRESETS), help="'max': Haiku + Sonnet (wording hunt) + Opus (second "
                    "referee, collection summary); about 5x the cost of the default")
     m.add_argument("--hunt-model", default="same",
@@ -201,7 +205,7 @@ def main():
         sys.exit(preflight(folders))
     model = args.model or DEFAULT_MODELS[args.provider]
     key_vars = {"gemini": ("GEMINI_API_KEY", "GOOGLE_API_KEY"), "anthropic": ("ANTHROPIC_API_KEY",),
-                "local": ()}[args.provider]
+                "openai": ("OPENAI_API_KEY",), "local": ()}[args.provider]
     if key_vars and not any(os.environ.get(k) for k in key_vars):
         sys.exit(f"No API key: set {' or '.join(key_vars)} (provider {args.provider}, model {model}), e.g.\n"
                  f"    export {key_vars[0]}=...            (Windows PowerShell: $env:{key_vars[0]}=\"...\")\n"
@@ -212,6 +216,12 @@ def main():
         if bad:
             sys.exit(f"The API rejected the key or model, so no review was started: {bad}. "
                      "Check ANTHROPIC_API_KEY and --model.")
+    if args.provider == "openai":
+        from reviewer.openai_llm import check_access as openai_access
+        bad = openai_access([model, args.verify_model, args.collection_model])
+        if bad:
+            sys.exit(f"The API rejected the key or model, so no review was started: {bad}. "
+                     "Check OPENAI_API_KEY and --model.")
     # one local GPU serves one paper at a time; the API serves all papers at once
     workers = args.workers if args.workers > 0 else (1 if args.provider == "local" else min(len(folders), 8))
 
@@ -227,6 +237,12 @@ def main():
                 price = (args.price_in, args.price_out, args.price_in / 10)
             return Gemini(model=m, effort=args.effort, step_effort=args.step_effort, usage=usage, log=log, price=price,
                           fallbacks=args.fallbacks)
+        if args.provider == "openai":
+            from reviewer.openai_llm import OpenAI
+            price = None
+            if args.price_in is not None and args.price_out is not None:
+                price = (args.price_in, args.price_out, args.price_in / 10)
+            return OpenAI(model=m, effort=args.effort, step_effort=args.step_effort, usage=usage, log=log, price=price)
         from reviewer.llm import Claude
         if args.provider == "local":
             return Claude(model=m, effort=args.effort, step_effort=args.step_effort, usage=usage, log=log,

@@ -689,6 +689,65 @@ def test_the_notebook_is_valid_and_runs_the_same_command():
     assert not any("sk-ant" in c for c in code), "no key in the notebook"
 
 
+def test_the_openai_backend_runs_the_agent_loop_and_the_two_part_answer():
+    """GPT through the Chat Completions API (faked here): a run_python call, DONE, then the final answer in two
+    schema-constrained parts that are joined; a model that refuses reasoning_effort is asked again without it;
+    every call is priced."""
+    import os
+    import types
+
+    from reviewer import schemas
+    from reviewer.openai_llm import OpenAI
+
+    cite = [{"source": "paper.pdf", "page": 1, "locator": "Abstract", "quote": "q"}]
+    parts = {
+        "evidence_check": {"evidence_check": [{"claim_id": "C1", "verdict": "Supported", "confidence": "High",
+                                               "rationale": "r", "evidence": []}],
+                           "recommendation": {"decision": "Minor revision", "confidence": "Medium", "rationale": "r"}},
+        "documented_problems": {"data_code_check": {"verified": [], "failed": [], "not_run": []},
+                                "documented_problems": [{"problem": "p", "category": "results", "severity": "major",
+                                                         "claim_ids": [], "citations": cite}],
+                                "missing_information": [], "questions_for_authors": []},
+    }
+    seen = []
+
+    def send(path, body=None):
+        seen.append(body)
+        if "reasoning_effort" in body:
+            return 400, {}, json.dumps({"error": {"message": "Unsupported parameter: 'reasoning_effort'"}})
+        usage = {"prompt_tokens": 1000, "completion_tokens": 100, "prompt_tokens_details": {"cached_tokens": 800}}
+        rf = body.get("response_format")
+        if rf:
+            props = rf["json_schema"]["schema"]["properties"]
+            key = next(k for k in parts if k in props)
+            msg = {"role": "assistant", "content": json.dumps(parts[key])}
+        elif not any(m["role"] == "tool" for m in body["messages"]):
+            msg = {"role": "assistant", "content": None, "tool_calls": [{"id": "t1", "type": "function", "function": {
+                "name": "run_python", "arguments": json.dumps({"purpose": "check", "code": "print(1)"})}}]}
+        else:
+            msg = {"role": "assistant", "content": "DONE"}
+        return 200, {}, json.dumps({"model": "gpt-test", "usage": usage,
+                                    "choices": [{"message": msg, "finish_reason": "stop"}]})
+
+    os.environ["OPENAI_API_KEY"] = "test-key"
+    try:
+        llm = OpenAI(model="gpt-test", effort="medium", price=(1.0, 10.0, 0.1))
+    finally:
+        del os.environ["OPENAI_API_KEY"]
+    llm._send = send
+    ran = []
+    sandbox = types.SimpleNamespace(paper_id="p", run=lambda code, purpose: ran.append(code) or {
+        "file": "repro/step_01.py", "output_file": "repro/step_01.out.txt", "line_offset": 0, "ok": True, "output": "1"})
+    review, convo = llm.agent("sys", [{"type": "text", "text": "bundle"}], schemas.REVIEW, sandbox, "review",
+                              final_parts=schemas.REVIEW_PARTS)
+    assert ran == ["print(1)"]
+    assert set(review) == set(schemas.REVIEW["properties"])
+    assert review["documented_problems"][0]["problem"] == "p" and review["evidence_check"][0]["claim_id"] == "C1"
+    assert llm._no_effort and not any("reasoning_effort" in b for b in seen[1:])
+    assert any(m.get("role") == "tool" and m["tool_call_id"] == "t1" for m in seen[-1]["messages"])
+    assert llm.usage.calls == 4 and abs(llm.usage.cost_usd - 4 * (200 * 1 + 100 * 10 + 800 * 0.1) / 1e6) < 1e-9
+
+
 def test_a_quote_with_a_changed_number_is_not_a_citation():
     """Spacing and punctuation may differ between quote and source; a decimal point or a number may not."""
     text = ("The event rate fell by 15% in the treated group over twelve months of follow-up (P = 0.04).\n"
