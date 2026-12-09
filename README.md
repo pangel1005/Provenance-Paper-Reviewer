@@ -27,8 +27,8 @@ strict. Accuracy is measured by the planted-error test.
 Python 3.10 or newer.
 
 ```bash
-git clone https://github.com/pangel1005/provenance-paper-reviewer.git
-cd provenance-paper-reviewer
+git clone https://github.com/pangel1005/Provenance-Paper-Reviewer.git
+cd Provenance-Paper-Reviewer
 pip install -r requirements.txt
 ```
 
@@ -150,8 +150,8 @@ revisor que contradice todo no es estricto: se equivoca. La medida de acierto es
 Python 3.10 o más reciente.
 
 ```bash
-git clone https://github.com/pangel1005/provenance-paper-reviewer.git
-cd provenance-paper-reviewer
+git clone https://github.com/pangel1005/Provenance-Paper-Reviewer.git
+cd Provenance-Paper-Reviewer
 pip install -r requirements.txt
 ```
 
