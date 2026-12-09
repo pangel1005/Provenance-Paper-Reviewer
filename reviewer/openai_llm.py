@@ -64,7 +64,7 @@ class OpenAI:
     supports_split_final = True
     supports_late_context = True
 
-    def __init__(self, model: str = "gpt-5-mini", effort: str = "medium", usage: Usage | None = None,
+    def __init__(self, model: str = "gpt-6-luna", effort: str = "medium", usage: Usage | None = None,
                  max_tokens: int = 64000, log=None, price=None, step_effort: str | None = None, timeout: float = 900,
                  **_):
         key = os.environ.get("OPENAI_API_KEY")

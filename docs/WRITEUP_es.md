@@ -15,7 +15,7 @@ suministrados y **demuestra cada afirmación con una cita verificada por código
 | **Trazabilidad** (25) | El modelo tiene que citar; el código encuentra cada cita en el archivo citado y reescribe su ubicación (ID del artículo, archivo, página, sección, celda de tabla o línea de script). Una cita que no encuentra se elimina, nunca se muestra, y un veredicto que se queda sin pruebas pasa a *No evaluable*. | 358 citas verificadas en la colección inicial, 4 eliminadas solas; cada una abre su página del PDF resaltada en el visor |
 | **Calidad de la revisión** (30) | Vuelve a correr los análisis en un entorno de Python aislado, con dos búsquedas de errores independientes y un segundo revisor. Las siete secciones del dossier, con los problemas documentados separados de la información que falta. | 8 de 8 errores sembrados difíciles encontrados con el código final (7/8 en una ejecución anterior); 28 afirmaciones: 15 Verificadas, 7 Contradichas, 6 No evaluables |
 | **Juicio ante la incertidumbre** (10) | *No evaluable* cuando falta material; confianza limitada cuando un tercio de las afirmaciones no se puede evaluar; la recomendación no puede contradecir los hallazgos de la propia revisión ni ir más allá de lo que permiten las pruebas fuertes; las dudas se convierten en preguntas para los autores. | Cada ajuste queda escrito en el dossier |
-| **Reproducibilidad** (10) | Una instalación y un comando, o un notebook para Kaggle y Colab; una comprobación gratis sin clave; cada reanálisis guardado como script con su salida; dependencias con versión fija; Docker. | 35 tests sin red; probado desde un clon limpio en Windows |
+| **Reproducibilidad** (10) | Una instalación y un comando, o un notebook para Kaggle y Colab; funciona con una clave de Claude, GPT o Gemini; una comprobación gratis sin clave; cada reanálisis guardado como script con su salida; dependencias con versión fija; Docker. | 36 tests sin red; probado desde un clon limpio en Windows; GPT-6 Luna también detecta 8 / 8 errores sembrados |
 | **Velocidad** (10) | Todo lo que puede empezar a la vez empieza a la vez: la extracción de afirmaciones, las búsquedas de errores y el reanálisis arrancan juntos, los artículos van en paralelo y la respuesta final, la más larga, se escribe en dos partes simultáneas. | **86 s por artículo** de media con el código final (62–110 s); los 5 artículos en unos 2 minutos |
 | **Coste** (10) | El modelo de Claude más barato en todas las etapas. Las citas las garantiza el código, no un modelo más grande. | **$0,22–0,28 por los 5 artículos, unos $0,05 por artículo**; Sonnet y Opus encontraron los mismos errores sembrados a 13 y 30 veces el costo |
 | **Writeup** (5) | Este documento, en inglés y en español, con un fallo documentado y todos los detalles de la ejecución. | `docs/WRITEUP.md`, `docs/WRITEUP_es.md` |
@@ -140,6 +140,21 @@ La lección principal fue que **una segunda lectura independiente vale más que 
 Los tres detectan todo, así que Haiku sigue por defecto: es 13 veces más barato que Sonnet y 30 veces más barato
 que Opus. Sonnet es más rápido solo porque escribe unas 4 veces menos tokens de salida.
 
+**Otros proveedores** (9 de diciembre; mismo código, todas las etapas con ese modelo). Los jueces pueden ejecutar la
+revisión con la clave que tengan: `--provider openai` lee `OPENAI_API_KEY` y `--provider gemini` lee
+`GEMINI_API_KEY`; con una sola clave definida, se elige ese proveedor sin la opción.
+
+| Modelo principal | Detectados v3 | v3, tiempo / costo (4 papers) | Colección inicial, tiempo / costo (5 papers) |
+|---|---|---|---|
+| Claude Haiku 5.5 (por defecto) | 8 / 8 | 134 s / $0,22 | 120 s / $0,225 |
+| GPT-6 Luna (`--provider openai`) | **8 / 8** | 134 s / **$0,15** | 132 s / **$0,16** |
+| Gemini 3.5 Flash (`--provider gemini`) | **8 / 8** | 145 s / $1,20 | – |
+
+GPT-6 Luna iguala a Haiku en los errores sembrados y cuesta un 30 % menos. En la colección inicial señaló menos
+problemas (2 de 27 afirmaciones contradichas, frente a 7 de 28 con Haiku), así que Haiku sigue por defecto. Los
+costos son precios de lista registrados por cada ejecución; los de GPT-6 y Gemini vienen de tablas de precios de
+terceros y se pueden cambiar con `--price-in`/`--price-out`.
+
 **Cifras finales en la colección inicial y en el conjunto sembrado** (Claude Haiku 5.5, configuración por defecto):
 
 | Ejecución | Artículos | Tiempo | Costo | Citas | Resultado |
@@ -201,7 +216,8 @@ no tiene ese problema.
 * Tiempo y costo: ver la tabla de *Resultados*. En resumen, **unos 86–100 s y $0,045–0,055 por artículo** a precio
   de lista, con todas las llamadas incluidas (extracción, reanálisis, dos búsquedas de errores, segundo árbitro y
   resumen de la colección).
-* Alternativa: Google Gemini (`gemini-4-hydrogen`, unos $0,60 por paper a precio de lista).
+* Alternativas: OpenAI (`--provider openai`, `gpt-6-luna`, clave `OPENAI_API_KEY`: 8 / 8 errores sembrados, unos
+  $0,03 por paper); Google Gemini (`--provider gemini`, `gemini-3.5-flash`: 8 / 8, unos $0,30 por paper).
 * Sin búsqueda web, y el modelo nunca usa la red; el sandbox no la tiene. Lo único de fuera es lo que cita el propio
   artículo (regla 5(a)(ii), según aclaró la organización): el código encuentra los números de acceso, repositorios,
   archivos y suplementos que nombra el artículo, los lista en su dossier con la página donde aparecen y, si la

@@ -15,7 +15,7 @@ statement with a citation that code has verified** against the actual file.
 | **Traceability** (25) | The model must quote; code finds every quote in the cited file and rewrites its location (paper ID, file, page, section, table cell or script line). A quote it cannot find is removed, never shown, and a verdict left without evidence becomes *Cannot be assessed*. | 358 citations verified on the starter collection, 4 removed automatically; every one opens on its highlighted PDF page in the viewer |
 | **Review quality** (30) | Re-runs the analyses in a Python sandbox, then two independent error hunts and a second referee. All seven dossier sections, with documented problems kept apart from missing information. | 8 of 8 hard planted errors found with the final code (7/8 in an earlier run); 28 claims: 15 Verified, 7 Contradicted, 6 Cannot be assessed |
 | **Judgment under uncertainty** (10) | *Cannot be assessed* when the material is missing; confidence capped when a third of the claims cannot be assessed; a recommendation cannot contradict the review's own findings, nor go beyond what strong evidence allows; doubts become questions for the authors. | Every adjustment is written into the dossier |
-| **Reproducibility** (10) | One install, one command, or a notebook for Kaggle and Colab; a free check without a key; every re-analysis saved as a script with its output; pinned dependencies; Docker. | 35 offline tests; tested from a clean clone on Windows |
+| **Reproducibility** (10) | One install, one command, or a notebook for Kaggle and Colab; runs with a Claude, GPT or Gemini key; a free check without a key; every re-analysis saved as a script with its output; pinned dependencies; Docker. | 36 offline tests; tested from a clean clone on Windows; GPT-6 Luna also finds 8 / 8 planted errors |
 | **Speed** (10) | Everything that can start at once does: claim extraction, the error hunts and the re-analysis start together, papers run in parallel, and the long final answer is written in two parts at the same time. | **86 s per paper** on average with the final code (62–110 s); the 5 papers in about 2 minutes |
 | **Cost** (10) | The cheapest Claude model for every stage. Code, not a bigger model, guarantees the citations. | **$0.22–0.28 for the 5 papers, about $0.05 per paper**; Sonnet and Opus found the same planted errors at 13× and 30× the cost |
 | **Write-up** (5) | This document, in English and Spanish, with a documented failure and the full run details. | `docs/WRITEUP.md`, `docs/WRITEUP_es.md` |
@@ -120,6 +120,21 @@ an editor would). The final system detects:
 All three detect everything, so Haiku stays the default: 13× cheaper than Sonnet and 30× cheaper than Opus.
 Sonnet is faster only because it writes about 4× fewer output tokens.
 
+**Other providers** (Dec 9; same code, every stage on that model). Judges can run the review with whichever key they
+have: `--provider openai` reads `OPENAI_API_KEY`, `--provider gemini` reads `GEMINI_API_KEY`; with only one key set,
+that provider is chosen without the flag.
+
+| Main model | v3 recall | v3 time / cost (4 papers) | Starter collection time / cost (5 papers) |
+|---|---|---|---|
+| Claude Haiku 5.5 (default) | 8 / 8 | 134 s / $0.22 | 120 s / $0.225 |
+| GPT-6 Luna (`--provider openai`) | **8 / 8** | 134 s / **$0.15** | 132 s / **$0.16** |
+| Gemini 3.5 Flash (`--provider gemini`) | **8 / 8** | 145 s / $1.20 | – |
+
+GPT-6 Luna matches Haiku on the planted errors at about 30 % lower cost. On the starter collection it raised fewer
+problems (2 of 27 claims contradicted, against 7 of 28 for Haiku), so Haiku stays the default. Costs are list prices
+as recorded by each run; the GPT-6 and Gemini prices come from third-party price tables and can be overridden with
+`--price-in`/`--price-out`.
+
 **Model search.** We tried Claude Haiku, Sonnet and Opus; Gemini flash-lite, flash and hydrogen; Gemma 4; and local
 models through Ollama. The main lesson: **a second, independent reading is worth more than a bigger model.** Haiku
 alone found 7/8 on v3; Haiku plus a parallel Haiku error hunt finds 8/8 for about $0.01 more per paper; Sonnet as
@@ -192,8 +207,9 @@ full run. We added a fallback chain of models, then moved to Claude Haiku, which
   extraction and intermediate steps. At most 8 Python executions per paper.
 * Time and cost: see the table under *Results*. In short, **about 86–100 s and $0.045–0.055 per paper** at list
   prices, every call included (extraction, re-analysis, two error hunts, second referee, collection summary).
-* Alternatives: Google Gemini (`gemini-4-hydrogen`, about $0.60 per paper at list price); a local Ollama model for
-  offline testing only.
+* Alternatives: OpenAI (`--provider openai`, `gpt-6-luna`, key `OPENAI_API_KEY`: 8 / 8 planted errors, about
+  $0.03 per paper); Google Gemini (`--provider gemini`, `gemini-3.5-flash`: 8 / 8, about $0.30 per paper); a local
+  Ollama model for offline testing only.
 * No web search, and the model never touches the network; the sandbox has none. The only outside material is what
   the paper itself cites (rule 5(a)(ii), as the organisers clarified): code finds the accession numbers, repositories,
   archives and supplements a paper names, lists them in its dossier with the page where they are named, and, for a

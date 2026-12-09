@@ -24,6 +24,7 @@ GEMINI_PRICES = {
     "gemini-4-hydrogen": (1.50, 7.50, 0.075),
     "gemini-3.1-flash-lite": (0.30, 1.50, 0.015),
     "gemini-3.5-flash-lite": (0.30, 1.50, 0.015),
+    "gemini-3.5-flash": (0.75, 3.75, 0.0375),
     "default": (0.75, 3.75, 0.0375),
 }
 

@@ -4,8 +4,8 @@
     python run_review.py --collection path/to/collection --out outputs
 
 Provider/model: --provider anthropic (default, needs ANTHROPIC_API_KEY; model claude-haiku-5-5),
---provider openai (needs OPENAI_API_KEY; model gpt-5-mini), --provider gemini (needs GEMINI_API_KEY; model
-gemini-4-hydrogen) or --provider local (a model served by Ollama on this machine, no key; for offline testing -
+--provider openai (needs OPENAI_API_KEY; model gpt-6-luna), --provider gemini (needs GEMINI_API_KEY; model
+gemini-3.5-flash) or --provider local (a model served by Ollama on this machine, no key; for offline testing -
 much slower and weaker). With only one key set, that provider is used.
 """
 from __future__ import annotations
@@ -28,7 +28,7 @@ from reviewer.llm import Usage
 from reviewer.pipeline import refinalize_dossier, review_paper, write_fallback_dossier
 from reviewer.render import render_collection
 
-DEFAULT_MODELS = {"anthropic": "claude-haiku-5-5", "openai": "gpt-5-mini", "gemini": "gemini-4-hydrogen",
+DEFAULT_MODELS = {"anthropic": "claude-haiku-5-5", "openai": "gpt-6-luna", "gemini": "gemini-3.5-flash",
                   "local": "qwen3.5:4b"}
 LOCAL_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434")  # Ollama speaks the Messages API
 _print_lock = threading.Lock()
@@ -142,7 +142,7 @@ def build_parser() -> argparse.ArgumentParser:
                    help="default: anthropic if ANTHROPIC_API_KEY is set, else openai if OPENAI_API_KEY is set, else "
                         "gemini if GEMINI_API_KEY (or GOOGLE_API_KEY) is set. 'local': an Ollama model at $OLLAMA_URL (default http://localhost:11434), no key; "
                         "give it a context of at least 32k tokens (OLLAMA_CONTEXT_LENGTH=32768 on the server)")
-    m.add_argument("--model", default=os.environ.get("REVIEW_MODEL"), help="main model (default: claude-haiku-5-5; openai: gpt-5-mini; gemini: gemini-4-hydrogen)")
+    m.add_argument("--model", default=os.environ.get("REVIEW_MODEL"), help="main model (default: claude-haiku-5-5; openai: gpt-6-luna; gemini: gemini-3.5-flash)")
     m.add_argument("--preset", choices=sorted(PRESETS), help="'max': Haiku + Sonnet (wording hunt) + Opus (second "
                    "referee, collection summary); about 5x the cost of the default")
     m.add_argument("--hunt-model", default="same",

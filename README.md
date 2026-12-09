@@ -46,6 +46,9 @@ export ANTHROPIC_API_KEY=sk-ant-...        # Windows PowerShell:  $env:ANTHROPIC
 python run_review.py --collection path/to/AI_Robotix_Hackathon_Papers --out outputs/run1
 ```
 
+No Claude key? Set `OPENAI_API_KEY` (GPT-6 Luna) or `GEMINI_API_KEY` (Gemini 3.5 Flash) instead: with one key set,
+that provider is used. GPT-6 Luna found the same 8 of 8 planted errors (section 4).
+
 **3. Read the results.**
 
 * `outputs/run1/index.html`: an offline page. Click any citation to open the cited PDF page with the quote
@@ -59,7 +62,8 @@ python run_review.py --collection path/to/AI_Robotix_Hackathon_Papers --out outp
 
 **On Kaggle, Colab or Jupyter:** open [`notebooks/provenance_review.ipynb`](notebooks/provenance_review.ipynb). It
 installs the code, finds the papers (on Kaggle, the first input folder with PDFs), runs the free check and the
-review, and shows the summary and the dossiers. The key comes from the notebook's *Secrets* as `ANTHROPIC_API_KEY`.
+review, and shows the summary and the dossiers. The key comes from the notebook's *Secrets* as `ANTHROPIC_API_KEY`,
+`OPENAI_API_KEY` or `GEMINI_API_KEY`.
 
 ## Or use the demo page
 
@@ -115,7 +119,7 @@ reviewer/              the pipeline (a Python package)
   collection.py          cross-paper overlaps and the collection summary
   viewer.py              the offline index.html
   xlsx_cache.py          each Excel sheet parsed once per run
-tests/test_offline.py  35 tests that need no key, no data and no network: python tests/test_offline.py
+tests/test_offline.py  36 tests that need no key, no data and no network: python tests/test_offline.py
 notebooks/             the same run from a notebook (Kaggle, Colab, Jupyter)
 benchmarks/            planted-error sets v1–v3 (what is changed in which paper, and what a reviewer should say)
 tools/                 plant errors, score a run, summarise a run, run the full API validation
@@ -174,6 +178,9 @@ export ANTHROPIC_API_KEY=sk-ant-...        # Windows PowerShell:  $env:ANTHROPIC
 python run_review.py --collection ruta/a/AI_Robotix_Hackathon_Papers --out outputs/run1
 ```
 
+¿Sin clave de Claude? Define `OPENAI_API_KEY` (GPT-6 Luna) o `GEMINI_API_KEY` (Gemini 3.5 Flash): con una sola
+clave definida, se usa ese proveedor. GPT-6 Luna detectó los mismos 8 de 8 errores sembrados (sección 4).
+
 Añade `--lang es` para que los dossiers salgan en español.
 
 **3. Ver los resultados.**
@@ -190,7 +197,7 @@ Añade `--lang es` para que los dossiers salgan en español.
 **En Kaggle, Colab o Jupyter:** abre [`notebooks/provenance_review.ipynb`](notebooks/provenance_review.ipynb).
 Instala el código, encuentra los artículos (en Kaggle, la primera carpeta de entrada con PDF), hace la comprobación
 gratis y la revisión, y muestra el resumen y los dossiers. La clave se toma de los *Secrets* del notebook como
-`ANTHROPIC_API_KEY`.
+`ANTHROPIC_API_KEY`, `OPENAI_API_KEY` o `GEMINI_API_KEY`.
 
 ### O usar la página de demo
 
@@ -232,7 +239,7 @@ Las siete secciones requeridas, en este orden:
 | `run_review.py` | el comando principal (el que corren los jueces) |
 | `launcher.py`, `Iniciar_demo.bat` | la página de demo, opcional: el mismo proceso, lanzado desde el navegador |
 | `reviewer/` | el revisor, un archivo por tarea: lectura (`ingest.py`), chequeos numéricos (`checks.py`), recursos citados (`resources.py`), el flujo de cada artículo (`pipeline.py`), clientes de modelos (`llm.py`), entorno aislado (`sandbox.py`), verificación de citas (`locate.py`), dossiers (`render.py`), resumen de colección (`collection.py`) y la página de resultados (`viewer.py`) |
-| `tests/` | 35 tests sin clave, sin datos y sin red: `python tests/test_offline.py` |
+| `tests/` | 36 tests sin clave, sin datos y sin red: `python tests/test_offline.py` |
 | `notebooks/` | la misma ejecución desde un notebook (Kaggle, Colab, Jupyter) |
 | `benchmarks/` | los conjuntos de errores sembrados v1–v3 |
 | `tools/` | sembrar errores, puntuar una ejecución, resumirla y la validación completa con la API |
@@ -333,8 +340,8 @@ Useful options:
 
 | Option | Default | |
 |---|---|---|
-| `--provider anthropic\|gemini\|local` | `anthropic` if `ANTHROPIC_API_KEY` is set, else `gemini` | `local`: a model served by [Ollama](https://ollama.com) on this machine through its Messages-API endpoint (`$OLLAMA_URL`, default `http://localhost:11434`), no key, one paper at a time. For offline testing only: much slower and weaker than Claude (section 4). The model needs a context of at least 32k tokens (`OLLAMA_CONTEXT_LENGTH=32768`, or a Modelfile with `PARAMETER num_ctx 32768`) |
-| `--model` | `claude-haiku-5-5` / `gemini-4-hydrogen` / `qwen3.5:4b` | |
+| `--provider anthropic\|openai\|gemini\|local` | `anthropic` if `ANTHROPIC_API_KEY` is set, else `openai` if `OPENAI_API_KEY` is set, else `gemini` | `local`: a model served by [Ollama](https://ollama.com) on this machine through its Messages-API endpoint (`$OLLAMA_URL`, default `http://localhost:11434`), no key, one paper at a time. For offline testing only: much slower and weaker than Claude (section 4). The model needs a context of at least 32k tokens (`OLLAMA_CONTEXT_LENGTH=32768`, or a Modelfile with `PARAMETER num_ctx 32768`) |
+| `--model` | `claude-haiku-5-5` / `gpt-6-luna` / `gemini-3.5-flash` / `qwen3.5:4b` | |
 | `--hunt-model` | `same` | model of the independent error hunt; `off` disables it; `numbers=M1,wording=M2` sets a model per hunt call |
 | `--hunt-effort` / `--hunt-items` | `medium` / 8 | thinking level of the error hunt / max problems per hunt call |
 | `--preset max` | off | all three Claude models: Haiku for extraction, the reproduction agent and the numeric hunt; **Sonnet** for the wording hunt; **Opus** as second referee and collection editor (section 4) |
@@ -376,7 +383,7 @@ key), a local Ollama model (free, slow), or `--check` (free, no model). Each run
 `outputs/demo_<date-time>`; earlier runs are listed in the New review panel and open in place. The language of the
 page is the language of the dossiers it starts (`--lang es` or `en`).
 
-Offline tests (no key, no data, no network): `python tests/test_offline.py` (35 tests). See the repository
+Offline tests (no key, no data, no network): `python tests/test_offline.py` (36 tests). See the repository
 layout at the top for where each part of the code lives.
 
 To measure recall on planted errors: `python tools/plant_errors.py --src <collection> --dst <copy> --spec benchmarks/planted_v2.json`,
@@ -448,8 +455,23 @@ strict final answer; runs one after another on Dec 7, 2026):
 | Sonnet 5.5 | 8 / 8 | **94 s** | **42–81 s** | $2.88 | $0.46–1.38 | 4 |
 | Opus 5.5 | 8 / 8 | 185 s | 73–166 s | $6.51 | $1.01–3.18 | 10 |
 
-All three find every planted error, so the default stays Haiku: 13× cheaper than Sonnet and 30× cheaper than
-Opus. Sonnet is faster only because it writes about 4× fewer output tokens (11 k vs 43 k per paper, thinking
+**Other providers** (Dec 9; same code, every stage on that model). Judges can run the review with whichever key they
+have: `--provider openai` reads `OPENAI_API_KEY`, `--provider gemini` reads `GEMINI_API_KEY`; with only one key set,
+that provider is chosen without the flag.
+
+| Main model | v3 recall | v3 time / cost (4 papers) | Starter collection time / cost (5 papers) |
+|---|---|---|---|
+| Claude Haiku 5.5 (default) | 8 / 8 | 134 s / $0.22 | 120 s / $0.225 |
+| GPT-6 Luna (`--provider openai`) | **8 / 8** | 134 s / **$0.15** | 132 s / **$0.16** |
+| Gemini 3.5 Flash (`--provider gemini`) | **8 / 8** | 145 s / $1.20 | – |
+
+GPT-6 Luna matches Haiku on the planted errors at about 30 % lower cost. On the starter collection it raised fewer
+problems (2 of 27 claims contradicted, against 7 of 28 for Haiku), so Haiku stays the default. Costs are list prices
+as recorded by each run; the GPT-6 and Gemini prices come from third-party price tables and can be overridden with
+`--price-in`/`--price-out`.
+
+All three Claude models find every planted error, so the default stays Haiku: 13× cheaper than Sonnet and 30×
+cheaper than Opus. Sonnet is faster only because it writes about 4× fewer output tokens (11 k vs 43 k per paper, thinking
 included) and runs fewer reproduction steps. Two findings from the per-stage accounting in `run_report.json`:
 
 * On two of four papers Haiku wrote the whole review in the tool phase, where it should only reply DONE, then wrote
@@ -498,7 +520,8 @@ What we learned:
   of nine Haiku runs). Others are false alarms on sound papers: 60 alleles read as 60 patients, two analyses of
   different sample sets read as a conflict, a documented exclusion read as a missing sample. The judgment rules in
   `prompts.py` now name these cases, and a "failed" check must cite one of the reviewer's own re-computations.
-* `gemini-4-hydrogen` (about 20 free requests a day) and Gemma 4 (`503 high demand`) could not be benchmarked.
+* Gemma 4 (`503 high demand`) could not be benchmarked; `gemini-4-hydrogen` costs about $0.60 per paper, so
+  Gemini 3.5 Flash (8 / 8 on v3) is the Gemini default.
 * **Local models.** `qwen3:8b` via Ollama on an 8 GB RTX 4060 Ti took 652 s for claim extraction alone (31 % of
   the model ran on the CPU), roughly two hours per paper. Its output was usable (9 of 10 citations verified),
   but judges would need the same GPU, so local models are not a supported provider.
@@ -619,7 +642,7 @@ model-specific thought signatures from the conversation so the switch can happen
 | **Time, starter collection** | **120 s wall-clock** for 5 papers and the collection summary. Per paper 82–111 s (sum 496 s) |
 | **Cost, starter collection** | **$0.225 in total, $0.045 per paper** (range $0.027–0.073) at list prices ($0.10 / $0.50 per M input / output tokens, $0.01 cache read, $0.125 cache write). Every call is priced by the model that served it, in `run_report.json` and in each dossier footer |
 | Other dependencies | Python 3.11, PyMuPDF, pandas, NumPy, SciPy, statsmodels, scikit-learn, lifelines, openpyxl, xlrd, pyreadr, pyreadstat, pyarrow (exact versions in `requirements.txt`) |
-| Alternative provider | Google Gemini API via `google-genai` 3.7.0 (`--provider gemini`, model `gemini-4-hydrogen`, with a fallback chain across Gemini models when a daily quota runs out). An earlier full run on the free tier took 24.6 min (rate limits) and would cost about $3.02 per collection at hydrogen's list price. |
+| Alternative providers | OpenAI Chat Completions API over the standard library (`--provider openai`, model `gpt-6-luna`, key `OPENAI_API_KEY`). Google Gemini API via `google-genai` 3.7.0 (`--provider gemini`, model `gemini-3.5-flash`, with a fallback chain across Gemini models when a daily quota runs out). An earlier full run on the free tier took 24.6 min (rate limits) and would cost about $3.02 per collection at hydrogen's list price. |
 
 Robustness measures that the benchmarks showed were needed for a small model:
 
