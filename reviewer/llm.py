@@ -263,6 +263,15 @@ def _no_thinking(m: dict) -> dict:
     return {**m, "content": keep or [{"type": "text", "text": "(no text)"}]}
 
 
+FINAL_PART_NOTES = (
+    """PART 1 of 2. Write only evidence_check and recommendation now; a parallel request writes the findings
+(data_code_check, documented_problems, missing_information, questions_for_authors) from the same checks, so do not
+repeat them here. Base the recommendation on everything your checks found. The rules of the full answer:\n\n""",
+    """PART 2 of 2. Write only data_code_check, documented_problems, missing_information and questions_for_authors
+now; a parallel request writes the verdict on each claim and the recommendation, so do not write those here. The
+rules of the full answer:\n\n""",
+)
+
 FINAL_ANSWER_NOTE = """Your checks are finished. Now write the final review as ONE JSON object. It must contain:
 - evidence_check: one entry per claim id with verdict, confidence, rationale and cited evidence (paper text/tables/
   figures AND repro outputs where relevant); mark an evidence item "contradicts" only when it shows the claim as
@@ -491,8 +500,24 @@ class Claude:
     # ---------------------------------------------------------------- agent loop with run_python
     supports_late_context = True
 
+    supports_split_final = True
+
+    def _final_part(self, system: str, messages: list, schema: dict, note: str, stage: str, tools: list, effort):
+        final = messages + [{"role": "user", "content": note}]
+        try:  # keeping the earlier reasoning saves the model from re-deriving it
+            msg = self._request(system, final, schema, stage, tools=tools, tool_choice={"type": "none"}, effort=effort)
+        except LLMError as e:
+            if "thinking" not in str(e).lower():
+                raise
+            final = [_no_thinking(m) for m in messages] + [{"role": "user", "content": note}]
+            msg = self._request(system, final, schema, stage, tools=tools, tool_choice={"type": "none"}, effort=effort)
+        if msg.stop_reason == "max_tokens":
+            raise LLMError("final answer truncated (max_tokens)")
+        final.append({"role": "assistant", "content": msg.content})
+        return self._json_or_retry(system, final, msg, schema, stage, tools)
+
     def agent(self, system: str, user_blocks: list, schema: dict, sandbox, stage: str, max_steps: int = 14,
-              trace: list | None = None, late_context=None):
+              trace: list | None = None, late_context=None, final_parts: tuple | None = None):
         """Two phases.
         1. Tool loop: the model runs Python with run_python, with no output format, and replies DONE when finished.
         2. Final answer: one call with no tool choice and the strict JSON schema, so the API guarantees valid JSON.
@@ -562,6 +587,19 @@ class Claude:
         # format changed, they are dropped: allowed, as the last assistant turn is text only). Effort as
         # before the split: the step effort when the model stopped on its own, the full effort after the budget ran out.
         effort = self.effort if steps >= max_steps else self.step_effort
+        if final_parts:
+            # the answer is long and output tokens set the pace: its parts are written by parallel calls that read
+            # the same cached conversation, then joined. The returned conversation ends with the joined answer.
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=len(final_parts)) as ex:
+                futs = [ex.submit(self._final_part, system, messages, part, FINAL_PART_NOTES[i] + FINAL_ANSWER_NOTE,
+                                  stage, tools, effort) for i, part in enumerate(final_parts)]
+                joined: dict = {}
+                for f in futs:
+                    joined.update(f.result())
+            return conform(joined, schema), messages + [
+                {"role": "user", "content": FINAL_ANSWER_NOTE},
+                {"role": "assistant", "content": [{"type": "text", "text": json.dumps(joined, ensure_ascii=False)}]}]
         final = messages + [{"role": "user", "content": FINAL_ANSWER_NOTE}]
         try:  # keeping the earlier reasoning saves the model from re-deriving it
             msg = self._request(system, final, schema, stage, tools=tools, tool_choice={"type": "none"}, effort=effort)

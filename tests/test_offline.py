@@ -630,6 +630,54 @@ def test_figures_and_tables_after_the_references_are_their_own_sections():
     assert by_text["Number of samples analyzed 22"] == "Table 1", by_text
 
 
+def test_the_final_review_is_written_in_two_parallel_parts_and_joined():
+    """The long final answer sets the pace of a paper: its two parts are requested at the same time on the same
+    conversation and joined into one review with every section."""
+    import threading
+    import types
+
+    from reviewer import schemas
+    from reviewer.llm import Claude
+
+    cite = [{"source": "paper.pdf", "page": 1, "locator": "Abstract", "quote": "q"}]
+    answers = {
+        "evidence_check": {"evidence_check": [{"claim_id": "C1", "verdict": "Supported", "confidence": "High",
+                                               "rationale": "r", "evidence": []}],
+                           "recommendation": {"decision": "Minor revision", "confidence": "Medium", "rationale": "r"}},
+        "documented_problems": {"data_code_check": {"verified": [], "failed": [], "not_run": []},
+                                "documented_problems": [{"problem": "p", "category": "results", "severity": "major",
+                                                         "claim_ids": [], "citations": cite}],
+                                "missing_information": [], "questions_for_authors": []},
+    }
+    running, peak, lock = [0], [0], threading.Lock()
+    barrier = threading.Barrier(2, timeout=5)
+
+    def fake_request(system, messages, schema, stage, tools=None, tool_choice=None, effort=None, started=None):
+        def msg(text):
+            return types.SimpleNamespace(content=[types.SimpleNamespace(type="text", text=text)], stop_reason="end_turn")
+        if schema is None:
+            return msg("DONE")
+        with lock:
+            running[0] += 1
+            peak[0] = max(peak[0], running[0])
+        barrier.wait()  # both parts are in flight at once
+        with lock:
+            running[0] -= 1
+        key = next(k for k in answers if k in schema["properties"])
+        return msg(json.dumps(answers[key]))
+
+    llm = Claude.__new__(Claude)
+    llm.effort, llm.step_effort, llm.log = "medium", "low", lambda *a: None
+    llm._request = fake_request
+    sandbox = types.SimpleNamespace(paper_id="p")
+    review, convo = llm.agent("sys", [{"type": "text", "text": "bundle"}], schemas.REVIEW, sandbox, "review",
+                              final_parts=schemas.REVIEW_PARTS)
+    assert peak[0] == 2
+    assert set(review) == set(schemas.REVIEW["properties"])
+    assert review["evidence_check"][0]["claim_id"] == "C1" and review["documented_problems"][0]["problem"] == "p"
+    assert json.loads(convo[-1]["content"][0]["text"])["recommendation"]["decision"] == "Minor revision"
+
+
 def test_a_quote_with_a_changed_number_is_not_a_citation():
     """Spacing and punctuation may differ between quote and source; a decimal point or a number may not."""
     text = ("The event rate fell by 15% in the treated group over twelve months of follow-up (P = 0.04).\n"

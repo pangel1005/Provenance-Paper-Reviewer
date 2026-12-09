@@ -15,9 +15,9 @@ statement with a citation that code has verified** against the actual file.
 | **Traceability** (25) | The model must quote; code finds every quote in the cited file and rewrites its location (paper ID, file, page, section, table cell or script line). A quote it cannot find is removed, never shown, and a verdict left without evidence becomes *Cannot be assessed*. | 358 citations verified on the starter collection, 4 removed automatically; every one opens on its highlighted PDF page in the viewer |
 | **Review quality** (30) | Re-runs the analyses in a Python sandbox, then two independent error hunts and a second referee. All seven dossier sections, with documented problems kept apart from missing information. | 8 of 8 hard planted errors found with the final code (7/8 in an earlier run); 28 claims: 15 Verified, 7 Contradicted, 6 Cannot be assessed |
 | **Judgment under uncertainty** (10) | *Cannot be assessed* when the material is missing; confidence capped when a third of the claims cannot be assessed; a recommendation cannot contradict the review's own findings, nor go beyond what strong evidence allows; doubts become questions for the authors. | Every adjustment is written into the dossier |
-| **Reproducibility** (10) | One install, one command; a free check without a key; every re-analysis saved as a script with its output; pinned dependencies; Docker. | 33 offline tests; tested from a clean clone on Windows |
-| **Speed** (10) | Everything that can start at once does; papers in parallel. | 2 minutes for the 5 papers (about 100 s each) |
-| **Cost** (10) | The cheapest Claude model for every stage. Code, not a bigger model, guarantees the citations. | **$0.22 for the 5 papers, about $0.045 per paper**; Sonnet and Opus found the same planted errors at 13× and 30× the cost |
+| **Reproducibility** (10) | One install, one command; a free check without a key; every re-analysis saved as a script with its output; pinned dependencies; Docker. | 34 offline tests; tested from a clean clone on Windows |
+| **Speed** (10) | Everything that can start at once does: claim extraction, the error hunts and the re-analysis start together, papers run in parallel, and the long final answer is written in two parts at the same time. | **86 s per paper** on average with the final code (62–110 s); the 5 papers in about 2 minutes |
+| **Cost** (10) | The cheapest Claude model for every stage. Code, not a bigger model, guarantees the citations. | **$0.22–0.28 for the 5 papers, about $0.05 per paper**; Sonnet and Opus found the same planted errors at 13× and 30× the cost |
 | **Write-up** (5) | This document, in English and Spanish, with a documented failure and the full run details. | `docs/WRITEUP.md`, `docs/WRITEUP_es.md` |
 
 ## Core idea: never trust the model about *where* something is
@@ -134,7 +134,9 @@ paper.** 358 citations verified in the dossiers; 4 that did not verify were remo
 15 Verified, 7 Contradicted and 6 Cannot be assessed. Earlier runs took 120–180 s and $0.12–0.23; the best kept 343
 citations and rejected none. A re-validation with the final code found all 8 planted errors of v3 (135 s and $0.22 for the
 starter papers, 324 citations kept, none rejected); the validation run before it found 7/8 (H8 missed): single runs
-vary a little. Highlights across our runs, all with verified verbatim
+vary a little. Writing the final answer in two parallel parts brought the average time per paper from 104 s to
+86 s for about $0.006 more per paper (the planted-error test above ran just before this change; the hunts
+that find most planted errors are unchanged). Highlights across our runs, all with verified verbatim
 locations:
 
 * **Strittmatter 1993:** the reported Z = 2.44 (P = 0.014) cannot be reproduced. The paper's own means and standard

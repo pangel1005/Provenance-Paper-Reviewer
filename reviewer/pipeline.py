@@ -581,6 +581,8 @@ def _review_with_agent(llm, p: _Paper, cfg: dict, folder: Path, repro: Path, tra
 
     sb = Sandbox(folder, repro, b.paper_id, timeout=cfg.get("step_timeout", 180))
     kwargs = {"late_context": claims_message} if late else {}
+    if getattr(llm, "supports_split_final", False) and cfg.get("split_final", True):
+        kwargs["final_parts"] = schemas.REVIEW_PARTS
     review, convo = llm.agent(prompts.SYSTEM, [p.bundle_block, {"type": "text", "text": task}], schemas.REVIEW, sb,
                               "review", max_steps=cfg.get("max_steps", 8), trace=trace, **kwargs)
     review, _ = _verify_with_repair(llm, review, convo, p.resolver, schemas.REVIEW, "review", prompts.SYSTEM, audit,

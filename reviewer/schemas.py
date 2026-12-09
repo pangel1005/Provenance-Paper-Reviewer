@@ -87,6 +87,14 @@ REVIEW = _obj({
     }),
 })
 
+# The final review is written in two parts at the same time (two calls on the same cached conversation):
+# the verdict on each claim with the recommendation, and the findings. Together they are REVIEW.
+REVIEW_PARTS = (
+    _obj({k: REVIEW["properties"][k] for k in ("evidence_check", "recommendation")}),
+    _obj({k: REVIEW["properties"][k] for k in ("data_code_check", "documented_problems", "missing_information",
+                                               "questions_for_authors")}),
+)
+
 COLLECTION_CITATION = _obj({"paper_id": S, "source": S, "page": I, "locator": S, "quote": S})
 COLL_CITES = {"type": "array", "items": COLLECTION_CITATION}
 
