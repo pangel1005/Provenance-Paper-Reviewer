@@ -1,5 +1,7 @@
 # Provenance — a traceable paper reviewer
 
+**English** · [**Español**](#versión-en-español)
+
 *AI Robotix Hackathon entry.* Provenance reads each paper in a collection together with its supplements, data and
 code. It **re-runs the analyses it can** in an isolated Python sandbox and labels every main claim **Verified**,
 **Contradicted** or **Cannot be assessed**. It writes one review dossier per paper plus a collection summary.
@@ -13,6 +15,10 @@ section, or data sheet + cell, or reproduction script + line. A quote that canno
 | Citations | **358 verified** verbatim in the dossiers; 4 that did not verify were removed automatically |
 | Planted-error test (8 hard errors) | **7/8** found in the final validation run, 8/8 in earlier runs of the same settings ([section 4](#4-results)) |
 | Time and cost | **2 minutes and $0.22 for all 5 papers** (≈ $0.045 per paper), Claude Haiku 5.5 |
+
+**Why 7 of 28 and not 28 of 28?** *Contradicted* means the paper's own materials hold evidence against that claim. In
+published, peer-reviewed papers most claims hold. A reviewer that contradicted every claim would be wrong, not
+strict. Accuracy is measured by the planted-error test.
 
 ---
 
@@ -116,6 +122,132 @@ SPSS, Parquet/Feather, R data, Word, JSON/text and code files, and ZIP archives.
 (up to 8; `--workers` changes this). The model has no web search or retrieval tool.
 
 ---
+
+## Versión en español
+
+*Proyecto para el AI Robotix Hackathon.* Provenance lee cada artículo de una colección junto con sus suplementos,
+datos y código. **Vuelve a correr los análisis que puede** en un entorno de Python aislado y califica cada afirmación
+principal como **Verificada**, **Contradicha** o **No evaluable**. Escribe un dossier de revisión por artículo y un
+resumen de la colección.
+
+**Cada hallazgo apunta a una cita literal que el código encontró en el archivo citado**: ID del artículo + archivo +
+página del PDF + sección, o hoja de datos + celda, o script de reproducción + línea. Una cita que no se encuentra se
+elimina; nunca se muestra.
+
+| Resultados en la colección inicial (ejecución final) | |
+|---|---|
+| Artículos / afirmaciones principales | 5 artículos, 28 afirmaciones: **15 Verificadas · 7 Contradichas · 6 No evaluables** |
+| Citas | **358 verificadas** palabra por palabra en los dossiers; las 4 que no se verificaron se eliminaron solas |
+| Prueba de errores sembrados (8 errores difíciles) | **7/8** en la validación final; 8/8 en ejecuciones anteriores con la misma configuración ([sección 4](#4-results)) |
+| Tiempo y costo | **2 minutos y $0.22 por los 5 artículos** (≈ $0.045 por artículo), Claude Haiku 5.5 |
+
+**¿Por qué 7 de 28 y no 28 de 28?** «Contradicha» significa que los propios materiales del artículo tienen pruebas en
+contra de esa afirmación. En artículos publicados y revisados, la mayoría de las afirmaciones se sostienen. Un
+revisor que contradice todo no es estricto: se equivoca. La medida de acierto es la prueba de errores sembrados.
+
+### Inicio rápido (unos 3 minutos)
+
+Python 3.10 o más reciente.
+
+```bash
+git clone https://github.com/pangel1005/provenance-paper-reviewer.git
+cd provenance-paper-reviewer
+pip install -r requirements.txt
+```
+
+**1. Comprobar los artículos sin clave (gratis, unos 20 s).** Lee cada PDF y archivo de datos y corre los chequeos
+numéricos, sin llamar a ningún modelo:
+
+```bash
+python run_review.py --collection ruta/a/AI_Robotix_Hackathon_Papers --check
+```
+
+**2. Hacer la revisión.** La clave se lee solo del entorno; nunca se escribe en disco ni en los registros.
+
+```bash
+export ANTHROPIC_API_KEY=sk-ant-...        # Windows PowerShell:  $env:ANTHROPIC_API_KEY="sk-ant-..."
+python run_review.py --collection ruta/a/AI_Robotix_Hackathon_Papers --out outputs/run1
+```
+
+Añade `--lang es` para que los dossiers salgan en español.
+
+**3. Ver los resultados.**
+
+* `outputs/run1/index.html`: una página que funciona sin internet. Un clic en cualquier cita abre la página del PDF
+  con la frase resaltada, o la celda de la tabla, o la línea del script. Cada artículo tiene además la vista
+  **PDF anotado**, con las notas de la revisión en el margen junto a los pasajes que citan.
+* `outputs/run1/<paper_id>/dossier.md`: el dossier de revisión, uno por artículo.
+* `outputs/run1/collection_summary.md`: el resumen de la colección.
+* `outputs/run1/run_report.json`: tiempo, tokens y costo por artículo.
+
+`--collection` acepta también la carpeta de un solo artículo, o una carpeta con un PDF suelto.
+
+### O usar la página de demo
+
+```bash
+python launcher.py            # Windows: doble clic en Iniciar_demo.bat
+```
+
+Abre `http://127.0.0.1:8770`, una página que solo ve este equipo. Muestra una introducción y luego la última
+revisión. Para revisar artículos nuevos:
+
+1. Pulsa **Subir artículos** y arrastra el PDF de un artículo, la carpeta de un artículo o una carpeta de artículos.
+   También puedes hacer clic para elegir una carpeta, o elegir uno o varios PDF.
+2. Elige el motor: **Claude Haiku 5.5** (pega la clave; solo queda en memoria mientras la página está abierta) o
+   **Solo comprobación** (gratis, sin modelo).
+3. Pulsa **Ejecutar revisión**. Cada artículo aparece en cuanto termina su revisión.
+
+La página cambia entre español e inglés (**ES / EN**). El idioma de la página es el de los dossiers que genera.
+`python launcher.py --key-file <archivo>` lee la clave de un archivo al empezar la revisión, así nunca se escribe ni
+se muestra.
+
+### Qué contiene un dossier
+
+Las siete secciones requeridas, en este orden:
+
+1. **Resumen** del artículo: diseño, muestra y fuentes de datos.
+2. **Afirmaciones principales**, con lo que informa cada una.
+3. **Comprobación de las pruebas**: cada afirmación con su etiqueta (**Verificada**, **Contradicha** o
+   **No evaluable**), su confianza, el motivo y las pruebas citadas.
+4. **Comprobación de datos y código**: qué se recalculó y coincidió, qué falló y qué no se pudo correr. Los scripts
+   se guardan en `repro/`, y el dossier lista los recursos que cita el propio artículo.
+5. **Huecos del informe**: problemas documentados, separados de la información que falta.
+6. **Preguntas para los autores.**
+7. **Recomendación**, con su confianza.
+
+### Estructura del repositorio
+
+| Carpeta o archivo | Qué es |
+|---|---|
+| `run_review.py` | el comando principal (el que corren los jueces) |
+| `launcher.py`, `Iniciar_demo.bat` | la página de demo, opcional: el mismo proceso, lanzado desde el navegador |
+| `reviewer/` | el revisor, un archivo por tarea: lectura (`ingest.py`), chequeos numéricos (`checks.py`), recursos citados (`resources.py`), el flujo de cada artículo (`pipeline.py`), clientes de modelos (`llm.py`), entorno aislado (`sandbox.py`), verificación de citas (`locate.py`), dossiers (`render.py`), resumen de colección (`collection.py`) y la página de resultados (`viewer.py`) |
+| `tests/` | 30 tests sin clave, sin datos y sin red: `python tests/test_offline.py` |
+| `benchmarks/` | los conjuntos de errores sembrados v1–v3 |
+| `tools/` | sembrar errores, puntuar una ejecución, resumirla y la validación completa con la API |
+| `docs/` | el writeup en inglés y en español (`docs/WRITEUP_es.md` es la documentación técnica completa en español) |
+| `Dockerfile`, `requirements.txt`, `LICENSE` | contenedor opcional, dependencias con versión fija, licencia MIT |
+
+### Reglas de la competición
+
+* **Las pruebas salen solo de la carpeta de cada artículo, más lo que el propio artículo cita** (reglas 5(a) y
+  5(a)(ii)). El modelo no tiene búsqueda web, ni recuperación externa, ni red. El código encuentra los datos, el
+  código y los materiales que nombra cada artículo, los lista en su dossier con la página verificada donde aparecen
+  y, si la carpeta solo trae el PDF, descarga los públicos del archivo que cita el artículo (`--fetch-cited`;
+  `off` lo desactiva). Nada busca evaluaciones de otras personas (regla 5(b)).
+* **Modelos y proveedores declarados:** Anthropic `claude-haiku-5-5` (por defecto); Google Gemini como alternativa.
+* **Sin claves en archivos:** se leen del entorno y nunca se escriben en los resultados.
+* **Los datos de la competición no están en este repositorio** (`.gitignore` los excluye).
+* **Sin edición a mano** de los resultados: los dossiers los escribe solo `run_review.py`.
+* **Licencia MIT**, aprobada por la OSI y compatible con uso comercial.
+
+La tabla completa de requisitos está en la [sección 7](#7-competition-rules-compliance).
+
+---
+
+## Technical details (English)
+
+*The full technical documentation in Spanish is in [`docs/WRITEUP_es.md`](docs/WRITEUP_es.md).*
 
 ## 1. Why this design
 
