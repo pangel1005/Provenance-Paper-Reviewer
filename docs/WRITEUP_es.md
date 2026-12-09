@@ -1,6 +1,6 @@
 # Provenance — revisor trazable de artículos (informe)
 
-> Borrador para la pestaña *Writeups* de Kaggle. Enlaces: repositorio de GitHub (*Project links*) y video.
+> Código: https://github.com/pangel1005/Provenance-Paper-Reviewer (MIT). Se corre con un comando; ver el README.
 
 ## El problema que atacamos
 

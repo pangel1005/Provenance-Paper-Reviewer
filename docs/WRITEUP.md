@@ -1,6 +1,6 @@
 # Provenance — a traceable paper reviewer (write-up)
 
-> Draft for the Kaggle *Writeups* tab. Links: GitHub repository (*Project links*) and video.
+> Code: https://github.com/pangel1005/Provenance-Paper-Reviewer (MIT). Run it with one command; see the README.
 
 ## The problem
 
