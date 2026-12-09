@@ -678,6 +678,17 @@ def test_the_final_review_is_written_in_two_parallel_parts_and_joined():
     assert json.loads(convo[-1]["content"][0]["text"])["recommendation"]["decision"] == "Minor revision"
 
 
+def test_the_notebook_is_valid_and_runs_the_same_command():
+    """notebooks/provenance_review.ipynb is valid JSON, every code cell compiles, and it runs run_review.py."""
+    nb = json.loads((Path(__file__).resolve().parents[1] / "notebooks" / "provenance_review.ipynb").read_text(encoding="utf-8"))
+    code = ["".join(c["source"]) for c in nb["cells"] if c["cell_type"] == "code"]
+    for i, c in enumerate(code):
+        compile(c, f"cell-{i}", "exec")
+    assert any('"run_review.py", "--collection"' in c and '"--check"' in c for c in code)
+    assert any('"--out"' in c for c in code)
+    assert not any("sk-ant" in c for c in code), "no key in the notebook"
+
+
 def test_a_quote_with_a_changed_number_is_not_a_citation():
     """Spacing and punctuation may differ between quote and source; a decimal point or a number may not."""
     text = ("The event rate fell by 15% in the treated group over twelve months of follow-up (P = 0.04).\n"

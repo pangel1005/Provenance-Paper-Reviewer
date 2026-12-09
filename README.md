@@ -57,6 +57,10 @@ python run_review.py --collection path/to/AI_Robotix_Hackathon_Papers --out outp
 
 `--collection` also accepts a single paper folder, or a folder holding just a PDF.
 
+**On Kaggle, Colab or Jupyter:** open [`notebooks/provenance_review.ipynb`](notebooks/provenance_review.ipynb). It
+installs the code, finds the papers (on Kaggle, the first input folder with PDFs), runs the free check and the
+review, and shows the summary and the dossiers. The key comes from the notebook's *Secrets* as `ANTHROPIC_API_KEY`.
+
 ## Or use the demo page
 
 ```bash
@@ -111,7 +115,8 @@ reviewer/              the pipeline (a Python package)
   collection.py          cross-paper overlaps and the collection summary
   viewer.py              the offline index.html
   xlsx_cache.py          each Excel sheet parsed once per run
-tests/test_offline.py  34 tests that need no key, no data and no network: python tests/test_offline.py
+tests/test_offline.py  35 tests that need no key, no data and no network: python tests/test_offline.py
+notebooks/             the same run from a notebook (Kaggle, Colab, Jupyter)
 benchmarks/            planted-error sets v1–v3 (what is changed in which paper, and what a reviewer should say)
 tools/                 plant errors, score a run, summarise a run, run the full API validation
 docs/                  write-up (English and Spanish)
@@ -182,6 +187,11 @@ Añade `--lang es` para que los dossiers salgan en español.
 
 `--collection` acepta también la carpeta de un solo artículo, o una carpeta con un PDF suelto.
 
+**En Kaggle, Colab o Jupyter:** abre [`notebooks/provenance_review.ipynb`](notebooks/provenance_review.ipynb).
+Instala el código, encuentra los artículos (en Kaggle, la primera carpeta de entrada con PDF), hace la comprobación
+gratis y la revisión, y muestra el resumen y los dossiers. La clave se toma de los *Secrets* del notebook como
+`ANTHROPIC_API_KEY`.
+
 ### O usar la página de demo
 
 ```bash
@@ -222,7 +232,8 @@ Las siete secciones requeridas, en este orden:
 | `run_review.py` | el comando principal (el que corren los jueces) |
 | `launcher.py`, `Iniciar_demo.bat` | la página de demo, opcional: el mismo proceso, lanzado desde el navegador |
 | `reviewer/` | el revisor, un archivo por tarea: lectura (`ingest.py`), chequeos numéricos (`checks.py`), recursos citados (`resources.py`), el flujo de cada artículo (`pipeline.py`), clientes de modelos (`llm.py`), entorno aislado (`sandbox.py`), verificación de citas (`locate.py`), dossiers (`render.py`), resumen de colección (`collection.py`) y la página de resultados (`viewer.py`) |
-| `tests/` | 34 tests sin clave, sin datos y sin red: `python tests/test_offline.py` |
+| `tests/` | 35 tests sin clave, sin datos y sin red: `python tests/test_offline.py` |
+| `notebooks/` | la misma ejecución desde un notebook (Kaggle, Colab, Jupyter) |
 | `benchmarks/` | los conjuntos de errores sembrados v1–v3 |
 | `tools/` | sembrar errores, puntuar una ejecución, resumirla y la validación completa con la API |
 | `docs/` | el writeup en inglés y en español (`docs/WRITEUP_es.md` es la documentación técnica completa en español) |
@@ -365,7 +376,7 @@ key), a local Ollama model (free, slow), or `--check` (free, no model). Each run
 `outputs/demo_<date-time>`; earlier runs are listed in the New review panel and open in place. The language of the
 page is the language of the dossiers it starts (`--lang es` or `en`).
 
-Offline tests (no key, no data, no network): `python tests/test_offline.py` (34 tests). See the repository
+Offline tests (no key, no data, no network): `python tests/test_offline.py` (35 tests). See the repository
 layout at the top for where each part of the code lives.
 
 To measure recall on planted errors: `python tools/plant_errors.py --src <collection> --dst <copy> --spec benchmarks/planted_v2.json`,

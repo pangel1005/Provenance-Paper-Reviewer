@@ -1,6 +1,6 @@
 # Provenance — revisor trazable de artículos (informe)
 
-> Código: https://github.com/pangel1005/Provenance-Paper-Reviewer (MIT). Se corre con un comando; ver el README.
+> Código: https://github.com/pangel1005/Provenance-Paper-Reviewer (MIT). Se corre con un comando o desde un notebook (Kaggle, Colab); ver el README.
 
 ## El problema que atacamos
 
@@ -15,7 +15,7 @@ suministrados y **demuestra cada afirmación con una cita verificada por código
 | **Trazabilidad** (25) | El modelo tiene que citar; el código encuentra cada cita en el archivo citado y reescribe su ubicación (ID del artículo, archivo, página, sección, celda de tabla o línea de script). Una cita que no encuentra se elimina, nunca se muestra, y un veredicto que se queda sin pruebas pasa a *No evaluable*. | 358 citas verificadas en la colección inicial, 4 eliminadas solas; cada una abre su página del PDF resaltada en el visor |
 | **Calidad de la revisión** (30) | Vuelve a correr los análisis en un entorno de Python aislado, con dos búsquedas de errores independientes y un segundo revisor. Las siete secciones del dossier, con los problemas documentados separados de la información que falta. | 8 de 8 errores sembrados difíciles encontrados con el código final (7/8 en una ejecución anterior); 28 afirmaciones: 15 Verificadas, 7 Contradichas, 6 No evaluables |
 | **Juicio ante la incertidumbre** (10) | *No evaluable* cuando falta material; confianza limitada cuando un tercio de las afirmaciones no se puede evaluar; la recomendación no puede contradecir los hallazgos de la propia revisión ni ir más allá de lo que permiten las pruebas fuertes; las dudas se convierten en preguntas para los autores. | Cada ajuste queda escrito en el dossier |
-| **Reproducibilidad** (10) | Una instalación y un comando; una comprobación gratis sin clave; cada reanálisis guardado como script con su salida; dependencias con versión fija; Docker. | 34 tests sin red; probado desde un clon limpio en Windows |
+| **Reproducibilidad** (10) | Una instalación y un comando, o un notebook para Kaggle y Colab; una comprobación gratis sin clave; cada reanálisis guardado como script con su salida; dependencias con versión fija; Docker. | 35 tests sin red; probado desde un clon limpio en Windows |
 | **Velocidad** (10) | Todo lo que puede empezar a la vez empieza a la vez: la extracción de afirmaciones, las búsquedas de errores y el reanálisis arrancan juntos, los artículos van en paralelo y la respuesta final, la más larga, se escribe en dos partes simultáneas. | **86 s por artículo** de media con el código final (62–110 s); los 5 artículos en unos 2 minutos |
 | **Coste** (10) | El modelo de Claude más barato en todas las etapas. Las citas las garantiza el código, no un modelo más grande. | **$0,22–0,28 por los 5 artículos, unos $0,05 por artículo**; Sonnet y Opus encontraron los mismos errores sembrados a 13 y 30 veces el costo |
 | **Writeup** (5) | Este documento, en inglés y en español, con un fallo documentado y todos los detalles de la ejecución. | `docs/WRITEUP.md`, `docs/WRITEUP_es.md` |
@@ -50,15 +50,19 @@ Resultado: una cita fabricada no puede llegar al dossier (la regla del concurso 
 4. **Dos lecturas independientes, en paralelo:**
    - **Agente de reproducción** (LLM + Python). Usa la herramienta `run_python` en un proceso aislado y sin red:
      carga los datos, recalcula y compara (`REPORTADO x | REPRODUCIDO y | COINCIDE`). Cada paso queda guardado
-     como `repro/step_NN.py` más su salida, y se vuelve evidencia citable.
-   - **Cazador de errores.** Una segunda llamada, con otro prompt, solo relee el paper contra una lista de tipos
-     de error: el mismo dato con valores distintos, totales, estimador/IC/P, un número que contradice su propia
+     como `repro/step_NN.py` más su salida, y se vuelve evidencia citable. Al terminar responde DONE y la revisión
+     se escribe en dos partes a la vez (el veredicto de cada afirmación; los hallazgos), cada una con un esquema
+     JSON que impone la API, y se unen.
+   - **Cazadores de errores.** Dos llamadas cortas, con otro prompt (números; redacción), que solo releen el paper
+     contra una lista de tipos de error: el mismo dato con valores distintos, totales, estimador/IC/P, un número que contradice su propia
      frase o sus unidades, datos frente a texto, lenguaje causal o exagerado, y frases que se contradicen.
-     Corre **al mismo tiempo** que el agente, así que no añade tiempo de espera.
+     Corren **al mismo tiempo** que el agente, así que no añaden tiempo de espera.
 5. **Verificador de citas**, con una ronda de reparación que también pide citas para los hallazgos que llegaron
    sin ninguna.
 6. **Segundo árbitro.** Revisa cada problema solo con sus citas verificadas: lo confirma, baja su severidad o lo
-   descarta (no demostrado o duplicado). Es la principal defensa contra los falsos positivos.
+   descarta (no demostrado o duplicado). Es la principal defensa contra los falsos positivos. Después, el código
+   une dos hallazgos que citan el mismo pasaje y nombran el mismo número, y califica como menor una diferencia que
+   solo se explica por redondeo.
 7. **Calibración determinista.**
    - Un veredicto sin evidencia baja a *Cannot be assessed*.
    - La recomendación no puede contradecir los hallazgos: un problema mayor obliga al menos a *Minor revision*,
@@ -79,22 +83,13 @@ Resultado: una cita fabricada no puede llegar al dossier (la regla del concurso 
 
 ## Visor de resultados
 
-Cada corrida genera además `index.html`, un visor que funciona sin conexión. Al hacer clic en cualquier cita se
-abre la evidencia misma: la página del PDF con el pasaje resaltado, las filas de la tabla con la celda citada, o el
-script de reproducción con la línea marcada. Así un juez puede comprobar cada hallazgo en segundos. Dos gráficos 3D
-dan la vista general: un *mapa de afirmaciones* con un bloque por afirmación (altura: citas verificadas que la
-respaldan; color: Verificada, Contradicha o No evaluable) y, por paper, un *horizonte de evidencia* con un bloque
-por página, hoja de datos o paso de reproducción. Cada bloque abre su fuente. La página mantiene un mismo molde
-para todos los papers: al pasar al siguiente (← →) los indicadores, bloques y secciones se ajustan en su lugar, de
-modo que dos papers se pueden comparar sección por sección. La página es un tablero con el gráfico en el centro: los
-papers y un mapa de calor de problemas por categoría a un lado, las cifras y las afirmaciones contradichas al otro. Bajo
-el gráfico, una línea de tiempo dibuja una barra por paper de la corrida. Los textos largos van plegados: cada
-problema y afirmación ocupa una línea que se abre con un clic o desde el gráfico. El
-visor está en español o en inglés (selector arriba), y una corrida con `--lang es` escribe los dossiers mismos en
-español (las citas quedan textuales). Cada cita es una etiqueta pequeña que muestra la frase al pasar el ratón, y el
-detalle secundario se abre a demanda. Para una demostración en vivo, `launcher.py` sirve la misma página con un botón
-«Nueva revisión»: las etapas de cada paper avanzan bajo el gráfico mientras corre, y cada dossier se suma a las
-gráficas en cuanto se escribe.
+Cada corrida genera además `index.html`, un visor que funciona sin conexión. **Al hacer clic en cualquier cita se
+abre la evidencia misma**: la página del PDF con el pasaje resaltado, las filas de la tabla con la celda citada o el
+script de reproducción con la línea marcada, así que un juez comprueba cada hallazgo en segundos. La vista *PDF
+anotado* pone las notas de la revisión en el margen, junto a los pasajes que citan. Un gráfico da un bloque por
+afirmación (altura: citas verificadas que la respaldan; color: su etiqueta), y cada bloque abre su fuente. La página
+está en inglés o en español. Para una demostración en vivo, `launcher.py` sirve la misma página con un botón *Subir
+artículos*: se suelta un PDF o una carpeta y cada dossier aparece en cuanto se escribe.
 
 ## Decisiones de diseño
 
@@ -145,18 +140,23 @@ La lección principal fue que **una segunda lectura independiente vale más que 
 Los tres detectan todo, así que Haiku sigue por defecto: es 13 veces más barato que Sonnet y 30 veces más barato
 que Opus. Sonnet es más rápido solo porque escribe unas 4 veces menos tokens de salida.
 
-**Colección inicial (5 papers), ejecución final del código entregado: 120 s y $0,225 en total, unos $0,045 por
-paper.** 358 citas verificadas en los dossiers; las 4 que no se verificaron se eliminaron. Las 28 afirmaciones
-principales quedaron en 15 Verificadas, 7 Contradichas y 6 No evaluables. Ejecuciones anteriores tardaron 120–180 s
-y costaron $0,12–0,23; la mejor conservó 343 citas sin rechazar ninguna. Una nueva validación con el código final encontró los 8 errores
-sembrados de v3 (135 s y $0,22 para los artículos iniciales, 324 citas conservadas y ninguna rechazada); la
-validación anterior encontró 7/8 (falló H8): cada ejecución varía un poco. Escribir la respuesta final en dos partes paralelas bajó el tiempo medio por artículo de 104 s a 86 s,
-por unos $0,006 más por artículo (la prueba de errores sembrados se corrió justo antes de este cambio; las
-búsquedas de errores, que encuentran la mayoría, no cambiaron). Hallazgos destacados de nuestras ejecuciones, todos con ubicación textual verificada:
+**Cifras finales en la colección inicial y en el conjunto sembrado** (Claude Haiku 5.5, configuración por defecto):
+
+| Ejecución | Artículos | Tiempo | Costo | Citas | Resultado |
+|---|---|---|---|---|---|
+| Colección inicial, la ejecución que muestra el visor | 5 | 120 s en paralelo (82–111 s por artículo) | $0,225 ($0,045 por artículo) | 358 verificadas, 4 eliminadas | 15 Verificadas · 7 Contradichas · 6 No evaluables |
+| Colección inicial, código final (respuesta final en dos partes paralelas) | 5 | 126 s en paralelo, **86 s por artículo** de media (62–110 s) | $0,28 ($0,055 por artículo) | 342 verificadas, 8 eliminadas | 17 · 5 · 5 (27 afirmaciones) |
+| Conjunto sembrado v3, reglas finales de revisión | 4 | 119 s en paralelo | $0,18 | 1 eliminada | **8 / 8 errores sembrados detectados** |
+
+Cada ejecución varía un poco: la validación anterior a la última encontró 7/8 (falló H8), y los conteos de
+afirmaciones cambian en una o dos entre ejecuciones. Partir la respuesta final bajó el tiempo por artículo de 104 s
+a 86 s, por unos $0,006 más por artículo; la prueba de errores sembrados se corrió justo antes de ese cambio, y las
+búsquedas de errores, que encuentran la mayoría, no cambiaron. Hallazgos destacados de nuestras ejecuciones, todos
+con ubicación textual verificada:
 
 * **Strittmatter 1993:** el Z = 2,44 (P = 0,014) no es reproducible. Con las medias y errores estándar del propio
-  paper da Z ≈ 5,1, y con los conteos de la Tabla 1, Z ≈ 7,1. Se califica como crítico y el segundo árbitro lo
-  confirma.
+  paper da Z ≈ 5,1, y con los conteos de la Tabla 1, Z ≈ 7,1. Se califica como mayor o crítico según la
+  ejecución, y el segundo árbitro lo confirma.
 * **Cohen 2018 (CancerSEEK):** el texto dice que el 47 % de los 805 cánceres tenía dos mutaciones; contando la
   Tabla S2 suministrada sale un 27 %.
 * **Mathys 2019:** se señala la corrección de los autores (columnas invertidas) y que los recuentos de genes no se
@@ -198,9 +198,9 @@ no tiene ese problema.
 * Proveedor: Anthropic API, con `anthropic` 2.17.0. Variable de entorno: `ANTHROPIC_API_KEY`.
 * Modelo: **`claude-haiku-5-5`** en todas las etapas. Esfuerzo medio para la extracción y la revisión, bajo para
   los pasos intermedios. Como máximo 8 ejecuciones de Python por paper.
-* Colección inicial: **120 s** de reloj para los 5 papers en paralelo en la ejecución final (entre 82 y 111 s
-  por paper), con 40 llamadas.
-* Costo: **$0,225 por colección, $0,045 por paper** (entre $0,027 y $0,073) a precio de lista.
+* Tiempo y costo: ver la tabla de *Resultados*. En resumen, **unos 86–100 s y $0,045–0,055 por artículo** a precio
+  de lista, con todas las llamadas incluidas (extracción, reanálisis, dos búsquedas de errores, segundo árbitro y
+  resumen de la colección).
 * Alternativa: Google Gemini (`gemini-4-hydrogen`, unos $0,60 por paper a precio de lista).
 * Sin búsqueda web, y el modelo nunca usa la red; el sandbox no la tiene. Lo único de fuera es lo que cita el propio
   artículo (regla 5(a)(ii), según aclaró la organización): el código encuentra los números de acceso, repositorios,

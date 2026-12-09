@@ -1,6 +1,6 @@
 # Provenance — a traceable paper reviewer (write-up)
 
-> Code: https://github.com/pangel1005/Provenance-Paper-Reviewer (MIT). Run it with one command; see the README.
+> Code: https://github.com/pangel1005/Provenance-Paper-Reviewer (MIT). Run it with one command or from a notebook (Kaggle, Colab); see the README.
 
 ## The problem
 
@@ -15,7 +15,7 @@ statement with a citation that code has verified** against the actual file.
 | **Traceability** (25) | The model must quote; code finds every quote in the cited file and rewrites its location (paper ID, file, page, section, table cell or script line). A quote it cannot find is removed, never shown, and a verdict left without evidence becomes *Cannot be assessed*. | 358 citations verified on the starter collection, 4 removed automatically; every one opens on its highlighted PDF page in the viewer |
 | **Review quality** (30) | Re-runs the analyses in a Python sandbox, then two independent error hunts and a second referee. All seven dossier sections, with documented problems kept apart from missing information. | 8 of 8 hard planted errors found with the final code (7/8 in an earlier run); 28 claims: 15 Verified, 7 Contradicted, 6 Cannot be assessed |
 | **Judgment under uncertainty** (10) | *Cannot be assessed* when the material is missing; confidence capped when a third of the claims cannot be assessed; a recommendation cannot contradict the review's own findings, nor go beyond what strong evidence allows; doubts become questions for the authors. | Every adjustment is written into the dossier |
-| **Reproducibility** (10) | One install, one command; a free check without a key; every re-analysis saved as a script with its output; pinned dependencies; Docker. | 34 offline tests; tested from a clean clone on Windows |
+| **Reproducibility** (10) | One install, one command, or a notebook for Kaggle and Colab; a free check without a key; every re-analysis saved as a script with its output; pinned dependencies; Docker. | 35 offline tests; tested from a clean clone on Windows |
 | **Speed** (10) | Everything that can start at once does: claim extraction, the error hunts and the re-analysis start together, papers run in parallel, and the long final answer is written in two parts at the same time. | **86 s per paper** on average with the final code (62–110 s); the 5 papers in about 2 minutes |
 | **Cost** (10) | The cheapest Claude model for every stage. Code, not a bigger model, guarantees the citations. | **$0.22–0.28 for the 5 papers, about $0.05 per paper**; Sonnet and Opus found the same planted errors at 13× and 30× the cost |
 | **Write-up** (5) | This document, in English and Spanish, with a documented failure and the full run details. | `docs/WRITEUP.md`, `docs/WRITEUP_es.md` |
@@ -47,14 +47,17 @@ A fabricated citation therefore cannot reach a dossier (the competition scores i
    - **Reproduction agent** (LLM + Python). Its only tool, `run_python`, runs in an isolated process with no
      network: it loads the data, recomputes, and compares (`REPORTED x | REPRODUCED y | MATCH`). Every step is saved
      as `repro/step_NN.py` plus its output and becomes citable evidence. When its checks are done it replies DONE;
-     the review is then requested in one call whose JSON schema is enforced by the API.
+     the review is then written in two parts at the same time (the verdict on each claim; the findings), each
+     under a JSON schema the API enforces, and joined.
    - **Error hunt.** Two short calls with a different prompt (numbers; wording) that only proof-read the paper
      against a checklist: the same quantity with different values, totals, estimate/CI/P, a number contradicting
      its own sentence or units, data vs text, causal or overstated language, sentences that contradict each other.
      They run **at the same time** as the agent, so they add no waiting time.
 5. **Citation verifier**, with one repair round that also asks for citations for findings that arrived without any.
 6. **Second referee.** Re-reads each problem using only its verified citations: confirms it, lowers its severity,
-   or drops it (not shown / duplicate). This is the main defence against false positives.
+   or drops it (not shown / duplicate). This is the main defence against false positives. Then code merges two
+   findings that quote the same passage and name the same number, and grades a difference explained by rounding
+   alone as minor.
 7. **Deterministic calibration.**
    - A verdict without evidence becomes *Cannot be assessed*.
    - The recommendation cannot contradict the findings: a major problem forces at least *Minor revision*, a
@@ -72,20 +75,13 @@ A fabricated citation therefore cannot reach a dossier (the competition scores i
 
 ## Results viewer
 
-Every run also writes `index.html`, an offline viewer. Clicking any citation opens the evidence itself: the PDF
+Every run also writes `index.html`, an offline viewer. **Clicking any citation opens the evidence itself**: the PDF
 page with the passage highlighted, the table rows with the cited cell, or the reproduction script with the line
-marked. A judge can check any finding in seconds. Two 3D charts give the overview: a *claim landscape* with one block
-per claim (height: verified quotes behind it; colour: Verified, Contradicted or Cannot be assessed), and per paper an
-*evidence skyline* with one block per page, data sheet or reproduction step. Every block opens its source. The page
-keeps one layout for every paper: moving to the next one (← →) re-sets the readouts, blocks and sections in place, so
-two papers can be compared section by section. The page is laid out as a dashboard with the chart in the middle: the
-papers and a heatmap of problems by category on one side, the figures and the contradicted claims on the other. Under
-the chart, a timeline draws one bar per paper of the run. Long texts are folded: each problem and claim is one line
-that opens on click or from the chart. The
-labels switch between Spanish and English, and a run with `--lang es` writes the dossiers themselves in Spanish
-(quotes stay verbatim). Citations are compact chips that show their quote on hover, and secondary detail opens on
-demand. For a live demonstration, `launcher.py` serves the same page with a New review button: each paper's stages
-advance under the chart as the run goes on, and each dossier joins the charts the moment it is written.
+marked, so a judge can check any finding in seconds. An *Annotated PDF* view puts the review's notes in the margin
+beside the passages they cite. A chart gives one block per claim (height: verified quotes behind it; colour: its
+label), and every block opens its source. The page reads in English or Spanish. For a live demonstration,
+`launcher.py` serves the same page with an *Upload papers* button: drop a PDF or a folder, and each dossier appears
+as soon as it is written.
 
 ## Design decisions
 
@@ -129,18 +125,21 @@ models through Ollama. The main lesson: **a second, independent reading is worth
 alone found 7/8 on v3; Haiku plus a parallel Haiku error hunt finds 8/8 for about $0.01 more per paper; Sonnet as
 hunter and verifier cost 6× more and found 7/8, because its stricter verifier discarded a real error.
 
-**Starter collection (5 papers), final run of the submitted code: 120 s and $0.225 in total, about $0.045 per
-paper.** 358 citations verified in the dossiers; 4 that did not verify were removed. The 28 main claims came out
-15 Verified, 7 Contradicted and 6 Cannot be assessed. Earlier runs took 120–180 s and $0.12–0.23; the best kept 343
-citations and rejected none. A re-validation with the final code found all 8 planted errors of v3 (135 s and $0.22 for the
-starter papers, 324 citations kept, none rejected); the validation run before it found 7/8 (H8 missed): single runs
-vary a little. Writing the final answer in two parallel parts brought the average time per paper from 104 s to
-86 s for about $0.006 more per paper (the planted-error test above ran just before this change; the hunts
-that find most planted errors are unchanged). Highlights across our runs, all with verified verbatim
-locations:
+**Final numbers on the starter collection and the planted set** (Claude Haiku 5.5, default settings):
+
+| Run | Papers | Time | Cost | Citations | Result |
+|---|---|---|---|---|---|
+| Starter collection, the run shown in the viewer | 5 | 120 s in parallel (82–111 s per paper) | $0.225 ($0.045 per paper) | 358 verified, 4 removed | 15 Verified · 7 Contradicted · 6 Cannot be assessed |
+| Starter collection, final code (final answer in two parallel parts) | 5 | 126 s in parallel, **86 s per paper** on average (62–110 s) | $0.28 ($0.055 per paper) | 342 verified, 8 removed | 17 · 5 · 5 (27 claims) |
+| Planted set v3, final review rules | 4 | 119 s in parallel | $0.18 | 1 removed | **8 / 8 planted errors detected** |
+
+Single runs vary a little: the validation run before the last one found 7/8 (H8 missed), and the claim counts move
+by one or two between runs. Splitting the final answer cut the time per paper from 104 s to 86 s for about $0.006
+more per paper; the planted-error run above came just before that change, and the error hunts that find most
+planted errors did not change. Highlights across our runs, all with verified verbatim locations:
 
 * **Strittmatter 1993:** the reported Z = 2.44 (P = 0.014) cannot be reproduced. The paper's own means and standard
-  errors give Z ≈ 5.1, and the Table 1 counts give Z ≈ 7.1. Graded critical and confirmed by the second referee.
+  errors give Z ≈ 5.1, and the Table 1 counts give Z ≈ 7.1. Graded major or critical depending on the run, and confirmed by the second referee.
 * **Cohen 2018 (CancerSEEK):** the text says 47% of the 805 cancers had two mutations; counting the supplied
   Table S2 gives about 27% (found in one of nine Haiku runs, so not reliably).
 * **Mathys 2019:** the authors' correction (swapped columns) is flagged, and the gene counts do not reproduce
@@ -191,9 +190,8 @@ full run. We added a fallback chain of models, then moved to Claude Haiku, which
 * Provider: Anthropic API via `anthropic` 2.17.0. Environment variable: `ANTHROPIC_API_KEY`.
 * Model: **`claude-haiku-5-5`** for every stage. Medium effort for the final review and the error hunt, low for
   extraction and intermediate steps. At most 8 Python executions per paper.
-* Starter collection: **120 s** wall-clock for the 5 papers in parallel in the final run (82–111 s per paper),
-  40 calls.
-* Cost: **$0.225 per collection, $0.045 per paper** at list prices (range $0.027–0.073); earlier runs $0.12–0.20.
+* Time and cost: see the table under *Results*. In short, **about 86–100 s and $0.045–0.055 per paper** at list
+  prices, every call included (extraction, re-analysis, two error hunts, second referee, collection summary).
 * Alternatives: Google Gemini (`gemini-4-hydrogen`, about $0.60 per paper at list price); a local Ollama model for
   offline testing only.
 * No web search, and the model never touches the network; the sandbox has none. The only outside material is what
