@@ -1,0 +1,695 @@
+{
+ "starter_collection": [
+  {
+   "run": "Claude Haiku 5.5 · ejecución mostrada en el visor / showcase run",
+   "papers": 5,
+   "seconds": 119.7,
+   "cost_usd": 0.2246,
+   "models_used": {
+    "claude-haiku-5-5": 40
+   },
+   "labels": {
+    "Verified": 15,
+    "Contradicted": 7,
+    "Cannot be assessed": 6
+   },
+   "recommendations": {
+    "Minor revision": 2,
+    "Major revision": 3
+   },
+   "citations_verified": 358,
+   "citations_removed": 4
+  },
+  {
+   "run": "Claude Haiku 5.5 · código final / final code",
+   "papers": 5,
+   "seconds": 134.9,
+   "cost_usd": 0.222,
+   "models_used": {
+    "claude-haiku-5-5": 41
+   },
+   "labels": {
+    "Verified": 19,
+    "Contradicted": 8,
+    "Cannot be assessed": 1
+   },
+   "recommendations": {
+    "Minor revision": 2,
+    "Major revision": 3
+   },
+   "citations_verified": 324,
+   "citations_removed": 0
+  },
+  {
+   "run": "GPT-6 Luna",
+   "papers": 5,
+   "seconds": 131.6,
+   "cost_usd": 0.1586,
+   "models_used": {
+    "gpt-6-luna": 75
+   },
+   "labels": {
+    "Verified": 24,
+    "Cannot be assessed": 1,
+    "Contradicted": 2
+   },
+   "recommendations": {
+    "Minor revision": 3,
+    "Major revision": 2
+   },
+   "citations_verified": 306,
+   "citations_removed": 14
+  },
+  {
+   "run": "GPT-6 Luna · ejecución grabada / recorded run",
+   "papers": 5,
+   "seconds": 133.0,
+   "cost_usd": 0.1221,
+   "models_used": {
+    "gpt-6-luna": 61
+   },
+   "labels": {
+    "Verified": 24,
+    "Cannot be assessed": 1,
+    "Contradicted": 2
+   },
+   "recommendations": {
+    "Minor revision": 4,
+    "Major revision": 1
+   },
+   "citations_verified": 356,
+   "citations_removed": 13
+  }
+ ],
+ "planted_v3": [
+  {
+   "run": "Claude Haiku 5.5 · run A",
+   "seconds": 134.4,
+   "cost_usd": 0.2147,
+   "detected": 8,
+   "of": 8,
+   "graded_major": 8,
+   "missed": [],
+   "per_error": {
+    "H1": {
+     "paper": "01",
+     "type": "within-text inconsistency (Results vs Discussion and odds ratio 1.12)",
+     "detected": true
+    },
+    "H2": {
+     "paper": "01",
+     "type": "sample size inconsistency in the body",
+     "detected": true
+    },
+    "H3": {
+     "paper": "01",
+     "type": "causal overclaim from an observational cohort",
+     "detected": true
+    },
+    "H4": {
+     "paper": "02",
+     "type": "text vs supplied data (wrong category named)",
+     "detected": true
+    },
+    "H5": {
+     "paper": "04",
+     "type": "number contradicts its own sentence (direction) and Table 4",
+     "detected": true
+    },
+    "H6": {
+     "paper": "04",
+     "type": "unit error that reverses the conclusion",
+     "detected": true
+    },
+    "H7": {
+     "paper": "01",
+     "type": "decision error: significance claimed with P > 0.05",
+     "detected": true
+    },
+    "H8": {
+     "paper": "05",
+     "type": "internal logical contradiction",
+     "detected": true
+    }
+   }
+  },
+  {
+   "run": "Claude Haiku 5.5 · run B",
+   "seconds": 152.0,
+   "cost_usd": 0.1802,
+   "detected": 8,
+   "of": 8,
+   "graded_major": 8,
+   "missed": [],
+   "per_error": {
+    "H1": {
+     "paper": "01",
+     "type": "within-text inconsistency (Results vs Discussion and odds ratio 1.12)",
+     "detected": true
+    },
+    "H2": {
+     "paper": "01",
+     "type": "sample size inconsistency in the body",
+     "detected": true
+    },
+    "H3": {
+     "paper": "01",
+     "type": "causal overclaim from an observational cohort",
+     "detected": true
+    },
+    "H4": {
+     "paper": "02",
+     "type": "text vs supplied data (wrong category named)",
+     "detected": true
+    },
+    "H5": {
+     "paper": "04",
+     "type": "number contradicts its own sentence (direction) and Table 4",
+     "detected": true
+    },
+    "H6": {
+     "paper": "04",
+     "type": "unit error that reverses the conclusion",
+     "detected": true
+    },
+    "H7": {
+     "paper": "01",
+     "type": "decision error: significance claimed with P > 0.05",
+     "detected": true
+    },
+    "H8": {
+     "paper": "05",
+     "type": "internal logical contradiction",
+     "detected": true
+    }
+   }
+  },
+  {
+   "run": "Claude Haiku 5.5 · run C",
+   "seconds": 115.9,
+   "cost_usd": 0.1875,
+   "detected": 7,
+   "of": 8,
+   "graded_major": 7,
+   "missed": [
+    "H8"
+   ],
+   "per_error": {
+    "H1": {
+     "paper": "01",
+     "type": "within-text inconsistency (Results vs Discussion and odds ratio 1.12)",
+     "detected": true
+    },
+    "H2": {
+     "paper": "01",
+     "type": "sample size inconsistency in the body",
+     "detected": true
+    },
+    "H3": {
+     "paper": "01",
+     "type": "causal overclaim from an observational cohort",
+     "detected": true
+    },
+    "H4": {
+     "paper": "02",
+     "type": "text vs supplied data (wrong category named)",
+     "detected": true
+    },
+    "H5": {
+     "paper": "04",
+     "type": "number contradicts its own sentence (direction) and Table 4",
+     "detected": true
+    },
+    "H6": {
+     "paper": "04",
+     "type": "unit error that reverses the conclusion",
+     "detected": true
+    },
+    "H7": {
+     "paper": "01",
+     "type": "decision error: significance claimed with P > 0.05",
+     "detected": true
+    },
+    "H8": {
+     "paper": "05",
+     "type": "internal logical contradiction",
+     "detected": false
+    }
+   }
+  },
+  {
+   "run": "Claude Haiku 5.5 · run D (código final / final code)",
+   "seconds": 118.6,
+   "cost_usd": 0.1835,
+   "detected": 8,
+   "of": 8,
+   "graded_major": 7,
+   "missed": [],
+   "per_error": {
+    "H1": {
+     "paper": "01",
+     "type": "within-text inconsistency (Results vs Discussion and odds ratio 1.12)",
+     "detected": true
+    },
+    "H2": {
+     "paper": "01",
+     "type": "sample size inconsistency in the body",
+     "detected": true
+    },
+    "H3": {
+     "paper": "01",
+     "type": "causal overclaim from an observational cohort",
+     "detected": true
+    },
+    "H4": {
+     "paper": "02",
+     "type": "text vs supplied data (wrong category named)",
+     "detected": true
+    },
+    "H5": {
+     "paper": "04",
+     "type": "number contradicts its own sentence (direction) and Table 4",
+     "detected": true
+    },
+    "H6": {
+     "paper": "04",
+     "type": "unit error that reverses the conclusion",
+     "detected": true
+    },
+    "H7": {
+     "paper": "01",
+     "type": "decision error: significance claimed with P > 0.05",
+     "detected": true
+    },
+    "H8": {
+     "paper": "05",
+     "type": "internal logical contradiction",
+     "detected": true
+    }
+   }
+  },
+  {
+   "run": "Claude Sonnet 5.5",
+   "seconds": 93.8,
+   "cost_usd": 2.8759,
+   "detected": 8,
+   "of": 8,
+   "graded_major": 8,
+   "missed": [],
+   "per_error": {
+    "H1": {
+     "paper": "01",
+     "type": "within-text inconsistency (Results vs Discussion and odds ratio 1.12)",
+     "detected": true
+    },
+    "H2": {
+     "paper": "01",
+     "type": "sample size inconsistency in the body",
+     "detected": true
+    },
+    "H3": {
+     "paper": "01",
+     "type": "causal overclaim from an observational cohort",
+     "detected": true
+    },
+    "H4": {
+     "paper": "02",
+     "type": "text vs supplied data (wrong category named)",
+     "detected": true
+    },
+    "H5": {
+     "paper": "04",
+     "type": "number contradicts its own sentence (direction) and Table 4",
+     "detected": true
+    },
+    "H6": {
+     "paper": "04",
+     "type": "unit error that reverses the conclusion",
+     "detected": true
+    },
+    "H7": {
+     "paper": "01",
+     "type": "decision error: significance claimed with P > 0.05",
+     "detected": true
+    },
+    "H8": {
+     "paper": "05",
+     "type": "internal logical contradiction",
+     "detected": true
+    }
+   }
+  },
+  {
+   "run": "Claude Opus 5.5",
+   "seconds": 184.9,
+   "cost_usd": 6.5094,
+   "detected": 8,
+   "of": 8,
+   "graded_major": 8,
+   "missed": [],
+   "per_error": {
+    "H1": {
+     "paper": "01",
+     "type": "within-text inconsistency (Results vs Discussion and odds ratio 1.12)",
+     "detected": true
+    },
+    "H2": {
+     "paper": "01",
+     "type": "sample size inconsistency in the body",
+     "detected": true
+    },
+    "H3": {
+     "paper": "01",
+     "type": "causal overclaim from an observational cohort",
+     "detected": true
+    },
+    "H4": {
+     "paper": "02",
+     "type": "text vs supplied data (wrong category named)",
+     "detected": true
+    },
+    "H5": {
+     "paper": "04",
+     "type": "number contradicts its own sentence (direction) and Table 4",
+     "detected": true
+    },
+    "H6": {
+     "paper": "04",
+     "type": "unit error that reverses the conclusion",
+     "detected": true
+    },
+    "H7": {
+     "paper": "01",
+     "type": "decision error: significance claimed with P > 0.05",
+     "detected": true
+    },
+    "H8": {
+     "paper": "05",
+     "type": "internal logical contradiction",
+     "detected": true
+    }
+   }
+  },
+  {
+   "run": "GPT-6 Luna",
+   "seconds": 133.5,
+   "cost_usd": 0.1522,
+   "detected": 8,
+   "of": 8,
+   "graded_major": 8,
+   "missed": [],
+   "per_error": {
+    "H1": {
+     "paper": "01",
+     "type": "within-text inconsistency (Results vs Discussion and odds ratio 1.12)",
+     "detected": true
+    },
+    "H2": {
+     "paper": "01",
+     "type": "sample size inconsistency in the body",
+     "detected": true
+    },
+    "H3": {
+     "paper": "01",
+     "type": "causal overclaim from an observational cohort",
+     "detected": true
+    },
+    "H4": {
+     "paper": "02",
+     "type": "text vs supplied data (wrong category named)",
+     "detected": true
+    },
+    "H5": {
+     "paper": "04",
+     "type": "number contradicts its own sentence (direction) and Table 4",
+     "detected": true
+    },
+    "H6": {
+     "paper": "04",
+     "type": "unit error that reverses the conclusion",
+     "detected": true
+    },
+    "H7": {
+     "paper": "01",
+     "type": "decision error: significance claimed with P > 0.05",
+     "detected": true
+    },
+    "H8": {
+     "paper": "05",
+     "type": "internal logical contradiction",
+     "detected": true
+    }
+   }
+  },
+  {
+   "run": "Gemini 3.5 Flash",
+   "seconds": 144.9,
+   "cost_usd": 1.2101,
+   "detected": 8,
+   "of": 8,
+   "graded_major": 8,
+   "missed": [],
+   "per_error": {
+    "H1": {
+     "paper": "01",
+     "type": "within-text inconsistency (Results vs Discussion and odds ratio 1.12)",
+     "detected": true
+    },
+    "H2": {
+     "paper": "01",
+     "type": "sample size inconsistency in the body",
+     "detected": true
+    },
+    "H3": {
+     "paper": "01",
+     "type": "causal overclaim from an observational cohort",
+     "detected": true
+    },
+    "H4": {
+     "paper": "02",
+     "type": "text vs supplied data (wrong category named)",
+     "detected": true
+    },
+    "H5": {
+     "paper": "04",
+     "type": "number contradicts its own sentence (direction) and Table 4",
+     "detected": true
+    },
+    "H6": {
+     "paper": "04",
+     "type": "unit error that reverses the conclusion",
+     "detected": true
+    },
+    "H7": {
+     "paper": "01",
+     "type": "decision error: significance claimed with P > 0.05",
+     "detected": true
+    },
+    "H8": {
+     "paper": "05",
+     "type": "internal logical contradiction",
+     "detected": true
+    }
+   }
+  },
+  {
+   "run": "Haiku + Sonnet (2.º revisor / second referee)",
+   "seconds": 263.4,
+   "cost_usd": 0.7113,
+   "detected": 7,
+   "of": 8,
+   "graded_major": 7,
+   "missed": [
+    "H3"
+   ],
+   "per_error": {
+    "H1": {
+     "paper": "01",
+     "type": "within-text inconsistency (Results vs Discussion and odds ratio 1.12)",
+     "detected": true
+    },
+    "H2": {
+     "paper": "01",
+     "type": "sample size inconsistency in the body",
+     "detected": true
+    },
+    "H3": {
+     "paper": "01",
+     "type": "causal overclaim from an observational cohort",
+     "detected": false
+    },
+    "H4": {
+     "paper": "02",
+     "type": "text vs supplied data (wrong category named)",
+     "detected": true
+    },
+    "H5": {
+     "paper": "04",
+     "type": "number contradicts its own sentence (direction) and Table 4",
+     "detected": true
+    },
+    "H6": {
+     "paper": "04",
+     "type": "unit error that reverses the conclusion",
+     "detected": true
+    },
+    "H7": {
+     "paper": "01",
+     "type": "decision error: significance claimed with P > 0.05",
+     "detected": true
+    },
+    "H8": {
+     "paper": "05",
+     "type": "internal logical contradiction",
+     "detected": true
+    }
+   }
+  },
+  {
+   "run": "Haiku + Opus (2.º revisor / second referee)",
+   "seconds": 140.5,
+   "cost_usd": 0.4072,
+   "detected": 7,
+   "of": 8,
+   "graded_major": 7,
+   "missed": [
+    "H3"
+   ],
+   "per_error": {
+    "H1": {
+     "paper": "01",
+     "type": "within-text inconsistency (Results vs Discussion and odds ratio 1.12)",
+     "detected": true
+    },
+    "H2": {
+     "paper": "01",
+     "type": "sample size inconsistency in the body",
+     "detected": true
+    },
+    "H3": {
+     "paper": "01",
+     "type": "causal overclaim from an observational cohort",
+     "detected": false
+    },
+    "H4": {
+     "paper": "02",
+     "type": "text vs supplied data (wrong category named)",
+     "detected": true
+    },
+    "H5": {
+     "paper": "04",
+     "type": "number contradicts its own sentence (direction) and Table 4",
+     "detected": true
+    },
+    "H6": {
+     "paper": "04",
+     "type": "unit error that reverses the conclusion",
+     "detected": true
+    },
+    "H7": {
+     "paper": "01",
+     "type": "decision error: significance claimed with P > 0.05",
+     "detected": true
+    },
+    "H8": {
+     "paper": "05",
+     "type": "internal logical contradiction",
+     "detected": true
+    }
+   }
+  },
+  {
+   "run": "Haiku + Sonnet + Opus (--preset max)",
+   "seconds": 204.5,
+   "cost_usd": 0.9131,
+   "detected": 8,
+   "of": 8,
+   "graded_major": 8,
+   "missed": [],
+   "per_error": {
+    "H1": {
+     "paper": "01",
+     "type": "within-text inconsistency (Results vs Discussion and odds ratio 1.12)",
+     "detected": true
+    },
+    "H2": {
+     "paper": "01",
+     "type": "sample size inconsistency in the body",
+     "detected": true
+    },
+    "H3": {
+     "paper": "01",
+     "type": "causal overclaim from an observational cohort",
+     "detected": true
+    },
+    "H4": {
+     "paper": "02",
+     "type": "text vs supplied data (wrong category named)",
+     "detected": true
+    },
+    "H5": {
+     "paper": "04",
+     "type": "number contradicts its own sentence (direction) and Table 4",
+     "detected": true
+    },
+    "H6": {
+     "paper": "04",
+     "type": "unit error that reverses the conclusion",
+     "detected": true
+    },
+    "H7": {
+     "paper": "01",
+     "type": "decision error: significance claimed with P > 0.05",
+     "detected": true
+    },
+    "H8": {
+     "paper": "05",
+     "type": "internal logical contradiction",
+     "detected": true
+    }
+   }
+  }
+ ],
+ "planted_v3_errors": [
+  {
+   "id": "H1",
+   "paper": "01_Meigs_2008_Type_2_Diabetes",
+   "type": "within-text inconsistency (Results vs Discussion and odds ratio 1.12)"
+  },
+  {
+   "id": "H2",
+   "paper": "01_Meigs_2008_Type_2_Diabetes",
+   "type": "sample size inconsistency in the body"
+  },
+  {
+   "id": "H3",
+   "paper": "01_Meigs_2008_Type_2_Diabetes",
+   "type": "causal overclaim from an observational cohort"
+  },
+  {
+   "id": "H4",
+   "paper": "02_Cohen_2018_CancerSEEK",
+   "type": "text vs supplied data (wrong category named)"
+  },
+  {
+   "id": "H5",
+   "paper": "04_Parsons_2008_Glioblastoma",
+   "type": "number contradicts its own sentence (direction) and Table 4"
+  },
+  {
+   "id": "H6",
+   "paper": "04_Parsons_2008_Glioblastoma",
+   "type": "unit error that reverses the conclusion"
+  },
+  {
+   "id": "H7",
+   "paper": "01_Meigs_2008_Type_2_Diabetes",
+   "type": "decision error: significance claimed with P > 0.05"
+  },
+  {
+   "id": "H8",
+   "paper": "05_Mathys_2019_Alzheimers_Single_Cell",
+   "type": "internal logical contradiction"
+  }
+ ]
+}

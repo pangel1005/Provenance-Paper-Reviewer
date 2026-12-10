@@ -36,9 +36,12 @@ redistribuirlos: entra en la [página de datos del concurso](https://www.kaggle.
    `AI_Robotix_Hackathon_Papers` junto a `Iniciar_demo.bat`.
 4. Haz doble clic en **`Iniciar_demo.bat`**. La primera vez instala todo (unos 5 minutos). Después se abre la
    página de Provenance en el navegador.
-5. Pulsa **Subir artículos**. Elige el motor:
+5. Pulsa **Subir artículos** y elige el motor con la clave que tengas. Al elegirlo, pega tu clave en el cuadro que
+   aparece:
+   * **Claude Haiku 5.5** (clave de Anthropic, recomendado): los 5 artículos en unos 2 minutos por unos $0.22.
+   * **GPT-6 Luna** (clave de OpenAI): unos $0.16.
+   * **Gemini 3.5 Flash** (clave de Google): unos $1.50.
    * **Solo comprobación**: gratis y sin clave. Lee todos los archivos y hace los chequeos numéricos.
-   * **Claude Haiku 5.5**: pega tu clave de Anthropic. Revisa los 5 artículos en unos 2 minutos por unos $0.22.
 
    Pulsa **Ejecutar revisión**. Cada artículo aparece en la página en cuanto termina.
 
@@ -124,6 +127,9 @@ medida, y como segundo revisor lo hizo peor (Sonnet y Opus descartaron cada uno 
 recomendación final la fijan reglas deterministas, no el modelo. Quien quiera otro modelo tiene `--preset max` y
 `--provider openai|gemini`.
 
+**Todas las cifras de cada prueba** (cada modelo, cada ejecución, cada error sembrado) están en
+[`resultados/`](resultados/README.md).
+
 ## Qué contiene un dossier
 
 Las siete secciones requeridas, en este orden:
@@ -147,6 +153,7 @@ Las siete secciones requeridas, en este orden:
 | `reviewer/` | el revisor, un archivo por tarea: lectura (`ingest.py`), chequeos numéricos (`checks.py`), recursos citados (`resources.py`), el flujo de cada artículo (`pipeline.py`), clientes de modelos (`llm.py` Claude, `openai_llm.py` GPT, `gemini_llm.py` Gemini), entorno aislado (`sandbox.py`), verificación de citas (`locate.py`), auditoría sin modelo (`audit.py`), grabar y repetir (`recording.py`), dossiers (`render.py`), resumen de colección (`collection.py`) y la página de resultados (`viewer.py`) |
 | `tests/` | 40 tests sin clave, sin datos y sin red: `python tests/test_offline.py` |
 | `notebooks/` | la misma ejecución desde un notebook (Kaggle, Colab, Jupyter) |
+| `resultados/` | las cifras medidas de cada prueba: tiempo, costo, etiquetas, citas y errores sembrados encontrados por cada modelo |
 | `evaluation/` | la prueba de errores sembrados: los conjuntos v1–v3, `plant_errors.py` (crea las copias) y `score_planted.py` (puntúa una ejecución) |
 | `docs/` | el writeup (`WRITEUP_es.md` en español, `WRITEUP.md` en inglés) y la documentación técnica en inglés (`TECHNICAL.md`) |
 | `Dockerfile`, `requirements.txt`, `LICENSE` | contenedor opcional, dependencias con versión fija, licencia MIT |

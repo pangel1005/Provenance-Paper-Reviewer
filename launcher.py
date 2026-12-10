@@ -40,8 +40,8 @@ from reviewer.viewer import build_data, render_page
 ROOT = Path(__file__).resolve().parent
 OUTPUTS = ROOT / "outputs"
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434")
-MODES = ("anthropic", "gemini", "local", "check")
-KEY_VARS = {"anthropic": ("ANTHROPIC_API_KEY",), "gemini": ("GEMINI_API_KEY", "GOOGLE_API_KEY")}
+MODES = ("anthropic", "openai", "gemini", "local", "check")
+KEY_VARS = {"anthropic": ("ANTHROPIC_API_KEY",), "openai": ("OPENAI_API_KEY",), "gemini": ("GEMINI_API_KEY", "GOOGLE_API_KEY")}
 RUN_NAME = re.compile(r"^[\w.-]+$")
 DATA_LINE = re.compile(r"^(?:const|let) D = (.*);$", re.M)  # the data line of a viewer page (reviewer/viewer.py)
 OPTS: argparse.Namespace
@@ -82,7 +82,7 @@ def read_key_file() -> str:
         return ""
 
 
-SESSION_KEY = {"anthropic": ""}  # a key pasted in the page: kept in this process's memory only, never written or shown
+SESSION_KEY = {"anthropic": "", "openai": "", "gemini": ""}  # keys pasted in the page: in this process's memory only, never written or shown
 UPLOADS = Path(__file__).resolve().parent / "uploads"
 STAMP = re.compile(r"^\d{8}-\d{6}$")
 
@@ -227,10 +227,10 @@ class Job:
             cmd += ["--provider", mode, "--lang", lang]
             if mode == "local" and model:
                 cmd += ["--model", model]
-            if mode == "anthropic" and not env.get("ANTHROPIC_API_KEY"):
-                key = read_key_file() or SESSION_KEY["anthropic"]
+            if mode in KEY_VARS and not any(env.get(n) for n in KEY_VARS[mode]):
+                key = (read_key_file() if mode == "anthropic" else "") or SESSION_KEY[mode]
                 if key:
-                    env["ANTHROPIC_API_KEY"] = key
+                    env[KEY_VARS[mode][0]] = key
         for names in KEY_VARS.values():
             hidden += [env[n] for n in names if env.get(n)]
         kw = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
@@ -392,12 +392,14 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"ok": True})
         if self.path == "/api/key":
             key = str(body.get("key") or "").strip()
+            prov = body.get("provider") if body.get("provider") in SESSION_KEY else "anthropic"
             if not key:
-                SESSION_KEY["anthropic"] = ""
+                SESSION_KEY[prov] = ""
                 return self._json({"ok": True, "keys": key_status()})
-            if len(key) > 400 or any(c.isspace() for c in key) or not key.startswith("sk-"):
+            if (len(key) > 400 or len(key) < 20 or any(c.isspace() for c in key)
+                    or (prov in ("anthropic", "openai") and not key.startswith("sk-"))):
                 return self._json({"error": "key"}, 400)
-            SESSION_KEY["anthropic"] = key
+            SESSION_KEY[prov] = key
             return self._json({"ok": True, "keys": key_status()})
         if self.path != "/api/run":
             return self._json({"error": "not found"}, 404)
@@ -686,25 +688,28 @@ const L = {
     closeA: "Cerrar", coll: "Colección", load: "Cargar", all: "Todos", none: "Ninguno", engine: "Motor",
     sel: (a, b) => `${a} de ${b} artículos`, papers: n => `${n} artículo${n === 1 ? "" : "s"}`,
     nocoll: "No se encontró la carpeta o no tiene artículos.",
-    m_anthropic: ["Claude Haiku 5.5", "API de Anthropic · el modo con el que se midieron los resultados"],
-    m_gemini: ["Gemini", "API de Google"],
+    m_anthropic: ["Claude Haiku 5.5", "API de Anthropic · el modo recomendado: 8/8 errores sembrados"],
+    m_openai: ["GPT-6 Luna", "API de OpenAI · 8/8 errores sembrados"],
+    m_gemini: ["Gemini 3.5 Flash", "API de Google · 8/8 errores sembrados"],
     m_local: ["Modelo local (Ollama)", "Gratis y sin internet; mucho más lento y menos preciso"],
     m_check: ["Solo comprobación", "Gratis, sin IA: lee cada PDF y archivo de datos y corre los chequeos numéricos"],
     keyenv: "✓ clave detectada", keyfile: "✓ clave leída del archivo al ejecutar",
-    nokey: "Falta la clave de Anthropic: pégala aquí abajo", nogkey: "Falta GEMINI_API_KEY", keysess: "✓ clave de esta sesión",
+    nokey: "Falta la clave: elige este motor y pégala", keysess: "✓ clave de esta sesión",
     s1: "1 · Artículos", s2: "2 · Motor", dropT: "Arrastra aquí un PDF o la carpeta de artículos",
     dropS: "o haz clic para elegir la carpeta · una subcarpeta por artículo, con su PDF, suplementos, datos y código",
     pickPdf: "o elige uno o varios PDF", dropUp: (k, n) => `Copiando ${k} de ${n} archivo${n === 1 ? "" : "s"}…`,
     dropOk: n => `Listo: ${n} archivo${n === 1 ? "" : "s"} copiado${n === 1 ? "" : "s"} a uploads/ en este equipo`,
     dropErr: "No se pudo copiar la carpeta.", adv: "Usar una carpeta que ya está en este equipo",
-    keyPh: "Pega tu clave de Anthropic (sk-ant-…)", keyUse: "Usar", keyBad: "Esa clave no parece válida (empieza con sk-).",
+    keyPh_anthropic: "Pega tu clave de Anthropic (sk-ant-…)", keyPh_openai: "Pega tu clave de OpenAI (sk-…)",
+    keyPh_gemini: "Pega tu clave de Google Gemini", keyUse: "Usar", keyBad: "Esa clave no parece válida.",
     keyNote: "Queda solo en la memoria de este programa mientras está abierto: no se guarda en disco ni se muestra.",
     introNew: "Subir mis artículos",
     noollama: "Ollama no responde en este equipo",
     langNote: "Los dossiers se escribirán en español. Para escribirlos en inglés, cambia el idioma arriba (ES / EN).",
     run: "Ejecutar revisión",
     est_anthropic: (n, c) => `Estimado: <b>≈ $${c}</b> y unos <b>3 min</b> · los ${n} artículos se revisan en paralelo`,
-    est_gemini: n => `Revisa ${n} artículo${n === 1 ? "" : "s"} en paralelo con la API de Google`,
+    est_openai: n => `Estimado: <b>≈ $${(n * 0.03).toFixed(2)}</b> y unos <b>3 min</b> · los ${n} artículos se revisan en paralelo`,
+    est_gemini: n => `Estimado: <b>≈ $${(n * 0.30).toFixed(2)}</b> y unos <b>3 min</b> · los ${n} artículos se revisan en paralelo`,
     est_local: n => `<b>Gratis</b> · varios minutos por artículo, uno a la vez`,
     est_check: n => `<b>Gratis</b> · menos de un minuto · no genera dossiers`,
     prev: "Resultados anteriores", ropen: "Abrir", shown: "En pantalla",
@@ -751,25 +756,28 @@ const L = {
     closeA: "Close", coll: "Collection", load: "Load", all: "All", none: "None", engine: "Engine",
     sel: (a, b) => `${a} of ${b} papers`, papers: n => `${n} paper${n === 1 ? "" : "s"}`,
     nocoll: "Folder not found, or it holds no papers.",
-    m_anthropic: ["Claude Haiku 5.5", "Anthropic API · the mode the results were measured with"],
-    m_gemini: ["Gemini", "Google API"],
+    m_anthropic: ["Claude Haiku 5.5", "Anthropic API · recommended: 8/8 planted errors"],
+    m_openai: ["GPT-6 Luna", "OpenAI API · 8/8 planted errors"],
+    m_gemini: ["Gemini 3.5 Flash", "Google API · 8/8 planted errors"],
     m_local: ["Local model (Ollama)", "Free and offline; much slower and less accurate"],
     m_check: ["Check only", "Free, no AI: reads every PDF and data file and runs the numeric checks"],
     keyenv: "✓ key found", keyfile: "✓ key read from the file at run time",
-    nokey: "No Anthropic key yet: paste it below", nogkey: "No GEMINI_API_KEY", keysess: "✓ key for this session",
+    nokey: "No key yet: pick this engine and paste it", keysess: "✓ key for this session",
     s1: "1 · Papers", s2: "2 · Engine", dropT: "Drop a PDF or the folder of papers here",
     dropS: "or click to choose the folder · one sub-folder per paper, with its PDF, supplements, data and code",
     pickPdf: "or choose one or more PDFs", dropUp: (k, n) => `Copying ${k} of ${n} file${n === 1 ? "" : "s"}…`,
     dropOk: n => `Done: ${n} file${n === 1 ? "" : "s"} copied to uploads/ on this computer`,
     dropErr: "The folder could not be copied.", adv: "Use a folder already on this computer",
-    keyPh: "Paste your Anthropic key (sk-ant-…)", keyUse: "Use", keyBad: "That does not look like a key (it starts with sk-).",
+    keyPh_anthropic: "Paste your Anthropic key (sk-ant-…)", keyPh_openai: "Paste your OpenAI key (sk-…)",
+    keyPh_gemini: "Paste your Google Gemini key", keyUse: "Use", keyBad: "That does not look like a valid key.",
     keyNote: "Kept only in this program's memory while it runs: never written to disk or shown.",
     introNew: "Upload my papers",
     noollama: "Ollama is not answering on this computer",
     langNote: "The dossiers will be written in English. To write them in Spanish, switch the language at the top (ES / EN).",
     run: "Run the review",
     est_anthropic: (n, c) => `Estimate: <b>≈ $${c}</b> and about <b>3 min</b> · the ${n} papers are reviewed in parallel`,
-    est_gemini: n => `Reviews ${n} paper${n === 1 ? "" : "s"} in parallel with the Google API`,
+    est_openai: n => `Estimate: <b>≈ $${(n * 0.03).toFixed(2)}</b> and about <b>3 min</b> · the ${n} papers are reviewed in parallel`,
+    est_gemini: n => `Estimate: <b>≈ $${(n * 0.30).toFixed(2)}</b> and about <b>3 min</b> · the ${n} papers are reviewed in parallel`,
     est_local: n => `<b>Free</b> · several minutes per paper, one at a time`,
     est_check: n => `<b>Free</b> · under a minute · writes no dossiers`,
     prev: "Earlier results", ropen: "Open", shown: "On screen",
@@ -853,24 +861,21 @@ function redraw(){ fillSum(); const v = CURRENT || "summary"; CURRENT = null; sh
 // ---- the sheet: collection, papers, engine, earlier runs
 function available(m){
   if (!S) return false;
-  if (m === "anthropic") return !!S.keys.anthropic;
-  if (m === "gemini") return !!S.keys.gemini;
+  if (m === "anthropic" || m === "openai" || m === "gemini") return !!S.keys[m];
   if (m === "local") return !!(S.ollama && S.ollama.length);
   return true;
 }
 function renderSheet(){
   if (!S) return;
-  const ms = ["anthropic", "check"];  // the other engines appear only where they are set up
-  if (S.ollama && S.ollama.length) ms.splice(1, 0, "local");
-  if (S.keys.gemini) ms.splice(1, 0, "gemini");
+  const ms = ["anthropic", "openai", "gemini", "check"];  // any of the three providers, with the key you have
+  if (S.ollama && S.ollama.length) ms.splice(3, 0, "local");
   const modes = ms.map(m => {
     const [name, desc] = lt("m_" + m);
     let st = "";
-    if (m === "anthropic") st = S.keys.anthropic ? `<div class="st ok">${esc(lt(S.keys.anthropic === "file" ? "keyfile" : S.keys.anthropic === "session" ? "keysess" : "keyenv"))}</div>` : `<div class="st no">${esc(lt("nokey"))}</div>`;
-    if (m === "gemini") st = S.keys.gemini ? `<div class="st ok">${esc(lt("keyenv"))}</div>` : `<div class="st no">${esc(lt("nogkey"))}</div>`;
+    if (m in S.keys) st = S.keys[m] ? `<div class="st ok">${esc(lt(S.keys[m] === "file" ? "keyfile" : S.keys[m] === "session" ? "keysess" : "keyenv"))}</div>` : `<div class="st no">${esc(lt("nokey"))}</div>`;
     if (m === "local") st = S.ollama && S.ollama.length ? `<div class="st ok">✓ ${esc(S.ollama[0])}</div>` : `<div class="st no">${esc(lt("noollama"))}</div>`;
-    const key = m === "anthropic" && m === mode && S.keys.anthropic !== "env" && S.keys.anthropic !== "file"
-      ? `<div class="lx-key"><input type="password" id="lx-key" placeholder="${esc(lt("keyPh"))}" autocomplete="off" spellcheck="false"><button class="lx-btn" data-lx="key">${esc(lt("keyUse"))}</button></div><small>${esc(lt("keyNote"))}</small>` : "";
+    const key = m in S.keys && m === mode && S.keys[m] !== "env" && S.keys[m] !== "file"
+      ? `<div class="lx-key"><input type="password" id="lx-key" placeholder="${esc(lt("keyPh_" + m))}" autocomplete="off" spellcheck="false"><button class="lx-btn" data-lx="key">${esc(lt("keyUse"))}</button></div><small>${esc(lt("keyNote"))}</small>` : "";
     return `<div class="lx-mode${m === mode ? " on" : ""}${available(m) ? "" : " off"}" data-lx="mode" data-m="${m}" role="button" tabindex="0"><span class="dot"></span><b>${esc(name)}</b><span>${esc(desc)}</span>${st}${key}</div>`;
   }).join("");
   const chips = S.papers.map(p => `<button class="lx-chip${sel.has(p) ? " on" : ""}" data-lx="chip" data-p="${esc(p)}"><i></i><span><b>${esc(pretty(p))}</b><small>${esc(p.match(/^\d+/)?.[0] || "")}</small></span></button>`).join("");
@@ -956,7 +961,7 @@ async function upload(list){
 }
 async function useKey(){
   const kin = $("#lx-key"); if (!kin) return;
-  const r = await POST("/api/key", {key: kin.value.trim()}); kin.value = "";
+  const r = await POST("/api/key", {key: kin.value.trim(), provider: mode}); kin.value = "";
   if (!r.ok){ toast(lt("keyBad")); return; }
   S.keys = (await r.json()).keys; renderSheet();
 }
@@ -1109,7 +1114,7 @@ function onLine(line){
   const body = line.replace(/^\d\d:\d\d:\d\d /, "");
   let m, i;
   const set = (i, patch) => { const r = i === "c" ? R.coll : R.rows[i], was = r.state; Object.assign(r, patch); paintRow(i); if (r.state !== was) heroCount(); };
-  if ((m = body.match(/^Reviewing \d+ paper\(s\) from .* with (\S+), \d+ in parallel/))){ R.model = m[1].replace(/^anthropic:|^local:|^gemini:/, ""); }
+  if ((m = body.match(/^Reviewing \d+ paper\(s\) from .* with (\S+), \d+ in parallel/))){ R.model = m[1].replace(/^anthropic:|^openai:|^local:|^gemini:/, ""); }
   else if ((m = body.match(/^\[([^\]]+)\] ingesting/)) && (i = rowFor(m[1])) >= 0) set(i, {st: 0, on: true, detail: () => lt("reading")});
   else if ((m = body.match(/^\[([^\]]+)\] (extraction, error hunt|stage 1|stage 2)/)) && (i = rowFor(m[1])) >= 0){ if (R.rows[i].st < 1) set(i, {st: 1, on: true, detail: () => lt("analysing")}); }
   else if ((m = body.match(/^\s*\[([^\]]+)\] step (\d+): (.*?)\s*->\s*(ok|error)\s*$/)) && (i = rowFor(m[1])) >= 0){ const n = m[2], p = m[3]; if (R.rows[i].st <= 1) set(i, {st: 1, on: true, detail: () => lt("step", n, p)}); }
@@ -1205,7 +1210,8 @@ LANG_HOOKS.push(() => { paintNewBtn(); renderSheet(); logEl.querySelector("summa
   if (empty) idle();  // before the first paint: no empty dashboard flashes by
   await loadState();
   sel = new Set(S.papers);
-  mode = "anthropic";  // the mode the results were measured with; without a key, its card asks for one
+  // the first provider whose key is already set; else Claude, whose card asks for one
+  mode = ["anthropic", "openai", "gemini"].find(m => S.keys[m]) || "anthropic";
   renderSheet();
   if (S.job && S.job.status === "running") attach(S.job, false);
   else if (empty) openSheet();

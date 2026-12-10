@@ -36,9 +36,12 @@ redistributing them: go to the [competition data page](https://www.kaggle.com/co
    `AI_Robotix_Hackathon_Papers` next to `Iniciar_demo.bat`.
 4. Double-click **`Iniciar_demo.bat`**. The first time it installs everything (about 5 minutes). Then the Provenance
    page opens in your browser.
-5. Click **Upload papers**. Pick the engine:
+5. Click **Upload papers** and pick the engine for the key you have. When you pick it, paste your key in the box
+   that appears:
+   * **Claude Haiku 5.5** (Anthropic key, recommended): the 5 papers in about 2 minutes for about $0.22.
+   * **GPT-6 Luna** (OpenAI key): about $0.16.
+   * **Gemini 3.5 Flash** (Google key): about $1.50.
    * **Check only**: free, no key. Reads every file and runs the numeric checks.
-   * **Claude Haiku 5.5**: paste your Anthropic key. Reviews the 5 papers in about 2 minutes for about $0.22.
 
    Click **Run the review**. Each paper appears on the page as soon as it is done.
 
@@ -121,6 +124,8 @@ Flash 8/8 for $1.20. A bigger model costs 14–33× more for no measured gain, a
 (Sonnet and Opus each dropped one real error, 7/8). The recommendation itself follows deterministic rules, not the
 model. `--preset max` and `--provider openai|gemini` are there for anyone who wants another model.
 
+**Every number of every test** (each model, each run, each planted error) is in [`resultados/`](resultados/README.md).
+
 ## What a dossier contains
 
 The seven required sections, in this order:
@@ -162,6 +167,7 @@ reviewer/              the pipeline (a Python package)
   xlsx_cache.py          each Excel sheet parsed once per run
 tests/test_offline.py  40 tests that need no key, no data and no network: python tests/test_offline.py
 notebooks/             the same run from a notebook (Kaggle, Colab, Jupyter)
+resultados/            measured numbers of every test: time, cost, labels, citations, planted errors found by each model
 evaluation/            planted-error test: sets v1–v3, plant_errors.py (makes the copies), score_planted.py (scores a run)
 docs/                  write-ups (WRITEUP.md English, WRITEUP_es.md Spanish), TECHNICAL.md (technical documentation)
 ```
