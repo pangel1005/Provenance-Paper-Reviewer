@@ -253,7 +253,7 @@ def main():
         m = model_override or model
         usage = usage or Usage()
         if args.provider == "gemini":
-            from reviewer.gemini_llm import GEMINI_PRICES, Gemini
+            from reviewer.gemini_llm import Gemini
             price = None
             if args.price_in is not None and args.price_out is not None:
                 price = (args.price_in, args.price_out, args.price_in / 10)
