@@ -1,19 +1,11 @@
 #!/usr/bin/env python
-"""One page for the demo: the review dossiers and the button that makes them.
+"""Provenance demo page: upload papers, pick the model, run the review and see the results.
 
-    python demo.py                     # opens http://127.0.0.1:8770 in the browser
-    python demo.py --collection PATH --key-file PATH --port 8770 --no-browser
+    python demo.py
 
-The page is the offline viewer (reviewer/viewer.py) showing the latest run in outputs/, with a "New review" button
-that runs revisar.py on the papers and the engine picked there. While a run goes on, the same page fills in:
-each paper's four stages advance live, and each dossier joins the charts and the tabs the moment it is written.
-Earlier runs open in place. The page is in Spanish or English (switch at the top); a run started on the Spanish page
-writes its dossiers in Spanish (revisar.py --lang es).
+Serves only this computer (127.0.0.1). A key pasted in the page stays in memory and is never written.
 
-Only this computer can reach it: the server listens on 127.0.0.1, refuses other host names, and takes actions only
-with a token made at start-up. The launcher itself sends nothing anywhere; the review is revisar.py, unchanged,
-with the options picked on the page. An API key comes from the environment (ANTHROPIC_API_KEY, GEMINI_API_KEY) or is
-read from --key-file when a run starts; it goes to that run's process only and is never shown, logged or written.
+Provenance · AI Robotix Hackathon 2026 · pangel1005 · MIT
 """
 from __future__ import annotations
 
@@ -43,7 +35,7 @@ OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434")
 MODES = ("anthropic", "openai", "gemini", "local", "check")
 KEY_VARS = {"anthropic": ("ANTHROPIC_API_KEY",), "openai": ("OPENAI_API_KEY",), "gemini": ("GEMINI_API_KEY", "GOOGLE_API_KEY")}
 RUN_NAME = re.compile(r"^[\w.-]+$")
-DATA_LINE = re.compile(r"^(?:const|let) D = (.*);$", re.M)  # the data line of a viewer page (reviewer/viewer.py)
+DATA_LINE = re.compile(r"^(?:const|let) D = (.*);$", re.M)
 OPTS: argparse.Namespace
 
 
@@ -60,7 +52,7 @@ def list_papers(collection: Path) -> list[str]:
     subdirs = sorted(p.name for p in entries if p.is_dir() and not p.name.startswith((".", "__")))
     if any(p.is_file() and p.suffix.lower() == ".pdf" for p in entries):
         if not any(p.is_file() and p.name.lower() == "paper.pdf" for p in entries):
-            try:  # a collection with a loose PDF at its top (ingest.is_collection_with_loose_pdf)
+            try:
                 own = [d for d in entries if d.is_dir() and d.name in subdirs and not SUPPLEMENT_DIR.match(d.name)
                        and any(f.is_file() and f.suffix.lower() == ".pdf" for f in d.iterdir())]
             except OSError:
@@ -82,7 +74,7 @@ def read_key_file() -> str:
         return ""
 
 
-SESSION_KEY = {"anthropic": "", "openai": "", "gemini": ""}  # keys pasted in the page: in this process's memory only, never written or shown
+SESSION_KEY = {"anthropic": "", "openai": "", "gemini": ""}
 UPLOADS = Path(__file__).resolve().parent / "uploads"
 STAMP = re.compile(r"^\d{8}-\d{6}$")
 
@@ -107,7 +99,6 @@ def ollama_models() -> list[str] | None:
             names = [m["name"] for m in json.load(r).get("models", [])]
     except Exception:
         return None
-    # a model built with a 32k context is the one the pipeline needs (see README); list it first
     return sorted(names, key=lambda n: ("32k" not in n, n))
 
 
@@ -152,7 +143,7 @@ def empty_data(collection: Path) -> dict:
 
 
 def _rebase(data: dict, name: str) -> dict:
-    """Page images are relative to their run folder; the page lives at /, so point them at /runs/<name>/."""
+    """Page images are relative to their run folder."""
     for p in (data.get("pages") or {}).values():
         if isinstance(p, dict) and p.get("img") and not str(p["img"]).startswith("/"):
             p["img"] = f"/runs/{quote(name)}/{p['img']}"
@@ -160,8 +151,7 @@ def _rebase(data: dict, name: str) -> dict:
 
 
 def run_data(name: str) -> dict | None:
-    """What the page shows for a run: built from its folder while it is running (into live_assets/, so the run's own
-    viewer build never writes the same image), read back from its finished viewer page once it is done."""
+    """What the page shows for a run."""
     if not RUN_NAME.match(name or "") or name.startswith((".", "_")):
         return None
     d = OUTPUTS / name
@@ -171,7 +161,7 @@ def run_data(name: str) -> dict | None:
         live = JOB.status == "running" and JOB.out is not None and JOB.out.name == name
         coll = Path(JOB.collection)
     if live:
-        for attempt in range(3):  # a dossier.json caught half-written reads as bad JSON: try again a moment later
+        for attempt in range(3):
             try:
                 return _rebase(build_data(d, coll, assets_name="live_assets"), name)
             except ValueError:
@@ -259,11 +249,10 @@ class Job:
             if self.proc is proc:
                 self.rc, self.ended = rc, time.time()
                 if self.status != "stopped":
-                    # --check exits 1 when it found problems: that is a finished check, not a crash
                     checked = self.mode == "check" and any(" Checked " in ln for ln in self.lines[-3:])
                     self.status = "done" if rc == 0 or checked else "failed"
                 if self.mode == "check" and self.out and self.out.is_dir() and not any(self.out.iterdir()):
-                    self.out.rmdir()  # --check writes nothing
+                    self.out.rmdir()
                 self.cond.notify_all()
 
     def stop(self) -> None:
@@ -272,7 +261,7 @@ class Job:
             if not proc or self.status != "running":
                 return
             self.status = "stopped"
-        if os.name == "nt":  # the run starts python sandboxes of its own: end the whole tree
+        if os.name == "nt":
             subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True)
         else:
             try:
@@ -285,9 +274,7 @@ JOB = Job()
 
 
 def initial_view() -> tuple[dict, str]:
-    """What the page opens on: the running review, else the latest finished run of this collection in which every
-    paper was reviewed (else its latest run, else another collection's), else an empty page. Every run stays in the
-    run list."""
+    """What the page opens on."""
     with JOB.cond:
         running = JOB.status == "running" and JOB.out is not None
         name, coll = (JOB.out.name if running else ""), Path(JOB.collection or OPTS.collection or ".")
@@ -319,7 +306,7 @@ def initial_view() -> tuple[dict, str]:
 class Handler(BaseHTTPRequestHandler):
     server_version = "launcher"
 
-    def log_message(self, fmt, *a):  # keep the console quiet
+    def log_message(self, fmt, *a):
         pass
 
     def _host_ok(self) -> bool:
@@ -368,7 +355,7 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/data":
             try:
                 data = run_data(parse_qs(u.query).get("run", [""])[0])
-            except Exception as e:  # say what broke; the page keeps what it shows
+            except Exception as e:
                 return self._json({"error": type(e).__name__}, 500)
             return self._json(data) if data is not None else self._json({"error": "run"}, 404)
         if u.path == "/api/events":
@@ -412,12 +399,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"error": "collection"}, 400)
         allp = list_papers(coll)
         wanted = set(body.get("papers") or [])
-        papers = [p for p in allp if p in wanted]  # in collection order, whatever order they were ticked in
+        papers = [p for p in allp if p in wanted]
         if not papers:
             return self._json({"error": "papers"}, 400)
         if mode in KEY_VARS and not key_status()[mode]:
             return self._json({"error": "key"}, 400)
-        with JOB.cond:  # checked and started under one lock: two quick clicks never start two runs
+        with JOB.cond:
             if JOB.status == "running":
                 return self._json({"error": "busy"}, 409)
             OPTS.collection = str(coll)
@@ -450,8 +437,7 @@ class Handler(BaseHTTPRequestHandler):
         return self._json({"ok": True, "root": str(root)})
 
     def _events(self):
-        """Server-sent events: every log line of the current run (from the start, or after Last-Event-ID), then
-        an 'end' event with the final state. A reloaded page replays the whole run."""
+        """Server-sent events."""
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
@@ -501,13 +487,11 @@ class Handler(BaseHTTPRequestHandler):
 
 class Server(ThreadingHTTPServer):
     daemon_threads = True
-    # on Windows SO_REUSEADDR lets a second server bind a port already in use: a port taken must fail, so the next is tried
     allow_reuse_address = os.name != "nt"
 
 
 def main():
     global OPTS
-    # the competition papers, unzipped inside the project folder (as the README says) or next to it
     default_coll = next((d for d in (ROOT / "AI_Robotix_Hackathon_Papers", ROOT.parent / "AI_Robotix_Hackathon_Papers")
                          if d.is_dir()), ROOT / "AI_Robotix_Hackathon_Papers")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -540,8 +524,6 @@ def main():
         httpd.server_close()
 
 
-# ---- what the launcher adds to the viewer page: a "new review" sheet, and a live mode in which the collection view
-# shows the running review (its progress in the chart's column, its figures ticking, each dossier joining as it lands)
 APP_CSS = r"""
 #lx-scrim{position:fixed;inset:0;z-index:40;background:rgba(0,0,0,.55);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);
   opacity:0;pointer-events:none;transition:opacity .4s var(--ease)}
@@ -830,7 +812,6 @@ const PLUS = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12
 
 let S = null, sel = new Set(), mode = "check", es = null, R = null, clock = null, pendingData = 0;
 
-// ---- the page's own parts: the hero button, the sheet, the log card, the toast
 const newBtn = document.createElement("button");
 newBtn.className = "pbtn dark sm"; newBtn.id = "lx-new"; newBtn.dataset.lx = "new";
 $("#tools").prepend(newBtn);  // in the top bar: always in sight, wherever the page is scrolled
@@ -847,7 +828,6 @@ function paintNewBtn(){
   newBtn.classList.toggle("dark", !busy());
   newBtn.innerHTML = busy() ? `<span class="pulse"></span><span>${esc(lt("liveBtn"))}</span>` : `${UPLOAD}<span>${esc(lt("newBtn"))}</span>`;
 }
-// the run card below the comb gets its own "New review" button; the page was drawn before this script, so it is redrawn once
 window.INTRO_ACT = () => busy() ? "" : `<button class="igo ghost" data-lx="new">${UPLOAD}<span>${esc(lt("introNew"))}</span></button>`;
 if (window.paintIntro) window.paintIntro();
 window.JOURNEY_ACT = () => busy() ? "" : `<button class="pbtn dark sm" data-lx="new">${UPLOAD}${esc(lt("newBtn"))}</button>`;
@@ -858,7 +838,6 @@ let toastT = 0;
 function toast(msg){ const el = $("#lx-toast"); el.textContent = msg; el.classList.add("on"); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove("on"), 6000); }
 function redraw(){ fillSum(); const v = CURRENT || "summary"; CURRENT = null; show(v); }
 
-// ---- the sheet: collection, papers, engine, earlier runs
 function available(m){
   if (!S) return false;
   if (m === "anthropic" || m === "openai" || m === "gemini") return !!S.keys[m];
@@ -912,7 +891,6 @@ function renderSheet(){
   drop.addEventListener("drop", async e => { e.preventDefault(); drop.classList.remove("over"); upload(await dropped(e.dataTransfer)); });
   renderEst();
 }
-// ---- a dropped or chosen folder is copied, file by file, to uploads/<stamp>/ and becomes the collection
 const DROP = {cls: "", title: "", sub: ""};
 let PREV_OPEN = false;
 document.addEventListener("toggle", e => { if (e.target.closest && e.target.closest("#lx-sheet .lx-runs") === null && e.target.querySelector && e.target.querySelector(".lx-runs")) PREV_OPEN = e.target.open; }, true);
@@ -1000,7 +978,6 @@ async function start(){
   attach(j.job, true);
 }
 
-// ---- live mode: the collection view shows the running review
 function emptyFor(job){ return {dossiers: [], collection: {}, run: {}, evidence: {}, files: {}, pages: {}, collection_name: base(job.collection)}; }
 function elapsed(){ if (!R) return 0; const end = R.final ? (R.final.ended || R.final.now) : Date.now() / 1000 - R.skew; return Math.max(0, (end || 0) - R.job.started); }
 function engineName(){ return R.job.mode === "local" && R.model ? R.model : (lt("m_" + R.job.mode) || [R.job.mode])[0]; }
@@ -1165,7 +1142,6 @@ function closeLive(){
   if (last) openRun(last.name); else idle();
 }
 
-// ---- nothing to show yet: an invitation instead of an empty dashboard
 function idle(){
   LIVE = {el: document.createElement("div"), left: () => "",
     model: () => Object.assign({}, summaryModel(), {kicker: esc(lt("idleK")), title: `${esc(lt("idleT"))}<span class="soft">${esc(lt("idleSoft"))}</span>`,
@@ -1176,7 +1152,6 @@ function idle(){
   redraw();
 }
 
-// ---- events
 document.addEventListener("click", ev => {
   const el = (ev.target.closest ? ev.target : document.body).closest("[data-lx]"); if (!el) return;
   const a = el.dataset.lx;
@@ -1195,7 +1170,6 @@ document.addEventListener("click", ev => {
     el.classList.toggle("on", sel.has(p)); $("#lx-selinfo").textContent = lt("sel", sel.size, S.papers.length); renderEst(); }
   else if (a === "mode"){ if (busy() || ev.target.closest(".lx-key")) return; if (mode !== el.dataset.m){ mode = el.dataset.m; renderSheet(); } }
 });
-// while the sheet is open, the arrow keys stay in it (they would turn the papers behind it) and Escape closes it
 window.addEventListener("keydown", e => {
   if (!sheetOpen()) return;
   if (e.key === "Escape"){ hideSheet(); e.stopImmediatePropagation(); }
@@ -1210,7 +1184,6 @@ LANG_HOOKS.push(() => { paintNewBtn(); renderSheet(); logEl.querySelector("summa
   if (empty) idle();  // before the first paint: no empty dashboard flashes by
   await loadState();
   sel = new Set(S.papers);
-  // the first provider whose key is already set; else Claude, whose card asks for one
   mode = ["anthropic", "openai", "gemini"].find(m => S.keys[m]) || "anthropic";
   renderSheet();
   if (S.job && S.job.status === "running") attach(S.job, false);

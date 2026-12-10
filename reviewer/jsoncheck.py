@@ -1,9 +1,9 @@
-"""Schema checks for model JSON written without constrained decoding (the review schema is too large for strict
-structured output, so it is given in the prompt). A small validator for the subset of JSON Schema used in
-schemas.py, and a deterministic conform step so that a missing key can never crash rendering."""
+"""Schema checks for model JSON written without constrained decoding (the review schema is too large for strict structured output, so it is given in…
+
+Provenance · AI Robotix Hackathon 2026 · pangel1005 · MIT
+"""
 from __future__ import annotations
 
-# when a required enum value is missing, prefer the cautious choice over the first one listed
 SAFE_ENUM = ("Cannot be assessed", "Major revision", "Low", "minor", "not_run", "other")
 
 
@@ -42,8 +42,7 @@ def schema_issues(data, schema: dict, path: str = "$", out: list | None = None) 
 
 
 def severe(issues: list) -> bool:
-    """Structural damage near the top (a missing section, the schema echoed back, a missing recommendation field)
-    is worth one corrected copy from the model; a malformed item deep in a list is fixed by conform()."""
+    """Structural damage near the top (a missing section, the schema echoed back, a missing recommendation field) is worth one corrected copy from the model."""
     return any(i.split(":")[0].count(".") + i.split(":")[0].count("[") <= 2 for i in issues)
 
 
@@ -57,18 +56,15 @@ def _default(schema: dict):
 
 
 def _enum_match(data, values: list):
-    """The enum value `data` means when it differs only in case, spacing or '-'/'_' ('medium' -> 'Medium',
-    'not run' -> 'not_run'); None if there is none."""
+    """The enum value `data` means when it differs only in case, spacing or '-'/'_' ('medium' -> 'Medium', 'not run' -> 'not_run')."""
     if not isinstance(data, str):
         return None
-    norm = lambda x: " ".join(str(x).replace("_", " ").replace("-", " ").lower().split())  # noqa: E731
+    norm = lambda x: " ".join(str(x).replace("_", " ").replace("-", " ").lower().split())
     return next((v for v in values if norm(v) == norm(data)), None)
 
 
 def conform(data, schema: dict):
-    """Coerce data to the schema: drop keys that are not allowed, fill missing required keys with safe defaults,
-    replace values of the wrong type or outside an enum (after matching case/spacing variants). Values that already
-    conform are left untouched."""
+    """Coerce data to the schema."""
     t = schema.get("type")
     if "enum" in schema:
         if data in schema["enum"]:

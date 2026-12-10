@@ -1,17 +1,6 @@
 """Parse each Excel sheet once per run.
 
-pandas reads .xlsx/.xlsm with openpyxl, which is pure Python: a 24 MB supplement takes about 2.6 s per sheet, and
-the reproduction agent re-reads the same sheets in every script (Mathys 2019: about 15 s per step). `install()`
-wraps pandas' openpyxl reader so that the converted cell values of a sheet are stored on disk the first time (by
-ingest, or by the first script) and loaded in milliseconds afterwards.
-
-The result is identical to an uncached read: the cache holds the per-row cell values exactly as pandas converts
-them (`OpenpyxlReader._convert_cell`), and the rest of `get_sheet_data` (stop after `file_rows_needed` rows, trim
-trailing empty cells and rows, pad to a rectangle) is applied to them as pandas does; header, skiprows, usecols,
-dtype etc. are then handled by pandas itself. Only the default reader settings are cached (read_only, data_only);
-any other workbook, any other pandas version, or any error falls back to pandas' own reader.
-
-This module must not import the `reviewer` package: the sandbox imports it on its own (see sandbox.HEADER).
+Provenance · AI Robotix Hackathon 2026 · pangel1005 · MIT
 """
 from __future__ import annotations
 
@@ -59,8 +48,7 @@ def _finish(rows: list, file_rows_needed) -> list:
 
 
 def install(cache_dir: str | None = None) -> bool:
-    """Wrap pandas' openpyxl sheet reader with the cache. Returns False (and changes nothing) when the installed
-    pandas is not a tested version."""
+    """Wrap pandas' openpyxl sheet reader with the cache."""
     try:
         import pandas as pd
         from pandas.io.excel._openpyxl import OpenpyxlReader
@@ -75,8 +63,8 @@ def install(cache_dir: str | None = None) -> bool:
 
     def get_sheet_data(self, sheet, file_rows_needed=None):
         try:
-            path = getattr(getattr(getattr(self, "handles", None), "handle", None), "name", None)  # opened file
-            path = path if isinstance(path, str) else None  # in-memory buffers are not cached
+            path = getattr(getattr(getattr(self, "handles", None), "handle", None), "name", None)
+            path = path if isinstance(path, str) else None
             if not path or not os.path.isfile(path) or not (self.book.read_only and getattr(self.book, "_data_only", True)):
                 return original(self, sheet, file_rows_needed)
             f = os.path.join(cache_dir, _key(path, sheet.title) + ".pkl")
@@ -89,7 +77,7 @@ def install(cache_dir: str | None = None) -> bool:
                 tmp = f"{f}.{os.getpid()}.tmp"
                 with open(tmp, "wb") as fh:
                     pickle.dump(rows, fh, protocol=pickle.HIGHEST_PROTOCOL)
-                os.replace(tmp, f)  # atomic: parallel writers of the same sheet cannot leave a torn file
+                os.replace(tmp, f)
             return _finish(rows, file_rows_needed)
         except Exception:
             return original(self, sheet, file_rows_needed)

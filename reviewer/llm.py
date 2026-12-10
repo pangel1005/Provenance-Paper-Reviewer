@@ -1,11 +1,6 @@
 """Thin wrapper around the Anthropic Messages API.
 
-* structured JSON output (``output_config.format``) for every stage
-* streaming (long inputs/outputs) with ``get_final_message()``
-* prompt caching of the paper bundle (first user block)
-* server-side refusal fallback (biomedical papers can trip safety classifiers)
-* a manual tool loop for the reproduction agent (``run_python``)
-* token + dollar accounting per call
+Provenance · AI Robotix Hackathon 2026 · pangel1005 · MIT
 """
 from __future__ import annotations
 
@@ -20,7 +15,6 @@ import anthropic
 from . import recording, schemas
 from .jsoncheck import conform, schema_issues, severe
 
-# $ per million tokens: (input, output, cache_read, cache_write_5m)
 PRICES = {
     "claude-opus-5-5": (4.00, 20.00, 0.20, 5.00),
     "claude-sonnet-5-5": (2.00, 10.00, 0.10, 2.50),
@@ -46,7 +40,7 @@ class Usage:
 
     def add(self, model: str, u, stage: str):
         p = PRICES.get(model) or next((v for k, v in PRICES.items() if model.startswith(k)), None)
-        if p is None:  # an unknown Claude model is priced as the dearest; a local model (Ollama) costs nothing
+        if p is None:
             p = PRICES["claude-opus-5-5"] if model.startswith("claude") else (0.0, 0.0, 0.0, 0.0)
         it = getattr(u, "input_tokens", 0) or 0
         ot = getattr(u, "output_tokens", 0) or 0
@@ -68,7 +62,7 @@ class Usage:
             s["cache_read"] += cr
 
     def add_replayed(self, stage: str):
-        """A reply served from a recording: one call, no tokens, no cost."""
+        """A reply served from a recording."""
         with self.lock:
             self.calls += 1
             s = self.by_stage.setdefault(stage, {"calls": 0, "cost_usd": 0.0, "input": 0, "output": 0, "cache_read": 0})
@@ -82,9 +76,7 @@ class Usage:
 
 
 def _loads_lenient(text: str, max_fixes: int = 300) -> dict:
-    """json.loads that repairs the two mistakes a model makes when it writes JSON from a prompt-specified schema:
-    an unescaped double quote inside a string (typically inside a verbatim quote from the paper) and an invalid
-    backslash escape. Each fix is local; anything else is raised unchanged."""
+    """json.loads that repairs the two mistakes a model makes when it writes JSON from a prompt-specified schema."""
     original_error = None
     for _ in range(max_fixes):
         try:
@@ -92,8 +84,7 @@ def _loads_lenient(text: str, max_fixes: int = 300) -> dict:
         except json.JSONDecodeError as e:
             original_error = original_error or e
             if e.msg.startswith(("Expecting ',' delimiter", "Expecting ':' delimiter")):
-                q = text.rfind('"', 0, e.pos)  # the quote that closed the string too early
-                # only when the error comes right after a string closed (a missing comma elsewhere is not "fixed")
+                q = text.rfind('"', 0, e.pos)
                 gap = text[q + 1:e.pos]
                 if (q <= 0 or text[q - 1] == "\\" or gap.strip()
                         or (e.pos < len(text) and text[e.pos] == '"' and gap)):
@@ -114,11 +105,7 @@ _ESCAPES = set('"\\/bfnrt')
 
 
 class _Tolerant:
-    """Last-resort reader for JSON a model wrote from a prompt-specified schema, used only when json.loads and
-    _loads_lenient both fail. A string ends only at a quote the structure can go on from: after a key, a colon; after
-    an object value, a comma followed by the next key (or the closing brace); after an array item, a comma followed
-    by the next value (or the closing bracket). Any other quote is text the model forgot to escape. Invalid escapes
-    keep their character, raw control characters are escaped, missing commas between members are supplied."""
+    """Last-resort reader for JSON a model wrote from a prompt-specified schema, used only when json.loads and _loads_lenient both fail."""
 
     def __init__(self, s: str):
         self.s, self.i = s, 0
@@ -171,7 +158,7 @@ class _Tolerant:
                 elif nxt in _ESCAPES and nxt:
                     raw.append(s[i:i + 2])
                     i += 2
-                else:  # invalid escape: keep the backslash as text
+                else:
                     raw.append("\\\\")
                     i += 1
                 continue
@@ -222,13 +209,13 @@ class _Tolerant:
             c = self.peek()
             if c == ",":
                 self.i += 1
-                if self.peek() == "}":  # trailing comma
+                if self.peek() == "}":
                     self.i += 1
                     return out
             elif c == "}":
                 self.i += 1
                 return out
-            elif c != '"':  # a missing comma before the next key is supplied; anything else is not guessed
+            elif c != '"':
                 self.fail("Expecting ',' delimiter")
 
     def arr(self) -> list:
@@ -260,9 +247,7 @@ def _loads_tolerant(text: str):
 
 
 def _no_thinking(m: dict) -> dict:
-    """An assistant turn without its thinking blocks. A follow-up request with a different output format changes the
-    request prefix that earlier thinking blocks are bound to, so they must be dropped (allowed when the follow-up
-    is a plain-text user turn, not a tool result)."""
+    """An assistant turn without its thinking blocks."""
     if m.get("role") != "assistant" or not isinstance(m.get("content"), list):
         return m
     keep = [c for c in m["content"] if (c.get("type") if isinstance(c, dict) else getattr(c, "type", None))
@@ -336,15 +321,13 @@ def _rebuild_message(r: dict):
 
 
 class Claude:
-    # schemas the API refused to compile for constrained decoding ("grammar too large"); shared by all instances
     _loose_schemas: set = set()
-    strict_output = True  # constrained decoding available (False: schema always given in the prompt)
+    strict_output = True
 
     def __init__(self, model: str, effort: str = "high", usage: Usage | None = None, use_fallbacks: bool = True,
                  max_tokens: int = 64000, log=None, step_effort: str | None = None, base_url: str | None = None,
                  api_key: str | None = None, strict_output: bool = True, timeout: float = 900):
-        """base_url/api_key: another server speaking the Messages API (e.g. Ollama for local models).
-        strict_output=False: always give the JSON schema in the prompt (servers without constrained decoding)."""
+        """base_url/api_key."""
         extra = {k: v for k, v in (("base_url", base_url), ("api_key", api_key)) if v}
         self.client = anthropic.Anthropic(max_retries=4, timeout=timeout, **extra)
         self.strict_output = strict_output
@@ -357,22 +340,19 @@ class Claude:
         self.max_tokens = max_tokens
         self.log = log or (lambda *a, **k: None)
 
-    # ---------------------------------------------------------------- core request
     def _request(self, system: str, messages: list, schema: dict | None, stage: str, tools: list | None = None,
                  tool_choice: dict | None = None, effort: str | None = None, started=None):
-        """One streamed request. `started` (a threading.Event), if given, is set once the response has begun - the
-        moment its prompt prefix is in the cache and an identical-prefix request can read it instead of writing it."""
+        """One streamed request."""
         try:
             return self._request_once(system, messages, schema, stage, tools, tool_choice, effort, started)
         finally:
             if started is not None:
-                started.set()  # also on errors: a waiting request must never hang
+                started.set()
 
     def _request_once(self, system, messages, schema, stage, tools, tool_choice, effort, started):
         output_config = {"effort": effort or self.effort}
         skey = json.dumps(schema, sort_keys=True) if schema is not None else None
         if schema is not None and (not self.strict_output or skey in self._loose_schemas):
-            # schema too large for constrained decoding on this model: ask for it in the prompt and parse the text
             system = system + LOOSE_JSON_NOTE + json.dumps(schema, separators=(",", ":"))
         elif schema is not None:
             output_config["format"] = {"type": "json_schema", "schema": schemas.for_api(schema)}
@@ -383,13 +363,12 @@ class Claude:
             if tool_choice:
                 kwargs["tool_choice"] = tool_choice
         rec = recording.RECORDER
-        if rec is not None and rec.replaying:  # a recorded run: the reply comes from the recording, never the network
+        if rec is not None and rec.replaying:
             try:
                 r = rec.get("anthropic", stage, kwargs)
             except recording.ReplayMiss:
                 if "format" not in output_config:
                     raise
-                # the recorded run had to give this schema in the prompt ("grammar too large"): do the same
                 self._loose_schemas.add(skey)
                 return self._request_once(system, messages, schema, stage, tools, tool_choice, effort, started)
             msg = _rebuild_message(r)
@@ -406,7 +385,7 @@ class Claude:
                           if self.use_fallbacks else self.client.messages.stream(**kwargs))
                 with stream as s:
                     if started is not None:
-                        next(iter(s), None)  # the first event (message_start): the prefix is cached by now
+                        next(iter(s), None)
                         started.set()
                     msg = s.get_final_message()
                 break
@@ -415,7 +394,6 @@ class Claude:
                     self.log(f"  fallbacks not accepted ({e.message[:120]}); retrying without them")
                     self.use_fallbacks = False
                     continue
-                # decided per request, not by the shared set: concurrent calls may all get this error at once
                 if "format" in output_config and "grammar is too large" in str(e).lower():
                     if skey not in self._loose_schemas:
                         self.log(f"  [{stage}] schema too large for strict output on {self.model}; "
@@ -442,8 +420,7 @@ class Claude:
 
     @staticmethod
     def _parse_json(text: str, tolerant: bool = False) -> dict:
-        """tolerant: when the local repairs fail too, read it with _Tolerant (the last resort, after a corrected copy
-        was already asked for)."""
+        """Parse a model's JSON answer, tolerating code fences and stray text."""
         text = text.strip()
         try:
             return json.loads(text)
@@ -459,8 +436,7 @@ class Claude:
             raise
 
     def _valid_json(self, text: str, schema: dict):
-        """(data, why): the JSON object in `text`, conformed, if it parses and has no structural schema damage;
-        otherwise (None, the reason it was not usable)."""
+        """Parse and validate an answer against its schema: returns (data, why it failed)."""
         if "{" not in text:
             return None, "no JSON"
         try:
@@ -469,13 +445,12 @@ class Claude:
             return None, f"unparseable JSON ({e.msg} at char {e.pos})"
         issues = schema_issues(data, schema)
         if severe(issues):
-            top = [i for i in issues if severe([i])]  # the structural ones decide; show them first
+            top = [i for i in issues if severe([i])]
             return None, "schema issues: " + "; ".join(top[:3])
         return conform(data, schema), ""
 
     def _json_or_retry(self, system: str, messages: list, msg, schema: dict, stage: str, tools: list | None = None):
-        """Parse the final JSON; if it is malformed (possible when the schema had to be given in the prompt), ask once
-        for a corrected copy. `messages` must already end with the assistant turn that produced `msg`."""
+        """Parse the final JSON."""
         try:
             data = self._parse_json(self._text(msg))
             issues = schema_issues(data, schema)
@@ -498,7 +473,7 @@ class Claude:
         try:
             data = self._parse_json(self._text(msg2), tolerant=True)
         except json.JSONDecodeError as e:
-            try:  # the corrected copy is no better: read the first reply as far as the structure allows
+            try:
                 data = self._parse_json(self._text(msg), tolerant=True)
                 self.log(f"  [{stage}] corrected copy unreadable too; first reply read with the tolerant parser")
             except json.JSONDecodeError:
@@ -508,12 +483,11 @@ class Claude:
             self.log(f"  [{stage}] {len(issues)} schema issue(s) left after the corrected copy; fixed deterministically")
         return conform(data, schema)
 
-    # ---------------------------------------------------------------- structured single call (+ repair turns)
     supports_started_signal = True
 
     def structured(self, system: str, user_blocks: list, schema: dict, stage: str, effort: str | None = None,
                    started=None):
-        """Returns (parsed_json, conversation) so the caller can append a repair turn. `started`: see _request."""
+        """Returns (parsed_json, conversation) so the caller can append a repair turn."""
         messages = [{"role": "user", "content": user_blocks}]
         msg = self._request(system, messages, schema, stage, effort=effort,
                             **({"started": started} if started is not None else {}))
@@ -524,22 +498,20 @@ class Claude:
 
     def continue_structured(self, system: str, messages: list, user_text: str, schema: dict, stage: str,
                             tools: list | None = None, effort: str | None = None):
-        # a follow-up turn may use a different output schema (e.g. the small citation patch): see _no_thinking
         messages = [_no_thinking(m) for m in messages] + [{"role": "user", "content": user_text}]
-        tools = [RUN_PYTHON_TOOL] if tools else None  # keep the tool list identical to the agent turn
+        tools = [RUN_PYTHON_TOOL] if tools else None
         msg = self._request(system, messages, schema, stage, tools=tools,
                             tool_choice={"type": "none"} if tools else None, effort=effort)
         messages.append({"role": "assistant", "content": msg.content})
         return self._json_or_retry(system, messages, msg, schema, stage, tools), messages
 
-    # ---------------------------------------------------------------- agent loop with run_python
     supports_late_context = True
 
     supports_split_final = True
 
     def _final_part(self, system: str, messages: list, schema: dict, note: str, stage: str, tools: list, effort):
         final = messages + [{"role": "user", "content": note}]
-        try:  # keeping the earlier reasoning saves the model from re-deriving it
+        try:
             msg = self._request(system, final, schema, stage, tools=tools, tool_choice={"type": "none"}, effort=effort)
         except LLMError as e:
             if "thinking" not in str(e).lower():
@@ -553,20 +525,14 @@ class Claude:
 
     def agent(self, system: str, user_blocks: list, schema: dict, sandbox, stage: str, max_steps: int = 14,
               trace: list | None = None, late_context=None, final_parts: tuple | None = None):
-        """Two phases.
-        1. Tool loop: the model runs Python with run_python, with no output format, and replies DONE when finished.
-        2. Final answer: one call with no tool choice and the strict JSON schema, so the API guarantees valid JSON.
-           (The review schema plus a free tool choice is too large for constrained decoding on small models; the
-           schema alone compiles.)
-        `late_context`, if given, is a callable returning text (e.g. the claims, extracted by a parallel call) that
-        is added to the first tool result, or after a first DONE; so the agent can start before that text exists."""
+        """The reproduction agent: runs Python until it replies DONE, then writes the review."""
         tools = [RUN_PYTHON_TOOL]
         messages = [{"role": "user", "content": user_blocks}]
         steps = 0
         pending = late_context
         while True:
             exhausted = steps >= max_steps
-            if exhausted:  # tool results are the last message: add the instruction to it
+            if exhausted:
                 if isinstance(messages[-1]["content"], str):
                     messages[-1]["content"] = [{"type": "text", "text": messages[-1]["content"]}]
                 messages[-1]["content"].append({"type": "text", "text": "The tool budget is exhausted. Do not call "
@@ -581,7 +547,7 @@ class Claude:
                      "content": "Your tool call was truncated (max_tokens). Send a shorter script."} for c in calls]})
                 continue
             if not calls:
-                if pending is not None:  # finished before seeing the late context: give it, allow more checks
+                if pending is not None:
                     messages.append({"role": "user", "content": pending() + "\n\nRun more checks with run_python "
                                      "if these claims need them; otherwise reply DONE."})
                     pending = None
@@ -610,7 +576,6 @@ class Claude:
                 results.append({"type": "text", "text": pending()})
                 pending = None
             messages.append({"role": "user", "content": results})
-        # the model may have written the review already instead of DONE: keep it if it is valid and complete
         text = self._text(msg)
         early, why = self._valid_json(text, schema)
         self.log(f"    [{sandbox.paper_id[:18]}] {steps} step(s) done; final answer "
@@ -618,13 +583,8 @@ class Claude:
                     f"requested with the strict schema (last reply: {len(text):,} chars, {why})"))
         if early is not None:
             return early, messages
-        # phase 2: the final JSON, schema-constrained (if the API rejects earlier thinking blocks because the output
-        # format changed, they are dropped: allowed, as the last assistant turn is text only). Effort as
-        # before the split: the step effort when the model stopped on its own, the full effort after the budget ran out.
         effort = self.effort if steps >= max_steps else self.step_effort
         if final_parts:
-            # the answer is long and output tokens set the pace: its parts are written by parallel calls that read
-            # the same cached conversation, then joined. The returned conversation ends with the joined answer.
             from concurrent.futures import ThreadPoolExecutor
             with ThreadPoolExecutor(max_workers=len(final_parts)) as ex:
                 futs = [ex.submit(self._final_part, system, messages, part, FINAL_PART_NOTES[i] + FINAL_ANSWER_NOTE,
@@ -636,7 +596,7 @@ class Claude:
                 {"role": "user", "content": FINAL_ANSWER_NOTE},
                 {"role": "assistant", "content": [{"type": "text", "text": json.dumps(joined, ensure_ascii=False)}]}]
         final = messages + [{"role": "user", "content": FINAL_ANSWER_NOTE}]
-        try:  # keeping the earlier reasoning saves the model from re-deriving it
+        try:
             msg = self._request(system, final, schema, stage, tools=tools, tool_choice={"type": "none"}, effort=effort)
         except LLMError as e:
             if "thinking" not in str(e).lower():

@@ -1,6 +1,7 @@
-"""Per-paper review pipeline: ingest -> deterministic checks -> [claim extraction | two error-hunt calls |
-reproduction agent], all concurrent -> citation verification (+1 patch repair) -> second referee -> calibrated
-post-processing -> dossier files."""
+"""Per-paper review pipeline.
+
+Provenance · AI Robotix Hackathon 2026 · pangel1005 · MIT
+"""
 from __future__ import annotations
 
 import copy
@@ -33,8 +34,7 @@ def _count_cites(obj) -> int:
 
 
 def _uncited(data: dict) -> list:
-    """Paths of findings that must carry evidence but came back with no citation at all (a cheaper model writing
-    JSON from a prompt-specified schema sometimes leaves the arrays empty)."""
+    """Paths of findings that must carry evidence but came back with no citation."""
     out = []
     for i, e in enumerate(data.get("evidence_check", []) or []):
         for j, x in enumerate(e.get("evidence", []) or []):
@@ -51,8 +51,7 @@ def _uncited(data: dict) -> list:
 
 
 def _verify_with_repair(llm, data, convo, resolver, schema, stage, system, audit, tools=False, effort="low"):
-    """Verify citations; if some fail or findings have none, ask the model once for replacement citations (a small
-    patch, not the whole answer again) and add those that verify."""
+    """Verify citations."""
     first = copy.deepcopy(data)
     a1: list = []
     kept1 = verify_citations(first, resolver, a1)
@@ -67,11 +66,11 @@ def _verify_with_repair(llm, data, convo, resolver, schema, stage, system, audit
         lines += ("\n" if lines else "") + "\n".join(f"- at {m}: NO citation given -> add verbatim citation(s)"
                                                      for m in missing[:40])
     audit.extend(a1)
-    try:  # patch-style repair: the model returns only the replacement citations, not the whole answer again
+    try:
         patch, _ = llm.continue_structured(system, convo, prompts.REPAIR_PATCH_TASK.format(failures=lines),
                                            schemas.REPAIR_PATCH, stage + "_repair", tools=[1] if tools else None,
                                            effort=effort)
-    except Exception as e:  # repair is best-effort
+    except Exception as e:
         audit.append({"where": stage, "repair_error": str(e)[:300]})
         return first, convo
     added = 0
@@ -90,7 +89,7 @@ def _verify_with_repair(llm, data, convo, resolver, schema, stage, system, audit
 
 
 def _at_path(obj, path: str):
-    """Follow a path such as 'evidence_check[2].evidence[0]' into nested dicts/lists; None if it does not exist."""
+    """Follow a path such as 'evidence_check[2].evidence[0]' into nested dicts/lists."""
     for name, idx in re.findall(r"([A-Za-z_]\w*)|\[(\d+)\]", path.split(" (")[0]):
         try:
             obj = obj[name] if name else obj[int(idx)]
@@ -99,7 +98,6 @@ def _at_path(obj, path: str):
     return obj
 
 
-# fixed sentences the pipeline itself writes into a dossier, in the language of the review (prompts.LANG)
 _ES = {
     "The review produced no evaluation for this claim.": "La revisión no evaluó esta afirmación.",
     "[Automatically downgraded: none of the cited evidence could be located verbatim in the supplied materials.] ":
@@ -141,7 +139,7 @@ _DEC_ES = {"Accept": "Aceptar", "Minor revision": "Revisión menor", "Major revi
 
 
 def _t(text: str, **kw) -> str:
-    """A fixed sentence in the review's language; English stays byte-for-byte what it always was."""
+    """A fixed sentence in the review's language."""
     if prompts.LANG == "es":
         text = _ES.get(text, text)
         kw = {k: _DEC_ES.get(v, v) if isinstance(v, str) else v for k, v in kw.items()}
@@ -188,9 +186,7 @@ def _numbers(text: str) -> set:
 
 
 def _rounding_only(p: dict) -> bool:
-    """The problem compares exactly two numbers, and the coarser one is the finer one rounded (4% and 4.1%;
-    9.3 and 9.26). The rules call a difference explained by rounding alone minor."""
-    # labels are not values: "Table 4", "Fig. 2", "p. 5", "C3", "step 02"
+    """The problem compares two numbers that differ only by rounding (4% and 4.1%)."""
     text = re.sub(r"\b(?:Tables?|Fig(?:ure)?s?\.?|Extended Data Fig\.?|Supplementary|S|p|pp|page|step|row|column|line|"
                   r"lines|C|H|Section)\.?\s*S?\d+[A-Za-z]?\b", " ", p.get("problem", ""))
     vals = {(n.replace(",", ""), unit) for n, unit in re.findall(r"(?<![\w.])(\d[\d,]*(?:\.\d+)?)(?![\d\w])\s*(%?)", text)}
@@ -208,8 +204,7 @@ def _rounding_only(p: dict) -> bool:
 
 
 def _same_problem(a: dict, b: dict) -> bool:
-    """Two findings are one problem when they name a number in common and quote the same passage (six or more
-    consecutive words in common): the main review and the error hunt often report the same thing twice."""
+    """Two findings are one problem when they name a number in common and quote the same passage (six or more consecutive words in common)."""
     def grams(x):
         out = set()
         for c in x.get("citations", []):
@@ -221,8 +216,7 @@ def _same_problem(a: dict, b: dict) -> bool:
 
 
 def tidy_problems(review: dict, log_notes: list) -> dict:
-    """Deterministic clean-up after the second referee: merge findings that report the same problem (the most
-    severe copy stays, with the citations of both), and lower to minor a problem explained by rounding alone."""
+    """Deterministic clean-up after the second referee."""
     kept: list = []
     for p in review.get("documented_problems", []):
         twin = next((k for k in kept if _same_problem(k, p)), None)
@@ -251,10 +245,7 @@ DECISION_ORDER = ["Accept", "Minor revision", "Major revision", "Reject"]
 
 def verify_problems(llm, paper_id: str, review: dict, log_notes: list, log=print, design: str = "",
                     claims: list | None = None) -> dict:
-    """Independent second referee: sees each documented problem with only its (already verified) quotes and
-    confirms it, lowers its severity, or rejects it. One small call; cuts false alarms and fixes severities.
-    With `claims` (--link-claims) it also says which claims each kept problem bears on and whether it contradicts
-    one; the error hunt runs before the claims exist, so its problems are otherwise not tied to any claim."""
+    """Independent second referee."""
     probs = review.get("documented_problems", [])
     if not probs:
         return review
@@ -270,7 +261,7 @@ def verify_problems(llm, paper_id: str, review: dict, log_notes: list, log=print
     try:
         out, _ = llm.structured(prompts.VERIFY_SYSTEM, [{"type": "text", "text": task}],
                                 schemas.VERIFY_LINKED if known else schemas.VERIFY, "verify", effort="medium")
-    except Exception as e:  # the review stands as it is
+    except Exception as e:
         log_notes.append(f"problem verification skipped ({type(e).__name__})")
         return review
     by_idx = {x.get("index"): x for x in out.get("items", []) if isinstance(x.get("index"), int)}
@@ -281,7 +272,7 @@ def verify_problems(llm, paper_id: str, review: dict, log_notes: list, log=print
             kept.append(p)
             continue
         if v.get("verdict") == "duplicate" and not _has_kept_twin(i, p, probs, by_idx):
-            v = dict(v, verdict="confirmed")  # its twin was dropped too (or is not on the list): one copy stays
+            v = dict(v, verdict="confirmed")
         if v.get("verdict") in ("not_shown", "duplicate"):
             log_notes.append(f"problem dropped by verifier ({v.get('verdict')}): {p.get('problem', '')[:90]} "
                              f"({v.get('reason', '')[:120]})")
@@ -303,22 +294,11 @@ def verify_problems(llm, paper_id: str, review: dict, log_notes: list, log=print
 
 
 def calibrate_recommendation(claims: list, review: dict, log_notes: list) -> dict:
-    """Deterministic bounds on the recommendation so it follows the review's own findings.
-
-    floor:   critical problem, or a primary claim Not supported  -> at least Major revision
-             major problem, any claim Not supported, or a failed reproduction -> at least Minor revision
-    ceiling: Major revision / Reject need strong evidence - a critical problem, a primary claim labelled
-             Contradicted, or a failed reproduction of a primary claim; otherwise at most Minor revision
-             (measured on 141 saved reviews: the model's own decision was Major revision for 86% of the unmodified
-             papers and 96% of the planted copies, while a Contradicted primary claim occurred in 52% vs 94%)
-    >= 1/3 of claims Cannot be assessed -> confidence at most Medium
-    """
+    """Deterministic bounds on the recommendation so it follows the review's own findings."""
     rec = review.setdefault("recommendation", {})
     probs = review.get("documented_problems", [])
     ev = review.get("evidence_check", [])
     primary = {c["id"] for c in claims if c.get("importance") == "primary"}
-    # claim level: a claim cannot stay "Supported" when the review itself documents a major/critical problem with it
-    # or a failed reproduction of it (the prompt's own rule, enforced)
     flagged: dict = {}
     for p in probs:
         if p.get("severity") in ("major", "critical"):
@@ -389,21 +369,12 @@ RUBRIC_LABELS = ("Verified", "Contradicted", "Cannot be assessed")
 
 
 def assign_rubric_labels(review: dict) -> dict:
-    """Map each four-level verdict to the judging rubric's three labels, deterministically:
-
-    Supported -> Verified; Not supported -> Contradicted; Cannot be assessed -> Cannot be assessed;
-    Partially supported -> Contradicted only when something directly contradicts the claim: cited evidence the model
-    marked "contradicts", a failed reproduction of it, or a critical documented problem tied to it. Otherwise
-    Verified, with the caveat in `label_basis` (a major problem tied to a claim is often about a side number -
-    a table row, a denominator - not the claim itself; on the starter papers that rule over-called Contradicted).
-    The four-level verdict stays in `verdict`."""
+    """Map each four-level verdict to the judging rubric's three labels, deterministically."""
     probs = review.get("documented_problems", [])
     critical = {cid for p in probs if p.get("severity") == "critical" for cid in (p.get("claim_ids") or [])}
-    # --link-claims: the second referee judged that a major/critical problem contradicts the claim as stated
     referee = {cid for p in probs if p.get("severity") in ("major", "critical")
                for cid in (p.get("contradicts_claims") or [])}
     major = {cid for p in probs if p.get("severity") == "major" for cid in (p.get("claim_ids") or [])}
-    # a failed check counts against a claim only if it is a real recomputation: one that cites a reproduction output
     failed = {cid for x in review.get("data_code_check", {}).get("failed", []) or []
               if any(str(c.get("source", "")).startswith("repro/") for c in x.get("citations") or [])
               for cid in (x.get("claim_ids") or [])}
@@ -430,7 +401,7 @@ def assign_rubric_labels(review: dict) -> dict:
 
 
 def _limit_words(text: str, n: int = 150) -> str:
-    """The dossier summary must be <=150 words: cut at the last full sentence that fits."""
+    """The dossier summary must be <=150 words."""
     words = text.split()
     if len(words) <= n:
         return text
@@ -475,8 +446,7 @@ class _Paper:
 
 
 def text_layer_warning(bundle) -> str:
-    """A warning when the main PDF has (almost) no text layer - a scanned paper. Its text cannot be read or quoted,
-    so citations into it cannot be verified (no OCR engine is used). Same threshold as `revisar.py --check`."""
+    """A warning when the main PDF has (almost) no text layer - a scanned paper."""
     doc = getattr(bundle, "main_pdf", None)
     pages = list(getattr(doc, "pages", []) or [])
     if not pages:
@@ -497,7 +467,7 @@ def _prepare(folder: Path, repro: Path, cfg: dict) -> _Paper:
                           f"{' locator=' + h['citation'].get('locator', '') if h['citation'].get('locator') else ''} "
                           f"quote=\"{h['citation']['quote'][:160]}\"" for h in leads) or "- none"
     text = bundle_for_prompt(b, cfg.get("max_profile_chars", 60_000))
-    try:  # rule 5(a)(ii): what the paper itself cites, and whether the folder holds it (offline, no model call)
+    try:
         res = cited_resources(b)
     except Exception:
         res = []
@@ -509,7 +479,7 @@ def _prepare(folder: Path, repro: Path, cfg: dict) -> _Paper:
 
 
 def _hunt_models(cfg: dict, default: str) -> dict:
-    """--hunt-model: one model for both hunt calls, or 'numbers=m1,wording=m2' for a model per call."""
+    """The models of the error hunt (--hunt-model)."""
     hm = cfg.get("hunt_model")
     if not hm:
         return {}
@@ -518,10 +488,9 @@ def _hunt_models(cfg: dict, default: str) -> dict:
 
 
 def _start_hunts(p: _Paper, cfg: dict, stage_llm, default_model: str, pool) -> list:
-    """Independent error hunt: two short focused calls (numbers, wording) that need only the bundle, so they start
-    right after ingest and run alongside everything else."""
+    """Independent error hunt."""
     futures = []
-    first: dict = {}  # model -> Event set when that model's first hunt has begun responding
+    first: dict = {}
     for name, model in _hunt_models(cfg, default_model).items():
         task = prompts.HUNT_TASK.format(paper_id=p.bundle.paper_id, focus_name=name, focus=prompts.HUNT_FOCI[name],
                                         leads=p.leads_txt, max_items=cfg.get("hunt_items", 8))
@@ -530,10 +499,10 @@ def _start_hunts(p: _Paper, cfg: dict, stage_llm, default_model: str, pool) -> l
                 cfg.get("hunt_effort", "medium"))
         if not getattr(x, "supports_started_signal", False):
             futures.append(pool.submit(x.structured, *args))
-        elif model not in first:  # the first hunt writes the paper prefix to the prompt cache
+        elif model not in first:
             first[model] = threading.Event()
             futures.append(pool.submit(x.structured, *args, started=first[model]))
-        else:  # same model, same prefix: start once the first has begun, and read the cache instead of writing it
+        else:
             futures.append(pool.submit(_after, first[model], x.structured, *args))
     return futures
 
@@ -547,7 +516,7 @@ def _extract_claims(llm, p: _Paper, cfg: dict, audit: list) -> dict:
     extract, convo = llm.structured(prompts.SYSTEM, [p.bundle_block, {"type": "text", "text": prompts.EXTRACT_TASK.format(
         paper_id=p.bundle.paper_id)}], schemas.EXTRACT, "extract", effort=cfg.get("extract_effort"))
     extract, _ = _verify_with_repair(llm, extract, convo, p.resolver, schemas.EXTRACT, "extract", prompts.SYSTEM, audit)
-    for i, c in enumerate(extract.get("claims", []), start=1):  # normalise ids
+    for i, c in enumerate(extract.get("claims", []), start=1):
         c["id"] = c.get("id") or f"C{i}"
     return extract
 
@@ -560,8 +529,7 @@ def _claims_text(claims: list) -> str:
 
 def _review_with_agent(llm, p: _Paper, cfg: dict, folder: Path, repro: Path, trace: list, audit: list,
                        extract_future) -> tuple[dict, dict]:
-    """Reproduction agent + review JSON. With a Claude client the agent starts before the claims exist: they are
-    handed over in its first tool result (the extraction runs in parallel); otherwise it waits for them."""
+    """Reproduction agent + review JSON."""
     b = p.bundle
     late = getattr(llm, "supports_late_context", False)
     if late:
@@ -591,9 +559,7 @@ def _review_with_agent(llm, p: _Paper, cfg: dict, folder: Path, repro: Path, tra
 
 
 def _has_kept_twin(i: int, p: dict, probs: list, by_idx: dict) -> bool:
-    """A problem the referee calls a duplicate is dropped only while a copy of it stays. Its copies are the problems
-    that share a quoted passage with it or most of its wording. If a copy is kept, this one goes. If its only copies
-    are themselves called duplicates (two findings each named the copy of the other), the first of them stays."""
+    """A problem the referee calls a duplicate is dropped only while a copy of it stays."""
     def verdict(j):
         return (by_idx.get(j) or {}).get("verdict")
     def quotes(x):
@@ -618,12 +584,10 @@ def _merge_hunts(review: dict, futures: list, p: _Paper, audit: list, notes: lis
             hunt, _ = fut.result(timeout=1200)
             verify_citations(hunt, p.resolver, audit)
             extra += [x for x in hunt.get("problems", []) if x.get("citations")]
-        except Exception as e:  # the main review stands on its own
+        except Exception as e:
             notes.append(f"independent error hunt part skipped ({type(e).__name__}: {str(e)[:120]})")
     for x in extra:
         x["found_by"] = "independent error hunt"
-        # the hunt runs before the claims are extracted and never sees them: any claim id it writes is invented.
-        # Problems are tied to claims only by the second referee (--link-claims), against the real list.
         x["claim_ids"] = []
     review["documented_problems"] = review.get("documented_problems", []) + extra
     return len(extra)
@@ -659,12 +623,7 @@ def _verified_resources(p: _Paper) -> list:
 
 
 def review_paper(folder: Path, out_root: Path, make_llm, cfg: dict, log=print) -> dict:
-    """Review one paper folder and write dossier.json / dossier.md / citation_audit.json / repro/.
-
-    Timeline (calls on one line run concurrently):
-      ingest -> [claim extraction | error hunt: numbers | error hunt: wording | reproduction agent]
-             -> citation verification (+ patch repair) -> merge hunt -> second referee -> calibration -> files
-    """
+    """Review one paper folder and write dossier.json / dossier.md / citation_audit.json / repro/."""
     t0 = time.time()
     folder = Path(folder)
     out = out_root / folder.name
@@ -675,7 +634,7 @@ def review_paper(folder: Path, out_root: Path, make_llm, cfg: dict, log=print) -
     notes: list = []
     extract = None
     llm = make_llm()
-    side: list = []  # stage-specific model instances (cascade); they share llm.usage for cost accounting
+    side: list = []
     pool = ThreadPoolExecutor(max_workers=4)
 
     def stage_llm(model):
@@ -720,7 +679,7 @@ def review_paper(folder: Path, out_root: Path, make_llm, cfg: dict, log=print) -
         err = f"{type(e).__name__}: {e}"
         log(f"[{folder.name}] ERROR: {err}")
         (out / "error.txt").write_text(traceback.format_exc(), encoding="utf-8")
-        if extract is None:  # the review failed after the extraction finished: keep its summary and claims
+        if extract is None:
             try:
                 fut = locals().get("extract_future")
                 extract = fut.result(timeout=0) if fut is not None and fut.done() else None
@@ -747,7 +706,7 @@ def review_paper(folder: Path, out_root: Path, make_llm, cfg: dict, log=print) -
 
 
 def _write_whole(path: Path, text: str) -> None:
-    """Write through a temporary file: a run stopped half-way never leaves a truncated dossier behind."""
+    """Write through a temporary file."""
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(text, encoding="utf-8")
     os.replace(tmp, path)
@@ -756,7 +715,7 @@ def _write_whole(path: Path, text: str) -> None:
 def _write_outputs(out: Path, folder: Path, dossier: dict, audit: list, extract, trace: list, log) -> None:
     try:
         md = render_dossier(dossier)
-    except Exception as e:  # a dossier must always be written: fall back rather than lose the paper
+    except Exception as e:
         log(f"[{folder.name}] ERROR rendering the dossier: {type(e).__name__}: {e}")
         (out / "error.txt").write_text(traceback.format_exc(), encoding="utf-8")
         run = dossier.get("run", {})
@@ -770,8 +729,7 @@ def _write_outputs(out: Path, folder: Path, dossier: dict, audit: list, extract,
 
 
 def relocate_citations(d: dict, resolver: CitationResolver) -> int:
-    """Find every PDF citation of a saved dossier again with the current reader: its page and section follow any
-    fix to how the PDF is read. The quote is not changed, and one that is no longer found keeps its old location."""
+    """Find every PDF citation of a saved dossier again with the current reader."""
     changed = 0
 
     def walk(x):
@@ -792,9 +750,7 @@ def relocate_citations(d: dict, resolver: CitationResolver) -> int:
 
 
 def refinalize_dossier(folder: Path, out_root: Path, log=print) -> dict | None:
-    """Re-use an existing dossier.json (from an earlier run of this pipeline) without calling the model again:
-    refresh the deterministic parts (resource signals, recommendation calibration) and re-render it.
-    Returns None if there is no usable dossier (missing, or written by the error fallback)."""
+    """Re-use an existing dossier.json (from an earlier run of this pipeline) without calling the model again."""
     folder = Path(folder)
     out = out_root / folder.name
     path = out / "dossier.json"
@@ -806,7 +762,7 @@ def refinalize_dossier(folder: Path, out_root: Path, log=print) -> dict | None:
             return None
         bundle = load_paper(folder)
         signals = shared_resource_signals(bundle)
-    except Exception as e:  # a damaged dossier is not reused: the paper is reviewed again
+    except Exception as e:
         log(f"[{folder.name}] the saved dossier cannot be reused ({type(e).__name__}); reviewing the paper again")
         return None
     d["shared_resource_signals"] = signals
@@ -822,7 +778,7 @@ def refinalize_dossier(folder: Path, out_root: Path, log=print) -> dict | None:
 
 
 def write_fallback_dossier(folder: Path, out_root: Path, error: str) -> dict:
-    """Last resort used by the runner if review_paper itself raised: every paper must have a dossier."""
+    """Last resort used by the runner if review_paper itself raised."""
     out = out_root / Path(folder).name
     out.mkdir(parents=True, exist_ok=True)
     d = _fallback_dossier(Path(folder).name, None, error)

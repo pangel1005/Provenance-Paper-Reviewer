@@ -1,8 +1,6 @@
-"""Re-check a finished run without any model call: every citation of every dossier and of the collection summary is
-looked up again, word for word, in the file it names (on the page it names, for a PDF), and the input files are
-compared with the SHA-256 fingerprints the run recorded.
+"""Re-check a finished run without any model call.
 
-    python revisar.py --collection <papers> --out <run folder> --audit
+Provenance · AI Robotix Hackathon 2026 · pangel1005 · MIT
 """
 from __future__ import annotations
 
@@ -17,7 +15,7 @@ SKIP_DIRS = {".git", "__MACOSX", "__pycache__"}
 
 
 def fingerprints(folder: Path) -> dict:
-    """{relative path: sha256} of every file in a paper folder (hidden and system folders skipped)."""
+    """{relative path."""
     out = {}
     for p in sorted(folder.rglob("*")):
         if not p.is_file() or any(part in SKIP_DIRS or part.startswith(".") for part in p.relative_to(folder).parts):
@@ -44,8 +42,7 @@ def _citations(obj, path=""):
 
 
 def _paper_folder(collection: Path, out_root: Path, pid: str, cited: bool = True) -> Path | None:
-    """The folder the run read for this paper: its copy completed with fetched cited files, if any (for citations),
-    else the paper folder in the collection, or the collection itself when it is a single paper."""
+    """The folder the run read for this paper."""
     cands = ([out_root / "_with_cited" / pid] if cited else []) + [collection / pid]
     for cand in cands:
         if cand.is_dir():

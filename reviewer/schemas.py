@@ -1,4 +1,7 @@
-"""JSON schemas for each stage's structured output."""
+"""JSON schemas for each stage's structured output.
+
+Provenance · AI Robotix Hackathon 2026 · pangel1005 · MIT
+"""
 
 VERDICTS = ["Supported", "Partially supported", "Not supported", "Cannot be assessed"]
 DECISIONS = ["Accept", "Minor revision", "Major revision", "Reject"]
@@ -87,8 +90,6 @@ REVIEW = _obj({
     }),
 })
 
-# The final review is written in two parts at the same time (two calls on the same cached conversation):
-# the verdict on each claim with the recommendation, and the findings. Together they are REVIEW.
 REVIEW_PARTS = (
     _obj({k: REVIEW["properties"][k] for k in ("evidence_check", "recommendation")}),
     _obj({k: REVIEW["properties"][k] for k in ("data_code_check", "documented_problems", "missing_information",
@@ -117,7 +118,6 @@ VERIFY = _obj({"items": {"type": "array", "items": _obj({
     "severity": {"type": "string", "enum": ["critical", "major", "minor"]},
     "reason": S})}})
 
-# the same, also linking each problem to the claims it bears on (--link-claims)
 VERIFY_LINKED = _obj({"items": {"type": "array", "items": _obj({
     "index": I,
     "verdict": {"type": "string", "enum": ["confirmed", "overstated", "not_shown", "duplicate"]},
@@ -133,9 +133,6 @@ REPAIR_PATCH = _obj({"fixes": {"type": "array", "items": _obj({
     "citations": CITES})}})
 
 
-# ---------------------------------------------------------------- compact form for the API
-# The expanded REVIEW schema compiles to a grammar that is "too large" for constrained decoding on Haiku; with the
-# repeated sub-objects defined once and referenced, it compiles, so the API guarantees valid JSON.
 _SHARED = {"Citation": CITATION, "CheckItem": CHECK_ITEM, "Problem": PROBLEM}
 
 
@@ -158,7 +155,6 @@ def for_api(schema: dict) -> dict:
     if not used:
         return schema
     defs = {k: rep(v, top=True) for k, v in _SHARED.items()}
-    # a definition may itself reference another (Problem -> Citation)
     need = set(used)
     for k in list(used):
         need |= {d for d in _SHARED if f'"#/$defs/{d}"' in json.dumps(defs[k])}

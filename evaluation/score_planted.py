@@ -1,15 +1,6 @@
-"""Score a run on a planted-error collection: was each planted error reported as a problem?
+"""Score a run on a planted-error collection.
 
-    python evaluation/score_planted.py --out outputs/planted1 --key ../planted_test/planted_answer_key.json [--json]
-
-An error counts as detected when a documented problem, a failed data/code check, a 'contradicts'/'limits'
-evidence item or an automated check mentions the planted value (the number that is in "replace" but not in
-"find") - a strict, transparent heuristic. Only papers that have a dossier in --out are scored.
-
-Also reported: whether the claim the review ties to each planted error is labelled Contradicted (the judging
-rubric's label). To compare models/settings: severity given to each detected error, how many major/critical
-problems do not match any planted error (candidates for false alarms - some are real problems of the original
-paper), citations kept/rejected, time, calls and tokens.
+Provenance · AI Robotix Hackathon 2026 · pangel1005 · MIT
 """
 import argparse
 import copy
@@ -37,8 +28,7 @@ def problem_items(d: dict) -> list[tuple[str, str]]:
 
 
 def planted_numbers(e: dict) -> list[str]:
-    """Patterns that identify the planted error: the spec's "match" regexes (for wording errors), else the numbers
-    that are in "replace" but not in "find"."""
+    """Patterns that identify the planted error."""
     if e.get("match"):
         return ["re:" + m for m in e["match"]]
     return [n for n in re.findall(r"\d+(?:\.\d+)?", e["replace"]) if n not in re.findall(r"\d+(?:\.\d+)?", e["find"])]
@@ -50,10 +40,9 @@ def mentions(text: str, nums: list[str]) -> bool:
 
 
 def claims_hit(d: dict, nums: list[str]) -> tuple[list, list]:
-    """Claims that the review ties to the planted error (through a problem, a failed check or an evidence item that
-    mentions it), and those of them labelled Contradicted - the rubric's measure."""
+    """Claims the review ties to the planted error, and which of them changed label."""
     r = d.get("review", {})
-    if any("label" not in e for e in r.get("evidence_check", [])):  # dossier from before the rubric labels
+    if any("label" not in e for e in r.get("evidence_check", [])):
         from reviewer.pipeline import assign_rubric_labels
         r = copy.deepcopy(r)
         assign_rubric_labels(r)
@@ -98,7 +87,7 @@ def score(out: Path, key: list) -> dict:
                      if not mentions(x["problem"] + " " + " ".join(c.get("quote", "") for c in x.get("citations", [])), nums)]
         run = d.get("run", {})
         u = run.get("usage", {})
-        verdicts = {}  # rubric label (finer verdict)
+        verdicts = {}
         for ev in d.get("review", {}).get("evidence_check", []):
             k = f"{ev.get('label', '?')} ({ev.get('verdict')})"
             verdicts[k] = verdicts.get(k, 0) + 1

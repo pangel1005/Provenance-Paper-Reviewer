@@ -1,6 +1,6 @@
 """Google Gemini backend with the same interface as ``llm.Claude``.
 
-Key read from GEMINI_API_KEY (or GOOGLE_API_KEY). Never written to disk.
+Provenance · AI Robotix Hackathon 2026 · pangel1005 · MIT
 """
 from __future__ import annotations
 
@@ -16,10 +16,6 @@ from google.genai import types
 
 from .llm import LLMError, Usage
 
-# $ per million tokens (input, output incl. thinking, cached input). Gemini list prices vary by model and
-# tier; the free tier is $0. Override with --price-in/--price-out when you know your tier's price.
-# gemini-4-hydrogen: published Standard-tier price (flat to 1M context; implicit-cache reads $0.075).
-# The other models are estimates (about half for Flash, a fifth for Flash-Lite) used only for the cost report.
 GEMINI_PRICES = {
     "gemini-4-hydrogen": (1.50, 7.50, 0.075),
     "gemini-3.1-flash-lite": (0.30, 1.50, 0.015),
@@ -30,7 +26,7 @@ GEMINI_PRICES = {
 
 
 def _strip_for_gemini(schema):
-    """Gemini's response_json_schema accepts a JSON-Schema subset; drop keys it may reject."""
+    """Gemini's response_json_schema accepts a JSON-Schema subset."""
     if isinstance(schema, dict):
         return {k: _strip_for_gemini(v) for k, v in schema.items() if k not in ("additionalProperties", "strict")}
     if isinstance(schema, list):
@@ -39,13 +35,13 @@ def _strip_for_gemini(schema):
 
 
 DEFAULT_FALLBACKS = ["gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.1-flash-lite"]
-_EXHAUSTED: set = set()          # models whose daily quota is used up (shared by all worker threads)
+_EXHAUSTED: set = set()
 _EXHAUSTED_LOCK = threading.Lock()
 SKIP_SIG = b"skip_thought_signature_validator"
 
 
 def _sanitize_for_switch(contents: list) -> list:
-    """Thought signatures are model-specific: drop thoughts and neutralise signatures before changing model."""
+    """Thought signatures are model-specific."""
     out = []
     for c in contents:
         parts = []
@@ -78,7 +74,6 @@ class Gemini:
         self.log = log or (lambda *a, **k: None)
         self.price_override = price
 
-    # ------------------------------------------------------------------ helpers
     def _config(self, system, schema=None, tools=None, tool_mode=None, effort=None):
         kw = dict(system_instruction=system, max_output_tokens=self.max_tokens,
                   automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True))
@@ -126,7 +121,7 @@ class Gemini:
     def _generate(self, contents, config, stage):
         """``contents`` may be rewritten in place when we have to switch model (thought signatures)."""
         last = None
-        busy: dict = {}          # model -> consecutive 503/500 count in this call
+        busy: dict = {}
         skip: set = set()
         for attempt in range(30):
             model = self._pick_model(skip) or self._pick_model(set())
@@ -165,7 +160,7 @@ class Gemini:
                 if code in (500, 502, 503, 504):
                     busy[model] = busy.get(model, 0) + 1
                     if busy[model] >= 3:
-                        skip.add(model)  # overloaded right now: try another model for this call
+                        skip.add(model)
                     wait = min(10 * busy[model], 60)
                     self.log(f"    [{stage}] {model}: {code} (busy); waiting {wait}s")
                     time.sleep(wait)
@@ -174,7 +169,7 @@ class Gemini:
                     contents[:] = _sanitize_for_switch(contents)
                     continue
                 raise LLMError(f"Gemini error {code}: {msg[:300]}") from e
-            except (TimeoutError, OSError) as e:  # network timeouts: treat like an overloaded model
+            except (TimeoutError, OSError) as e:
                 last = e
                 busy[model] = busy.get(model, 0) + 2
                 if busy[model] >= 3:
@@ -214,7 +209,6 @@ class Gemini:
             blocks = [{"type": "text", "text": blocks}]
         return types.Content(role="user", parts=[types.Part(text=b["text"]) for b in blocks])
 
-    # ------------------------------------------------------------------ public interface
     def structured(self, system, user_blocks, schema, stage, effort=None):
         contents = [self._user(user_blocks)]
         resp = self._generate(contents, self._config(system, schema, effort=effort), stage)
@@ -241,7 +235,6 @@ class Gemini:
         while True:
             if steps >= max_steps:
                 break
-            # tool-calling steps (write the next script) use step_effort; the final review uses the full effort
             resp = self._generate(contents, self._config(system, None, tools=tools, tool_mode="AUTO", effort=self.step_effort), stage)
             content = resp.candidates[0].content
             if content is None or not content.parts:
@@ -253,7 +246,7 @@ class Gemini:
             contents.append(content)
             calls = [p.function_call for p in content.parts if getattr(p, "function_call", None)]
             if not calls:
-                break  # model is done investigating
+                break
             parts = []
             for fc in calls:
                 args = dict(fc.args or {})
@@ -272,7 +265,6 @@ class Gemini:
                            "ok": r["ok"], "tool_calls_left": max(0, max_steps - steps), "output": r["output"]}
                 parts.append(types.Part.from_function_response(name=fc.name, response=out))
             contents.append(types.Content(role="user", parts=parts))
-        # final structured answer (tools declared but disabled so history with function calls stays valid)
         final_prompt = ("Investigation finished. Now write the FINAL review JSON exactly following the schema, using only "
                         "evidence from the materials and from the repro files you produced. Checks you could not run go "
                         "under data_code_check.not_run.")

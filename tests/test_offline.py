@@ -1,3 +1,5 @@
+"""Provenance · AI Robotix Hackathon 2026 · pangel1005 · MIT
+"""
 import json
 """Offline tests (no API key, no competition data): citation verification and numeric checks.
 
@@ -9,9 +11,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from reviewer.checks import run_text_checks  # noqa: E402
-from reviewer.ingest import DataFile, PaperBundle, PdfDoc, PdfLine  # noqa: E402
-from reviewer.locate import CitationResolver, verify_citations  # noqa: E402
+from reviewer.checks import run_text_checks
+from reviewer.ingest import DataFile, PaperBundle, PdfDoc, PdfLine
+from reviewer.locate import CitationResolver, verify_citations
 
 PAGE1 = ("Results\nWe enrolled 412 patients. The odds ratio was 2.60 (95% CI, 1.68 to 4.02).\n"
          "Deaths occurred in 25/204 (15.3%) treated patients.\nAnother HR 1.20 (95% CI, 1.30 to 1.90).")
@@ -31,7 +33,7 @@ def test_resolver_accepts_verbatim_and_rejects_fabricated():
         b = make_bundle(Path(d))
         r = CitationResolver(b)
         ok = r.resolve({"source": "paper.pdf", "page": 7, "quote": "The odds ratio was 2.60 (95% CI, 1.68 to 4.02)"})
-        assert ok.ok and ok.page == 1  # page corrected from the model's 7 to the real 1
+        assert ok.ok and ok.page == 1
         bad = r.resolve({"source": "paper.pdf", "page": 1, "quote": "the treatment cured every single patient in the trial"})
         assert not bad.ok
         cell = r.resolve({"source": "data/t.csv", "quote": "placebo 206 41"})
@@ -55,8 +57,8 @@ def test_numeric_checks_flag_planted_errors():
         b = make_bundle(Path(d))
         hits = run_text_checks(b)
         kinds = {h["check"] for h in hits}
-        assert "percent" in kinds      # 25/204 is 12.3%, not 15.3%
-        assert "ratio_ci" in kinds     # 1.20 outside 1.30-1.90
+        assert "percent" in kinds
+        assert "ratio_ci" in kinds
         assert all(h["citation"]["page"] == 1 for h in hits)
 
 
@@ -71,7 +73,7 @@ def test_recommendation_cannot_contradict_findings():
     calibrate_recommendation(claims, review, notes)
     assert review["recommendation"]["decision"] == "Major revision"
     assert review["recommendation"]["confidence"] == "Medium" and len(notes) == 2
-    calibrate_recommendation(claims, review, notes)  # idempotent
+    calibrate_recommendation(claims, review, notes)
     assert len(notes) == 2
 
 
@@ -105,7 +107,7 @@ def test_malformed_json_gets_one_repair_turn():
     c.log = lambda *a: None
     c._request = fake_request
     out, convo = c.structured("sys", [{"type": "text", "text": "x"}], {"type": "object"}, "test")
-    assert out == {"a": 1, "b": 2} and len(convo) == 4  # user, bad answer, repair request, fixed answer
+    assert out == {"a": 1, "b": 2} and len(convo) == 4
 
 
 def test_patch_repair_adds_only_verified_citations():
@@ -130,7 +132,7 @@ def test_patch_repair_adds_only_verified_citations():
                                    {"source": "paper.pdf", "page": 3, "locator": "", "quote": "still wrong"}]},
                               {"where": "nonexistent[7]", "citations": []}]}, convo
 
-    c = lambda q: {"source": "paper.pdf", "page": 1, "locator": "", "quote": q}  # noqa: E731
+    c = lambda q: {"source": "paper.pdf", "page": 1, "locator": "", "quote": q}
     data = {"documented_problems": [{"problem": "x", "citations": [c("good one")]},
                                     {"problem": "y", "citations": [c("fabricated")]}],
             "evidence_check": [{"claim_id": "C1", "evidence": [{"finding": "z", "citations": []}]}]}
@@ -161,7 +163,6 @@ def test_tolerant_json_reads_what_the_local_repairs_cannot():
     worse = '{"a": "x" "b": ["p "q", r", "s"], "t": "line1\nline2 \\% ok", "c": true,}'
     assert Claude._parse_json(worse, tolerant=True) == {"a": "x", "b": ['p "q", r', "s"], "t": "line1\nline2 \\% ok",
                                                          "c": True}
-    # the corrected copy is as broken as the first reply: it is read tolerantly instead of failing the whole paper
     replies = iter([bad, '{"quote": "He said "no", then", "n": 2}'])
 
     def fake_request(system, messages, schema, stage, tools=None, tool_choice=None, effort=None):
@@ -196,14 +197,13 @@ def test_schema_echo_gets_a_corrected_copy_and_small_issues_are_conformed():
     c._request = fake_request
     out, convo = c.structured("sys", [{"type": "text", "text": "x"}], schemas.REVIEW, "review")
     assert len(convo) == 4 and out["recommendation"]["decision"] == "Minor revision"
-    ev = out["evidence_check"][0]["evidence"][0]  # an evidence item shaped like a citation: conformed, not crashed
+    ev = out["evidence_check"][0]["evidence"][0]
     assert ev["finding"] == "" and "source" not in ev
     render_dossier({"paper_id": "P1", "summary": "", "claims": [], "review": out})
 
 
 def test_concurrent_grammar_too_large_falls_back_instead_of_failing():
-    """Two threads send the same large schema strictly; the second 400 arrives after the first thread already
-    switched the schema to prompt-specified JSON. It must retry, not fail the paper."""
+    """Two threads send the same large schema strictly."""
     from types import SimpleNamespace
 
     import anthropic
@@ -220,7 +220,7 @@ def test_concurrent_grammar_too_large_falls_back_instead_of_failing():
         def __enter__(self):
             sent.append("format" in self.kw["output_config"])
             if "format" in self.kw["output_config"]:
-                Claude._loose_schemas.add(json.dumps(schema, sort_keys=True))  # the other thread got there first
+                Claude._loose_schemas.add(json.dumps(schema, sort_keys=True))
                 raise anthropic.BadRequestError("The compiled grammar is too large", body=None, response=httpx.Response(
                     400, request=httpx.Request("POST", "https://api.anthropic.com/v1/messages")))
             return self
@@ -264,12 +264,11 @@ def test_compact_api_schema_expands_to_the_same_schema():
 
 
 def test_agent_tool_phase_then_strict_final_answer():
-    """Tool steps run with no output format; the claims arrive in the first tool result; after DONE the final JSON
-    is requested once with the schema and no tool choice."""
+    """Tool steps run with no output format."""
     from types import SimpleNamespace
 
     from reviewer.llm import Claude
-    B = lambda **kw: SimpleNamespace(**kw)  # noqa: E731
+    B = lambda **kw: SimpleNamespace(**kw)
     replies = iter([
         B(content=[B(type="thinking", thinking="t"), B(type="tool_use", id="u1", input={"code": "print(1)", "purpose": "p"})],
           stop_reason="tool_use"),
@@ -298,16 +297,15 @@ def test_agent_tool_phase_then_strict_final_answer():
     assert calls[2]["choice"] == {"type": "none"} and calls[0]["choice"] == {"type": "auto"}
     tool_result_msg = calls[1]["messages"][2]["content"]
     assert any(b.get("text") == "CLAIMS C1 C2" for b in tool_result_msg if isinstance(b, dict))
-    from reviewer.llm import FINAL_ANSWER_NOTE  # the final request follows the DONE turn
+    from reviewer.llm import FINAL_ANSWER_NOTE
     assert any(m["role"] == "user" and m["content"] == FINAL_ANSWER_NOTE for m in calls[2]["messages"])
 
 
 def test_rubric_labels_map_partial_by_what_contradicts_the_claim():
-    """Rubric labels: Partially supported becomes Contradicted only on direct contradiction (contradicting evidence,
-    failed reproduction, critical problem); a major side problem leaves it Verified with the caveat."""
+    """Rubric labels."""
     from reviewer.pipeline import assign_rubric_labels
     from reviewer.render import render_dossier
-    ev = lambda cid, v, eff="supports": {"claim_id": cid, "verdict": v, "confidence": "Medium", "rationale": "r",  # noqa: E731
+    ev = lambda cid, v, eff="supports": {"claim_id": cid, "verdict": v, "confidence": "Medium", "rationale": "r",
                                          "evidence": [{"finding": "f", "effect": eff, "citations": []}]}
     review = {"evidence_check": [ev("C1", "Supported"), ev("C2", "Not supported"), ev("C3", "Cannot be assessed"),
                                  ev("C4", "Partially supported", "contradicts"), ev("C5", "Partially supported"),
@@ -315,7 +313,7 @@ def test_rubric_labels_map_partial_by_what_contradicts_the_claim():
                                  ev("C8", "Partially supported")],
               "documented_problems": [{"severity": "major", "claim_ids": ["C5"], "problem": "p"},
                                       {"severity": "critical", "claim_ids": ["C6"], "problem": "p"}],
-              "data_code_check": {"failed": [  # only a real recomputation (a repro output) counts against a claim
+              "data_code_check": {"failed": [
                   {"claim_ids": ["C7"], "description": "d", "citations": [{"source": "repro/step_01.out.txt", "quote": "q"}]},
                   {"claim_ids": ["C8"], "description": "text-only comparison", "citations": [{"source": "paper.pdf", "quote": "q"}]}]}}
     got = {e["claim_id"]: e["label"] for e in assign_rubric_labels(review)["evidence_check"]}
@@ -325,7 +323,7 @@ def test_rubric_labels_map_partial_by_what_contradicts_the_claim():
     assert "| C4 | **Contradicted (detail: Partially supported)** |" in md and "| C1 | **Verified** |" in md
 
 def test_second_hunt_waits_for_the_first_to_warm_the_cache():
-    """Both hunts share the paper prefix: the second starts only after the first has begun responding."""
+    """Both hunts share the paper prefix."""
     import threading
     import time
     from concurrent.futures import ThreadPoolExecutor
@@ -389,13 +387,12 @@ def test_xlsx_cache_reads_are_identical_to_pandas():
         OpenpyxlReader.get_sheet_data = original
 
 def test_major_revision_needs_strong_evidence():
-    """Major revision stays only with a critical problem, a contradicted primary claim or a failed reproduction of a
-    primary claim; otherwise it is lowered to Minor revision (and a second calibration changes nothing)."""
+    """Major revision stays only with a critical problem, a contradicted primary claim or a failed reproduction of a primary claim."""
     import copy
 
     from reviewer.pipeline import calibrate_recommendation
     claims = [{"id": "C1", "importance": "primary"}, {"id": "C2", "importance": "secondary"}]
-    ev = lambda v, eff="supports": [{"claim_id": "C1", "verdict": v, "confidence": "Medium", "rationale": "",  # noqa: E731
+    ev = lambda v, eff="supports": [{"claim_id": "C1", "verdict": v, "confidence": "Medium", "rationale": "",
                                      "evidence": [{"effect": eff}]},
                                     {"claim_id": "C2", "verdict": "Not supported", "confidence": "Medium",
                                      "rationale": "", "evidence": []}]
@@ -403,7 +400,7 @@ def test_major_revision_needs_strong_evidence():
             "documented_problems": [{"severity": "major", "claim_ids": ["C1"], "problem": "p"}],
             "data_code_check": {"failed": []}}
     weak = calibrate_recommendation(claims, {**copy.deepcopy(base), "evidence_check": ev("Partially supported")}, [])
-    assert weak["recommendation"]["decision"] == "Minor revision"  # only a secondary claim is contradicted
+    assert weak["recommendation"]["decision"] == "Minor revision"
     again = calibrate_recommendation(claims, copy.deepcopy(weak), [])
     assert again["recommendation"]["decision"] == "Minor revision"
     strong = calibrate_recommendation(
@@ -414,13 +411,12 @@ def test_major_revision_needs_strong_evidence():
                                             "citations": [{"source": "repro/step_01.out.txt", "quote": "q"}]}]
     assert calibrate_recommendation(claims, copy.deepcopy({**failed, "evidence_check": ev("Supported")}), [])[
         "recommendation"]["decision"] == "Major revision"
-    failed["data_code_check"]["failed"][0]["citations"] = [{"source": "paper.pdf", "quote": "q"}]  # no run of ours
+    failed["data_code_check"]["failed"][0]["citations"] = [{"source": "paper.pdf", "quote": "q"}]
     assert calibrate_recommendation(claims, {**failed, "evidence_check": ev("Supported")}, [])["recommendation"][
         "decision"] == "Minor revision"
 
 def test_second_referee_can_tie_hunt_problems_to_claims():
-    """--link-claims: a confirmed problem the referee says contradicts a claim turns that claim Contradicted; unknown
-    claim ids are ignored; without claims the plain schema is used and nothing is linked."""
+    """--link-claims."""
     from reviewer import schemas
     from reviewer.pipeline import calibrate_recommendation, verify_problems
     seen = {}
@@ -435,21 +431,21 @@ def test_second_referee_can_tie_hunt_problems_to_claims():
 
     claims = [{"id": "C1", "statement": "a", "importance": "primary"},
               {"id": "C2", "statement": "females upregulate", "importance": "primary"}]
-    probs = lambda: [{"problem": "sentence contradicts the next", "severity": "major", "citations": []},  # noqa: E731
+    probs = lambda: [{"problem": "sentence contradicts the next", "severity": "major", "citations": []},
                      {"problem": "a side table row is off", "severity": "major", "citations": []}]
     review = {"documented_problems": probs(), "recommendation": {"decision": "Major revision"},
               "evidence_check": [{"claim_id": "C1", "verdict": "Supported", "evidence": []},
                                  {"claim_id": "C2", "verdict": "Supported", "evidence": []}]}
     out = verify_problems(FakeLLM(), "P", review, [], log=lambda *a: None, claims=claims)
     assert seen["schema"] is schemas.VERIFY_LINKED and "females upregulate" in seen["task"]
-    assert out["documented_problems"][0]["contradicts_claims"] == ["C2"]  # C9 is not a claim of this paper
+    assert out["documented_problems"][0]["contradicts_claims"] == ["C2"]
     labels = {e["claim_id"]: e["label"] for e in calibrate_recommendation(claims, out, [])["evidence_check"]}
     assert labels == {"C1": "Verified", "C2": "Contradicted"}, labels
     plain = verify_problems(FakeLLM(), "P", {"documented_problems": probs()}, [], log=lambda *a: None)
     assert seen["schema"] is schemas.VERIFY and "contradicts_claims" not in plain["documented_problems"][0]
 
 def test_scanned_pdf_is_flagged():
-    """A main PDF without a text layer gets a warning; a normal one (even with some figure-only pages) does not."""
+    """A main PDF without a text layer gets a warning."""
     from types import SimpleNamespace
 
     from reviewer.pipeline import text_layer_warning
@@ -462,8 +458,7 @@ def test_scanned_pdf_is_flagged():
     assert "> **Warning:**" in render_dossier({"paper_id": "P", "claims": [], "review": {}, "ingest_warnings": [w]})
 
 def test_any_paper_folder_gets_reviewed():
-    """Folders without a PDF are papers too: a Word or HTML manuscript becomes the main text (and is citable as
-    'paper'), a corrupt PDF is reported instead of failing the paper, hidden folders are ignored."""
+    """Folders without a PDF are papers too."""
     import zipfile
 
     from reviewer.ingest import bundle_for_prompt, discover_papers, load_paper
@@ -488,7 +483,7 @@ def test_any_paper_folder_gets_reviewed():
             assert r.ok and r.source == main, r
         assert "<style>" not in load_paper(root / "b_html").data_files[0].searchable
         b = load_paper(root / "c_bad_pdf")
-        assert b.main_pdf is None and b.unreadable and t not in b.unreadable[0], b.unreadable  # no local path
+        assert b.main_pdf is None and b.unreadable and t not in b.unreadable[0], b.unreadable
         assert [x.rel_path for x in b.data_files] == ["data.csv", "paper.pdf"]
 
 
@@ -534,7 +529,7 @@ def test_wrong_key_stops_the_run_early():
 
 
 def test_pdf_words_set_as_separate_spans_are_not_glued():
-    """A justified PDF stores each word on its own, with no space character: the text must still read as words."""
+    """A justified PDF stores each word on its own, with no space character."""
     import pymupdf
 
     from reviewer.ingest import read_pdf
@@ -553,8 +548,7 @@ def test_pdf_words_set_as_separate_spans_are_not_glued():
 
 
 def test_a_larger_body_line_is_not_taken_for_a_section_heading():
-    """A scanned paper prints some body lines in a larger font. A line that ends on a function word, or ends a sentence
-    begun on the line before, is not a heading; a real heading still is."""
+    """A scanned paper prints some body lines in a larger font."""
     import pymupdf
 
     from reviewer.ingest import read_pdf
@@ -582,8 +576,7 @@ def test_a_larger_body_line_is_not_taken_for_a_section_heading():
 
 
 def test_the_same_problem_reported_twice_is_merged_and_rounding_is_minor():
-    """The main review and the error hunt often report one problem twice: one copy stays, the most severe, with the
-    citations of both. A difference explained by rounding alone is minor; a label such as "Table 4" is not a value."""
+    """The main review and the error hunt often report one problem twice."""
     from reviewer.pipeline import tidy_problems
 
     def cite(q):
@@ -606,8 +599,7 @@ def test_the_same_problem_reported_twice_is_merged_and_rounding_is_minor():
 
 
 def test_figures_and_tables_after_the_references_are_their_own_sections():
-    """Science prints figure legends and tables after the reference list: a quote from them is not in 'References'.
-    A larger row label inside such a table is not a heading."""
+    """Science prints figure legends and tables after the reference list."""
     import pymupdf
 
     from reviewer.ingest import read_pdf
@@ -631,8 +623,7 @@ def test_figures_and_tables_after_the_references_are_their_own_sections():
 
 
 def test_the_final_review_is_written_in_two_parallel_parts_and_joined():
-    """The long final answer sets the pace of a paper: its two parts are requested at the same time on the same
-    conversation and joined into one review with every section."""
+    """The long final answer sets the pace of a paper."""
     import threading
     import types
 
@@ -660,7 +651,7 @@ def test_the_final_review_is_written_in_two_parallel_parts_and_joined():
         with lock:
             running[0] += 1
             peak[0] = max(peak[0], running[0])
-        barrier.wait()  # both parts are in flight at once
+        barrier.wait()
         with lock:
             running[0] -= 1
         key = next(k for k in answers if k in schema["properties"])
@@ -690,9 +681,7 @@ def test_the_notebook_is_valid_and_runs_the_same_command():
 
 
 def test_the_openai_backend_runs_the_agent_loop_and_the_two_part_answer():
-    """GPT through the Chat Completions API (faked here): a run_python call, DONE, then the final answer in two
-    schema-constrained parts that are joined; a model that refuses reasoning_effort is asked again without it;
-    every call is priced."""
+    """GPT through the Chat Completions API (faked here)."""
     import os
     import types
 
@@ -749,15 +738,15 @@ def test_the_openai_backend_runs_the_agent_loop_and_the_two_part_answer():
 
 
 def test_a_quote_with_a_changed_number_is_not_a_citation():
-    """Spacing and punctuation may differ between quote and source; a decimal point or a number may not."""
+    """Spacing and punctuation may differ between quote and source."""
     text = ("The event rate fell by 15% in the treated group over twelve months of follow-up (P = 0.04).\n"
             "In the placebo group the rate was 1.5 per 100 person-years.")
     lines = [PdfLine(1, l, "Results") for l in text.splitlines()]
     r = CitationResolver(PaperBundle("P1", Path("."), PdfDoc("paper.pdf", [text], lines, []), [], [], ""))
     q = lambda s: r.resolve({"source": "paper.pdf", "page": 1, "quote": s})
     assert q("The event rate fell by 15% in the treated group").status == "exact"
-    assert q("the event rate fell by 15 % in the treated   group").ok          # spacing is free
-    assert not q("The event rate fell by 1.5% in the treated group").ok        # a decimal point is not
+    assert q("the event rate fell by 15 % in the treated   group").ok
+    assert not q("The event rate fell by 1.5% in the treated group").ok
     assert not q("The event rate fell by 45% in the treated group over twelve months of follow-up (P = 0.04)").ok
     assert q("the rate was 1.5 per 100 person-years").status == "exact"
     assert not q("the rate was 15 per 100 person-years").ok
@@ -769,7 +758,7 @@ def test_the_cited_page_wins_when_the_quote_is_printed_twice():
     lines = [PdfLine(i + 1, l, "S") for i, p in enumerate(pages) for l in p.splitlines()]
     r = CitationResolver(PaperBundle("P1", Path("."), PdfDoc("paper.pdf", pages, lines, []), [], [], ""))
     assert r.resolve({"source": "paper.pdf", "page": 3, "quote": s}).page == 3
-    assert r.resolve({"source": "paper.pdf", "page": 2, "quote": s}).page == 1   # not on the cited page: the first one
+    assert r.resolve({"source": "paper.pdf", "page": 2, "quote": s}).page == 1
     assert r.resolve({"source": "paper.pdf", "quote": s}).page == 1
 
 
@@ -782,7 +771,7 @@ def test_a_loose_pdf_beside_the_paper_folders_does_not_merge_the_collection():
             (root / n / "article.pdf").write_bytes(b"%PDF-1.4")
         (root / "instructions.pdf").write_bytes(b"%PDF-1.4")
         assert [p.name for p in discover_papers(root)] == ["p1", "p2"]
-        one = root / "p1"                                  # one paper: its PDF with supplements and data beside it
+        one = root / "p1"
         (one / "supplements").mkdir()
         (one / "supplements" / "s1.pdf").write_bytes(b"%PDF-1.4")
         (one / "data").mkdir()
@@ -838,7 +827,7 @@ def test_two_findings_each_called_the_copy_of_the_other_keep_one():
         assert _merge_hunts(rv, [Fut()], P(), [], []) == 1
     finally:
         pl.verify_citations = old
-    assert rv["documented_problems"][0]["claim_ids"] == []   # the hunt never saw the claims: its ids are not kept
+    assert rv["documented_problems"][0]["claim_ids"] == []
 
 
 def test_sandbox_prints_unicode_and_keeps_a_long_purpose_out_of_the_code():
@@ -857,8 +846,7 @@ def test_sandbox_prints_unicode_and_keeps_a_long_purpose_out_of_the_code():
 
 
 def test_script_output_names_no_folder_of_this_machine():
-    """A traceback names the script by its full path: the output says repro/... instead, so it is the same in every
-    run folder (a recorded run replays exactly) and shows no local path."""
+    """A traceback names the script by its full path."""
     from reviewer.sandbox import Sandbox
     with tempfile.TemporaryDirectory() as t:
         (Path(t) / "p").mkdir()
@@ -899,7 +887,6 @@ def test_an_acronym_is_a_cohort_only_when_written_as_one():
     assert sig("Replicated in DIAGRAM and the framingham offspring study.")["cohorts_or_resources"] == ["Framingham", "DIAGRAM"]
 
 
-
 def test_resources_the_paper_cites_are_found_with_their_place_and_status():
     import tempfile
     from types import SimpleNamespace
@@ -913,12 +900,11 @@ def test_resources_the_paper_cites_are_found_with_their_place_and_status():
     b = SimpleNamespace(paper_id="P", all_pdfs=lambda: [doc], data_files=data, main_pdf=doc, other_pdfs=[])
     res = {(r["kind"], r["id"]): r for r in cited_resources(b)}
     assert res[("GEO", "GSE12345")]["status"] == "in folder", res
-    gh = res[("GitHub", "github.com/lab/fast-review")]  # an address broken at a hyphen is joined again
+    gh = res[("GitHub", "github.com/lab/fast-review")]
     assert gh["status"] == "not found by name" and gh["citation"]["page"] == 2
     assert res[("dbGaP", "phs000007.v29.p10")]["access"] == "controlled"
     assert ("On request", "data or code on request") in res and any(k[0] == "Supplementary" for k in res)
     assert "GSE12345" in prompt_block(list(res.values()))
-    # nothing is downloaded for what needs an account or is already there; no network is touched here
     only = [r for r in res.values() if r["kind"] in ("GEO", "dbGaP")]
     with tempfile.TemporaryDirectory() as d:
         assert fetch_cited(Path(d), only, Path(d) / "cited", log=lambda *a: None) == []
@@ -932,7 +918,7 @@ def test_resources_the_paper_cites_are_found_with_their_place_and_status():
 
 
 def test_a_finished_run_is_rechecked_without_a_model():
-    """--audit: every citation is looked up again in its file (on its page) and the inputs against their SHA-256."""
+    """--audit re-checks every citation of a finished run without calling a model."""
     from reviewer import audit
     with tempfile.TemporaryDirectory() as d:
         coll, out = Path(d) / "papers", Path(d) / "run"
@@ -949,8 +935,8 @@ def test_a_finished_run_is_rechecked_without_a_model():
         try:
             r = audit.audit_run(coll, out, log=lambda *a: None)
             assert r["ok"] and r["verified"] == r["citations"] == 2, r
-            dossier["claims"][0]["citations"][0]["page"] = 5  # the quote exists, but not on the page cited
-            dossier["claims"][0]["citations"][1]["quote"] = "placebo 999 41"  # a changed number
+            dossier["claims"][0]["citations"][0]["page"] = 5
+            dossier["claims"][0]["citations"][1]["quote"] = "placebo 999 41"
             (out / "P1" / "dossier.json").write_text(json.dumps(dossier), encoding="utf-8")
             (coll / "P1" / "data" / "t.csv").write_text("group,n,deaths\ntreated,204,26\n", encoding="utf-8")
             r = audit.audit_run(coll, out, log=lambda *a: None)
@@ -962,7 +948,7 @@ def test_a_finished_run_is_rechecked_without_a_model():
 
 
 def test_a_recorded_run_replays_without_calling_any_model():
-    """Every reply is recorded; a replay answers from the recording (Claude and GPT) and never calls the API."""
+    """Every reply is recorded."""
     import os
     from anthropic.types import parsed_message
 
@@ -1033,7 +1019,7 @@ def test_a_recorded_run_replays_without_calling_any_model():
             again = (c2.structured("sys", user, schema, "extract")[0], g2.structured("sys", user, schema, "extract")[0])
             assert again == first and recording.RECORDER.hits["exact"] == 2
             assert c2.usage.cost_usd == 0 and c2.usage.calls == 1
-            try:  # a request that was never recorded stops the replay instead of calling a model
+            try:
                 g2.structured("sys", [{"type": "text", "text": "another paper"}], schema, "extract")
                 raise AssertionError("expected a replay miss")
             except recording.ReplayMiss:

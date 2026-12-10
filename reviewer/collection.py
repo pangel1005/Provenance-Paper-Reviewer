@@ -1,4 +1,7 @@
-"""Cross-paper summary: deterministic overlap detection + one LLM synthesis call with verified citations."""
+"""Cross-paper summary.
+
+Provenance · AI Robotix Hackathon 2026 · pangel1005 · MIT
+"""
 from __future__ import annotations
 
 import json
@@ -15,7 +18,7 @@ def detect_overlaps(dossiers: list) -> dict:
     for d in dossiers:
         sig = d.get("shared_resource_signals") or {}
         for f in d.get("files", []):
-            if f.get("bytes", 1):  # empty files (an empty __init__.py) are identical everywhere and mean nothing
+            if f.get("bytes", 1):
                 by_hash[f["sha256"]].add(f"{d['paper_id']}:{f['path']}")
         for c in sig.get("cohorts_or_resources", []):
             by_cohort[c].add(d["paper_id"])
@@ -56,7 +59,7 @@ def _compact_dossier(d: dict) -> str:
 
 
 def overlap_citations(dossiers: list, overlaps: dict) -> dict:
-    """Deterministic citations for each detected overlap: where each paper mentions the shared resource."""
+    """Deterministic citations for each detected overlap."""
     out = {}
     for name, members in overlaps.items():
         cs = []
@@ -95,7 +98,7 @@ def summarise_collection(dossiers: list, collection_dir: Path, llm, log=print, e
         pid = c.get("paper_id", "")
         folder = collection_dir / pid
         if pid and not folder.is_dir() and collection_dir.name == pid:
-            folder = collection_dir  # --collection pointed at one paper folder
+            folder = collection_dir
         if not pid or not folder.is_dir():
             audit.append({"where": where, "claimed": c, "ok": False, "status": "unknown paper_id"})
             return None
@@ -117,7 +120,7 @@ def summarise_collection(dossiers: list, collection_dir: Path, llm, log=print, e
         kept = []
         for item in summary.get(section, []) or []:
             good = [g for g in (verify(c, section) for c in item.get("citations", [])) if g]
-            if section == "shared_data":  # add the deterministic locations of the resource in each paper
+            if section == "shared_data":
                 name = (item.get("resource") or "").lower()
                 for pid in item.get("paper_ids", []):
                     for k, loc in sig_locs.get(pid, {}).items():

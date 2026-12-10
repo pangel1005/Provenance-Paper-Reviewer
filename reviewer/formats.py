@@ -1,8 +1,6 @@
 """Readers for the data/document formats a paper folder may contain, from any scientific field.
 
-Every tabular reader returns {sheet_name: DataFrame} with header=None semantics (row 1 of the "sheet" is the
-first row of the file, column names included), so that cell coordinates are the same in the profile the model
-sees and in the citation verifier.
+Provenance · AI Robotix Hackathon 2026 · pangel1005 · MIT
 """
 from __future__ import annotations
 
@@ -22,7 +20,7 @@ def _with_header_row(df):
     import pandas as pd
     head = pd.DataFrame([list(map(str, df.columns))], columns=range(df.shape[1]))
     df = df.copy()
-    for c in df.columns:  # SPSS/Stata store integers as floats: print 91, not 91.0
+    for c in df.columns:
         s = df[c]
         if pd.api.types.is_float_dtype(s) and s.notna().any() and (s.dropna() % 1 == 0).all():
             df[c] = s.astype("Int64")
@@ -32,15 +30,12 @@ def _with_header_row(df):
 
 
 def load_tables(path: str | Path) -> dict:
-    """read_tables, cached per process: ingest, citation checks, number audit and the viewer all read the same
-    workbooks, and a large one takes seconds to parse. Callers must not modify the returned DataFrames."""
+    """read_tables, cached per process."""
     return _load_tables_cached(str(Path(path).resolve()))
 
 
 def _read_delimited(path: str, ext: str):
-    """A .csv/.tsv file as text cells, every row kept. The delimiter is the one most lines agree on (a "CSV" from a
-    European spreadsheet uses ";"). pandas reads the regular case; a file with a title line above the table or with
-    rows of different lengths, where pandas would stop or silently drop rows, is read row by row instead."""
+    """A .csv/.tsv file as text cells, every row kept."""
     import csv
     import io
     import pandas as pd
@@ -48,7 +43,7 @@ def _read_delimited(path: str, ext: str):
         head = [l for l in fh.read(200_000).splitlines() if l.strip()][:60]
     sep = "\t" if ext == ".tsv" else ","
     if head:
-        def score(d):  # lines that split, and how alike their field counts are
+        def score(d):
             n = sorted(l.count(d) for l in head)
             return (n[len(n) // 2] > 0, sum(x == n[len(n) // 2] for x in n) if n[len(n) // 2] else 0, d == sep)
         sep = max(("\t", ",", ";", "|"), key=score) if score(sep)[0] is False or ext == ".csv" else sep
@@ -85,11 +80,11 @@ def read_tables(path: str | Path) -> dict:
     engine = "xlrd" if ext == ".xls" else ("odf" if ext == ".ods" else None)
     if ext in (".xlsx", ".xlsm"):
         from .xlsx_cache import install
-        install()  # the sheets parsed here are stored for the reproduction scripts (same values, read once)
+        install()
     if ext in (".xlsx", ".xlsm") and Path(path).stat().st_size > PARALLEL_XLSX_BYTES:
         try:
             return _read_xlsx_parallel(path)
-        except Exception:  # any problem: the plain sequential read below
+        except Exception:
             pass
     return pd.read_excel(path, sheet_name=None, header=None, dtype=str, engine=engine)
 
@@ -101,13 +96,12 @@ def _read_sheet(path: str, sheet: str):
     import pandas as pd
 
     from .xlsx_cache import install
-    install()  # runs in a worker process: store this sheet for the reproduction scripts
+    install()
     return pd.read_excel(path, sheet_name=sheet, header=None, dtype=str)
 
 
 def _read_xlsx_parallel(path: str) -> dict:
-    """A large workbook parses sheet by sheet in separate processes (openpyxl is pure Python and CPU-bound, so
-    threads do not help): a 24 MB, 9-sheet supplement drops from ~30 s to a few seconds."""
+    """A large workbook parses sheet by sheet in separate processes (openpyxl is pure Python and CPU-bound, so threads do not help)."""
     import multiprocessing as mp
     import os
     from concurrent.futures import ProcessPoolExecutor
@@ -125,7 +119,7 @@ def _read_xlsx_parallel(path: str) -> dict:
 
 
 def json_table(path: str | Path):
-    """A JSON file that is a list of records (or {key: list of records}) as a DataFrame; raises otherwise."""
+    """A JSON file that is a list of records, read as a table."""
     import pandas as pd
     obj = json.loads(Path(path).read_text(encoding="utf-8", errors="replace"))
     if isinstance(obj, dict):
@@ -153,7 +147,6 @@ def docx_text(path: str | Path) -> str:
                 .replace("&quot;", '"').replace("&apos;", "'"))
         if line.strip():
             out.append(line)
-    # paragraphs inside table cells are matched twice (as w:p and inside w:tr); keep the first occurrence order
     seen, dedup = set(), []
     for ln in out:
         if ln in seen and " | " not in ln:
@@ -173,8 +166,6 @@ def zip_listing(path: str | Path, max_items: int = 200) -> str:
     if len(infos) > max_items:
         lines.append(f"  ... ({len(infos) - max_items} more)")
     return "\n".join(lines)
-
-
 
 
 @lru_cache(maxsize=64)

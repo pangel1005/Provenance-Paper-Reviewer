@@ -1,14 +1,6 @@
 """Deterministic, model-free consistency checks on the paper text.
 
-These run before the LLM and their results are handed to it as leads. Every
-hit carries the PDF page and the exact text it was computed from, so the
-findings are traceable by construction.
-
-Checks:
-  * percent      - "a/b (p%)" or "a of b (p%)": recompute p from a and b
-  * ratio_ci     - OR/RR/HR with 95% CI: estimate inside CI, CI symmetric on log scale
-  * p_from_ci    - ratio + CI + reported P: recompute P from the CI (normal approx.)
-  * statcheck    - chi2 / t / F / z test statistic with P: recompute P
+Provenance · AI Robotix Hackathon 2026 · pangel1005 · MIT
 """
 from __future__ import annotations
 
@@ -40,15 +32,13 @@ def _p_consistent(reported_op: str, reported: float, computed: float, p_dec: int
         return computed < reported + tol
     if reported_op in (">", "≥"):
         return computed > reported - tol
-    return abs(computed - reported) <= tol + 0.15 * reported  # allow approximation slack
+    return abs(computed - reported) <= tol + 0.15 * reported
 
 
 PCT_RE = re.compile(r"(?<![\d.])(\d{1,6})\s*(?:/|of|out of)\s*(\d{1,6})\s*(?:patients|participants|subjects|cases|tumors|samples|people|persons|individuals)?\s*\(\s*(\d{1,3}(?:\.\d+)?)\s*%\s*\)", re.I)
 RATIO_WORDS = re.compile(r"\b(odds ratio|hazard ratio|relative risk|risk ratio|rate ratio|OR|HR|RR|IRR|aOR|aHR)\b", re.I)
 CI_RES = [
-    # 2.60 (95% CI, 1.68 to 4.02)   |  2.60 [95% CI 1.68-4.02]
     re.compile(r"(?<![\d.])" + NUM + r"\s*[(\[]\s*95\s*(?:%|percent|per cent)\s*(?:CI|confidence interval)[,:]?\s*" + NUM + DASH + NUM + r"\s*(?=[)\];,])", re.I),
-    # OR, 2.60; 95% CI, 1.68 to 4.02  |  OR = 2.60, 95% CI: 1.68-4.02
     re.compile(r"\b(?:OR|HR|RR|odds ratio|hazard ratio|relative risk)\s*[,=:]?\s*" + NUM + r"\s*[;,]\s*95\s*(?:%|percent|per cent)\s*(?:CI|confidence interval)[,:]?\s*" + NUM + DASH + NUM, re.I),
 ]
 PVAL_NEAR = re.compile(r"\bP\s*(=|<|>|≤|≥)\s*(0?\.\d+|\d(?:\.\d+)?\s*[x×]\s*10\s*[-−]\s*\d+)", re.I)
@@ -84,7 +74,6 @@ def run_text_checks(b: PaperBundle) -> list[dict]:
                 calc = 100 * a / n
                 d = _decimals(p)
                 tol = 0.5 * 10 ** (-d) + 1e-9
-                # accept either rounding or truncation, as authors use both
                 ok = abs(calc - float(p)) <= tol or math.floor(calc * 10 ** d) / 10 ** d == float(p)
                 if not ok:
                     out.append(_hit("percent", doc.rel_path, pno, m.group(0),
@@ -96,7 +85,7 @@ def run_text_checks(b: PaperBundle) -> list[dict]:
                 if not (lo < hi) or est <= 0:
                     continue
                 before = t[max(0, m.start() - 120): m.start()]
-                before = re.split(r"[.;]\s+(?=[A-Z])", before)[-1]  # stay inside the same sentence/clause
+                before = re.split(r"[.;]\s+(?=[A-Z])", before)[-1]
                 is_ratio = bool(RATIO_WORDS.search(before + m.group(0)))
                 if not (lo - 1e-9 <= est <= hi + 1e-9):
                     out.append(_hit("ratio_ci", doc.rel_path, pno, quote,
@@ -104,7 +93,6 @@ def run_text_checks(b: PaperBundle) -> list[dict]:
                     continue
                 if not is_ratio or lo <= 0:
                     continue
-                # log-symmetry: allow rounding of the printed values
                 d = max(_decimals(m.group(2)), _decimals(m.group(3)), 1)
                 r = 0.5 * 10 ** (-d)
                 re_ = 0.5 * 10 ** (-max(_decimals(m.group(1)), 1))
@@ -121,7 +109,6 @@ def run_text_checks(b: PaperBundle) -> list[dict]:
                     out.append(_hit("ratio_ci", doc.rel_path, pno, quote,
                                     f"95% CI is asymmetric on the log scale (min. ratio {asym_min:.2f} after allowing for rounding); "
                                     f"estimate or a bound may be misreported", "warning"))
-                # P from CI, if a P value follows closely
                 tail = t[m.end(): m.end() + 60]
                 pm = PVAL_NEAR.search(tail)
                 if pm:
@@ -163,16 +150,15 @@ def _hit(check: str, src: str, page: int, quote: str, detail: str, severity: str
             "citation": {"source": src, "page": page, "quote": quote.strip()[:300]}}
 
 
-# ---------------------------------------------------------------- cross-document number audit (leads, not verdicts)
 NUM_TOKEN = re.compile(r"(?<![\w.])(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)(\s*%)?(?![\w])")
 ABSTRACT_HEAD = re.compile(r"\b(abstr\s*act|summary)\b", re.I)
 
 
-NUM_LOOSE = re.compile(r"(?<![\d.])(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)(\s*%)?(?![\d])")  # OCR text: "in91age"
+NUM_LOOSE = re.compile(r"(?<![\d.])(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)(\s*%)?(?![\d])")
 
 
 def _num_forms(tok: str, pct: bool = False) -> set:
-    """Values of a token; a percentage also counts as its fraction (68.1 % ~ 0.681); 1,005 ~ 1005."""
+    """Values of a token."""
     try:
         v = float(tok.replace(",", ""))
     except ValueError:
@@ -188,7 +174,7 @@ def _interesting(tok: str, pct: bool) -> bool:
         v = int(t)
     except ValueError:
         return False
-    if 1900 <= v <= 2035:  # years
+    if 1900 <= v <= 2035:
         return False
     return pct or v >= 10
 
@@ -202,10 +188,8 @@ def _corpus_values(texts: list[str]) -> set:
 
 
 def number_audit(b: PaperBundle, max_leads: int = 12) -> list[dict]:
-    """Leads for the reviewer: numbers in the abstract that appear nowhere else in the paper or its files, and
-    values in small data tables that appear nowhere in the paper text. Planted errors are typically exactly this:
-    one number changed in one place. Many leads are legitimate (numbers only given once) - the model verifies."""
-    from .locate import _load_sheets as read_tables  # cached reader
+    """Leads for the reviewer."""
+    from .locate import _load_sheets as read_tables
 
     leads: list[dict] = []
     if not b.main_pdf or not b.main_pdf.pages:
@@ -255,8 +239,7 @@ def number_audit(b: PaperBundle, max_leads: int = 12) -> list[dict]:
             for r in range(df.shape[0]):
                 for c in range(df.shape[1]):
                     cell = str(df.iat[r, c]).strip()
-                    # model coefficients with many decimals are rarely printed in the paper: skip them
-                    if (not re.fullmatch(r"-?\d{1,6}(?:\.\d{1,3})?", cell)  # no IDs / long coefficients
+                    if (not re.fullmatch(r"-?\d{1,6}(?:\.\d{1,3})?", cell)
                             or not _interesting(cell.lstrip("-"), False)):
                         continue
                     if not (_num_forms(cell.lstrip("-")) & pdf_vals):
@@ -292,7 +275,7 @@ def quantifier_leads(b: PaperBundle, max_leads: int = 8) -> list[dict]:
                 q = QUANT_RE.search(sent)
                 if not q:
                     continue
-                for m in COUNT_RE.finditer(sent, q.end()):  # only the first count after the quantifier
+                for m in COUNT_RE.finditer(sent, q.end()):
                     a, n = int(m.group(1)), int(m.group(2))
                     if n == 0 or a > n or m.start() - q.end() > 160:
                         break
@@ -308,7 +291,7 @@ def quantifier_leads(b: PaperBundle, max_leads: int = 8) -> list[dict]:
 
 
 def _term_location(b: PaperBundle, rx: str) -> dict | None:
-    """Where a resource name is mentioned: prefer the body (page >= 2) over the title page/affiliations."""
+    """Where a resource name is mentioned."""
     hits = []
     for doc in b.all_pdfs():
         for pno, raw in enumerate(doc.pages, start=1):
@@ -342,8 +325,6 @@ def shared_resource_signals(b: PaperBundle) -> dict:
     }
     found = {k: sorted(set(re.findall(v, text)))[:30] for k, v in pats.items()}
     found = {k: v for k, v in found.items() if v}
-    # an acronym or a mixed-case name counts only as written ("DIAGRAM", "deCODE"): "flow diagram" and "genes encode"
-    # are not cohorts. Plain names ("Framingham", "UK Biobank") match in any case.
     def cohort_re(c):
         exact = " " not in c and c != c.capitalize()
         return ("" if exact else "(?i)") + r"\b" + re.escape(c) + r"\b"

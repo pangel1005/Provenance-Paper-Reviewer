@@ -1,9 +1,11 @@
-"""Markdown rendering of dossiers and the collection summary (English, or Spanish when the review is)."""
+"""Markdown rendering of dossiers and the collection summary (English, or Spanish when the review is).
+
+Provenance · AI Robotix Hackathon 2026 · pangel1005 · MIT
+"""
 from __future__ import annotations
 
 from . import prompts
 
-# fixed text of the Markdown files; only Spanish needs a table, English is the key itself
 _ES = {
     "_no verifiable source location_": "_sin ubicación verificable en las fuentes_",
     "\n### Resources the paper cites\n\n*Found by code in the paper's own text (rule 5(a)(ii)); "
@@ -90,7 +92,6 @@ _ES = {
     "\n---\n*Run: {s} s total, est. cost ${c:.3f}, {n} papers, model(s) {m}.*\n":
         "\n---\n*Ejecución: {s} s en total, costo estimado ${c:.3f}, {n} artículos, modelo(s) {m}.*\n",
 }
-# the schema's fixed choices, shown with their Spanish names
 _ES_WORDS = {
     "Verified": "Verificada", "Contradicted": "Contradicha", "Cannot be assessed": "No evaluable",
     "Supported": "respaldada", "Partially supported": "respaldada en parte", "Not supported": "no respaldada",
@@ -144,13 +145,12 @@ RUBRIC_LABEL = {"Supported": "Verified", "Not supported": "Contradicted", "Canno
 
 
 def rubric_label(e: dict) -> str:
-    """The judging rubric's label (Verified / Contradicted / Cannot be assessed), set by
-    pipeline.assign_rubric_labels; older dossiers without it fall back to the plain mapping."""
+    """The judging rubric's label (Verified / Contradicted / Cannot be assessed), set by pipeline.assign_rubric_labels."""
     return e.get("label") or RUBRIC_LABEL.get(e.get("verdict", ""), e.get("verdict", ""))
 
 
 def verdict_label(e: dict) -> str:
-    """'Contradicted (detail: Partially supported)': the rubric label first, our finer verdict when it differs."""
+    """The rubric label, then the finer verdict when it differs: 'Contradicted (detail: Partially supported)'."""
     lab, v = rubric_label(e), e.get("verdict", "")
     return _w(lab) if not v or RUBRIC_LABEL.get(v) == lab else f"{_w(lab)} ({_t('detail')}: {_w(v)})"
 
@@ -276,7 +276,7 @@ def render_collection(c: dict, dossiers: list, overlaps: dict, run: dict) -> str
     L.append(_t("| Paper | Recommendation | Verified | Contradicted | Cannot be assessed | Problems |\n|---|---|---|---|---|---|\n"))
     for d in dossiers:
         ev = d.get("review", {}).get("evidence_check", [])
-        cnt = lambda v: sum(1 for e in ev if rubric_label(e) == v)  # noqa: E731
+        cnt = lambda v: sum(1 for e in ev if rubric_label(e) == v)
         rec = d.get("review", {}).get("recommendation", {})
         L.append(f"| {d['paper_id']} | {_w(rec.get('decision', ''))} ({_w(rec.get('confidence', ''))}) | {cnt('Verified')} | "
                  f"{cnt('Contradicted')} | {cnt('Cannot be assessed')} | "

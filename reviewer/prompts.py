@@ -1,4 +1,7 @@
-"""Prompts. One stable system prompt shared by all per-paper stages (good for caching)."""
+"""Prompts.
+
+Provenance · AI Robotix Hackathon 2026 · pangel1005 · MIT
+"""
 
 SYSTEM = """You are a meticulous scientific referee and reproducibility auditor. You review ONE paper at a time using ONLY
 the materials supplied in this conversation: the paper PDF text, supplementary PDFs, data tables, code, and the
@@ -234,7 +237,6 @@ HUNT_FOCI = {
 }
 
 
-# ---- output language: the reviews can be written in Spanish (revisar.py --lang es); English is the default
 LANG = "en"
 LANG_NOTES = {"es": """
 
@@ -248,8 +250,7 @@ _BASE = {"SYSTEM": SYSTEM, "VERIFY_SYSTEM": VERIFY_SYSTEM, "COLLECTION_SYSTEM": 
 
 
 def set_language(lang: str) -> None:
-    """Write the reviews in `lang` ("en" or "es"). One note is appended to each system prompt; it is the same for the
-    whole run, so prompt caching still works. Quotes, file names and schema choices are never translated."""
+    """Write the reviews in `lang` ("en" or "es")."""
     global LANG
     if lang not in ("en", *LANG_NOTES):
         raise ValueError(f"unsupported language: {lang}")

@@ -1,11 +1,6 @@
 """Record every model reply of a run, and replay a recorded run without a key, a model call or any cost.
 
-Every run writes ``model_responses.json.gz`` in its output folder. ``revisar.py --replay <that folder>`` then runs
-the whole review again with the same settings: the model replies come from the recording, and everything else runs
-for real - reading the files, the Python re-analyses in the sandbox, the citation search, the deterministic rules,
-the dossiers and the viewer. A reply is looked up by a SHA-256 of its full request; if a request differs slightly
-(for example a script whose output names a different folder) it is found by the paper, stage and position in the
-conversation instead.
+Provenance · AI Robotix Hackathon 2026 · pangel1005 · MIT
 """
 from __future__ import annotations
 
@@ -47,7 +42,7 @@ def _plain(m) -> str | None:
 
 
 def keys(provider: str, stage: str, request: dict) -> tuple[str, str]:
-    """(exact key, loose key) of one request. request holds model, system, messages, schema/format, tools..."""
+    """(exact key, loose key) of one request."""
     exact = _digest({"provider": provider, **request})
     msgs = request.get("messages") or []
     first = _plain(msgs[0]) if msgs else None
@@ -58,7 +53,7 @@ def keys(provider: str, stage: str, request: dict) -> tuple[str, str]:
 
 
 class Recorder:
-    """mode 'record': store every reply; mode 'replay': answer from a recording, never from the network."""
+    """mode 'record'."""
 
     def __init__(self, mode: str = "record", path: Path | None = None):
         self.mode, self.path = mode, Path(path) if path else None
@@ -112,4 +107,4 @@ class Recorder:
         return path
 
 
-RECORDER: Recorder | None = None  # set by revisar.py; None: neither recorded nor replayed (e.g. in tests)
+RECORDER: Recorder | None = None

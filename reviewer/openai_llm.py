@@ -1,8 +1,6 @@
 """OpenAI (GPT) backend with the same interface as ``llm.Claude``, over the Chat Completions API.
 
-It speaks HTTP with the standard library (urllib), so no extra package is needed. The key is read from
-OPENAI_API_KEY at run time and never written to disk or logged. Output schemas are enforced by the API (strict
-JSON schema); the prompt prefix (system prompt + paper bundle) is cached by OpenAI automatically.
+Provenance · AI Robotix Hackathon 2026 · pangel1005 · MIT
 """
 from __future__ import annotations
 
@@ -19,8 +17,6 @@ from .jsoncheck import conform, schema_issues, severe
 from . import recording
 from .llm import FINAL_ANSWER_NOTE, FINAL_PART_NOTES, RUN_PYTHON_TOOL, LLMError, Usage
 
-# $ per million tokens: (input, output including reasoning, cached input), OpenAI list prices. A model not listed is
-# priced as the dearest one here; --price-in/--price-out override the table.
 OPENAI_PRICES = {
     "gpt-6-luna": (0.10, 0.50, 0.01),
     "gpt-6.1-terra": (1.00, 5.00, 0.05),
@@ -39,7 +35,6 @@ BASE_URL = os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1")
 def price_for(model: str):
     if model in OPENAI_PRICES:
         return OPENAI_PRICES[model]
-    # a dated snapshot ("gpt-5-mini-2025-08-07") is priced as its model
     best = max((k for k in OPENAI_PRICES if k != "default" and model.startswith(k + "-")), key=len, default=None)
     return OPENAI_PRICES[best] if best else OPENAI_PRICES["default"]
 
@@ -80,13 +75,12 @@ class OpenAI:
         self.log = log or (lambda *a, **k: None)
         self.price = price or price_for(model)
         self.models_used: dict = {}
-        self._no_effort = False   # the model does not take reasoning_effort (not a reasoning model)
-        self._loose_schema = False  # the API refused the strict schema: ask for a JSON object instead
-        self._tools_no_effort = False  # the model takes reasoning_effort only without function tools (gpt-6-luna)
+        self._no_effort = False
+        self._loose_schema = False
+        self._tools_no_effort = False
 
-    # ------------------------------------------------------------------ transport
     def _send(self, path: str, body: dict | None = None) -> tuple[int, dict, str]:
-        """(status, headers, text) of one HTTPS request; POST when body is given."""
+        """(status, headers, text) of one HTTPS request."""
         req = urllib.request.Request(BASE_URL + path, data=None if body is None else json.dumps(body).encode("utf-8"),
                                      headers={"Authorization": f"Bearer {self._key}", "Content-Type": "application/json"})
         try:
@@ -119,12 +113,12 @@ class OpenAI:
 
     def _post(self, body: dict, stage: str) -> dict:
         rec = recording.RECORDER
-        if rec is not None and rec.replaying:  # a recorded run: the reply comes from the recording
+        if rec is not None and rec.replaying:
             if self._no_effort:
                 body.pop("reasoning_effort", None)
             r = rec.get("openai", stage, body)
             data, flags = r["data"], r.get("flags", {})
-            for k, v in flags.items():  # how the client had adapted to the model when this reply was recorded
+            for k, v in flags.items():
                 setattr(self, k, v)
             m = data.get("model") or self.model
             self.models_used[m] = self.models_used.get(m, 0) + 1
@@ -160,7 +154,7 @@ class OpenAI:
                 time.sleep(wait)
                 continue
             if status == 400 and "reasoning_effort" in msg and "tools" in msg.lower() and body.get("tools")                     and not self._tools_no_effort:
-                self._tools_no_effort = True  # tool turns without reasoning; the final answer is asked without tools
+                self._tools_no_effort = True
                 body["reasoning_effort"] = "none"
                 continue
             if status == 400 and "reasoning_effort" in msg and "reasoning_effort" in body:
@@ -200,7 +194,7 @@ class OpenAI:
         return body
 
     def _ask_json(self, system: str, messages: list, schema: dict, stage: str, tools=None, effort=None) -> tuple[dict, list]:
-        """One schema-constrained answer; parsed, checked and conformed. Asks once for a corrected copy."""
+        """One schema-constrained answer."""
         try:
             data = self._post(self._body(system, messages, schema, stage, tools, "none" if tools else None, effort), stage)
         except _SchemaRefused:
@@ -225,7 +219,6 @@ class OpenAI:
         convo = convo + [{"role": "assistant", "content": text}]
         return conform(_parse_json(text), schema), convo
 
-    # ------------------------------------------------------------------ public interface (as llm.Claude)
     def structured(self, system, user_blocks, schema, stage, effort=None, started=None):
         return self._ask_json(system, [{"role": "user", "content": _text_of(user_blocks)}], schema, stage, effort=effort)
 
@@ -241,8 +234,7 @@ class OpenAI:
 
     def agent(self, system, user_blocks, schema, sandbox, stage, max_steps=14, trace=None, late_context=None,
               final_parts=None):
-        """As llm.Claude.agent: a tool loop that runs Python until the model replies DONE, then the final answer
-        under the schema (in parallel parts when final_parts is given)."""
+        """As llm.Claude.agent."""
         tools = self._tools()
         messages = [{"role": "user", "content": _text_of(user_blocks)}]
         steps = 0
@@ -294,7 +286,7 @@ class OpenAI:
                 pending = None
         self.log(f"    [{sandbox.paper_id[:18]}] {steps} step(s) done; final answer requested with the strict schema")
         effort = self.effort if steps >= max_steps else self.step_effort
-        if self._tools_no_effort:  # keep the reasoning for the answer that matters: ask it as plain text, no tools
+        if self._tools_no_effort:
             messages, tools = _flatten(messages), None
         if final_parts:
             with ThreadPoolExecutor(max_workers=len(final_parts)) as ex:
@@ -340,7 +332,7 @@ def _flatten(messages: list) -> list:
 
 
 def check_access(models) -> str | None:
-    """Free start-up check that the key works and the model exists (lists the model; sends no paper data)."""
+    """Free start-up check that the key works and the model exists."""
     x = OpenAI.__new__(OpenAI)
     x._key, x.timeout = os.environ.get("OPENAI_API_KEY"), 30
     try:

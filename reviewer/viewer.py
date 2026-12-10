@@ -1,11 +1,6 @@
-"""Offline HTML viewer for a finished run: outputs/index.html (+ outputs/viewer_assets/).
+"""Offline HTML viewer for a finished run.
 
-Every citation in the dossiers and the collection summary becomes clickable and opens the evidence itself:
-the rendered PDF page with the quoted passage highlighted, the table rows around the cited cell, or the
-reproduction script/output with the cited line marked. Built only from the run's outputs and the collection
-folder; no network, no model calls.
-
-    python -m reviewer.viewer --out outputs/run --collection path/to/collection
+Provenance · AI Robotix Hackathon 2026 · pangel1005 · MIT
 """
 from __future__ import annotations
 
@@ -22,7 +17,7 @@ from .locate import _load_sheets
 from .locate import compact
 
 ZOOM = 1.6
-READER_PAGES = 60  # pages of a paper's own PDF shown whole in the reader
+READER_PAGES = 60
 
 
 def _walk_citations(obj, found: list):
@@ -53,8 +48,6 @@ def _quote_rects(doc, pno: int, quote: str) -> list:
     rects, seen = [], set()
     if not words:
         return rects
-    # Building a page's text layer is the slow part of search_for: do it once per page. The page object is kept
-    # with it: a text layer whose page was freed raises, and the citation would be shown as missing evidence.
     key = (id(doc), pno)
     if key not in _TEXTPAGES:
         pg = doc[pno - 1]
@@ -69,7 +62,7 @@ def _quote_rects(doc, pno: int, quote: str) -> list:
             if k not in seen:
                 seen.add(k)
                 rects.append(r)
-    if not rects:  # fall back to single distinctive words (e.g. numbers)
+    if not rects:
         for w in words:
             if len(w) >= 5 or re.search(r"\d", w):
                 rects += page.search_for(w, quads=False, textpage=tp)[:2]
@@ -84,7 +77,6 @@ def _line_hits(lines: list[str], quote: str) -> list[int]:
     hits = [i for i, ln in enumerate(lines, 1) if q in compact(ln)]
     if hits:
         return hits[:5]
-    # quote spans several lines
     for i in range(len(lines)):
         acc = ""
         for j in range(i, min(i + 8, len(lines))):
@@ -102,7 +94,7 @@ def _col_index(letters: str) -> int:
 
 
 def _table_window(path: Path, locator: str, quote: str) -> dict:
-    sheets = _load_sheets(path)  # cached: big workbooks are cited many times
+    sheets = _load_sheets(path)
     m = re.search(r"sheet '([^']+)'", locator or "")
     name = m.group(1) if m and m.group(1) in sheets else next(iter(sheets))
     df = sheets[name].fillna("")
@@ -134,11 +126,11 @@ def _letters(i: int) -> str:
     return s
 
 
-_BUILD_LOCK = threading.Lock()  # _TEXTPAGES is shared: one build at a time (the demo launcher builds while serving)
+_BUILD_LOCK = threading.Lock()
 
 
 def build_viewer(out_root: Path, collection_dir: Path, log=print) -> Path:
-    """Write <out_root>/index.html (+ viewer_assets/): the offline viewer of a finished run."""
+    """Write <out_root>/index.html (+ viewer_assets/)."""
     data = build_data(out_root, collection_dir)
     out = Path(out_root) / "index.html"
     out.write_text(render_page(data), encoding="utf-8")
@@ -152,15 +144,13 @@ def render_page(data: dict) -> str:
 
 
 def build_data(out_root: Path, collection_dir: Path, assets_name: str = "viewer_assets") -> dict:
-    """Everything the viewer shows, from the dossiers written so far in out_root (a run may still be going on):
-    dossiers, collection summary, run report, and for every citation where it points (PDF page image + highlight
-    boxes, table window, text lines). Page images go to out_root/<assets_name>/."""
+    """Everything the viewer shows, from the dossiers written so far in out_root (a run may still be going on)."""
     with _BUILD_LOCK:
         return _build_data(Path(out_root), Path(collection_dir), assets_name)
 
 
 def _build_data(out_root: Path, collection_dir: Path, assets_name: str = "viewer_assets") -> dict:
-    _TEXTPAGES.clear()  # keyed by id(page): valid only while this build holds its pages open
+    _TEXTPAGES.clear()
     assets = out_root / assets_name
     assets.mkdir(exist_ok=True)
     dossiers = []
@@ -230,9 +220,8 @@ def _build_data(out_root: Path, collection_dir: Path, assets_name: str = "viewer
                     evidence[k] = {"kind": "text", "file": fk, "offset": a, "lines": [h - a for h in hits]}
                 else:
                     evidence[k] = {"kind": "missing"}
-        except Exception as e:  # never let the viewer break a run
-            evidence[k] = {"kind": "missing", "error": type(e).__name__}  # no message: it can hold a local path
-    # the reader shows each paper's own PDF whole, with the review's notes beside the passages they cite
+        except Exception as e:
+            evidence[k] = {"kind": "missing", "error": type(e).__name__}
     reading = {}
     for dz in dossiers:
         pid, n = dz.get("paper_id", ""), {}
@@ -244,7 +233,7 @@ def _build_data(out_root: Path, collection_dir: Path, assets_name: str = "viewer
                 n[src] = n.get(src, 0) + 1
         if not n:
             continue
-        main = sorted(n, key=lambda x: (x != "paper.pdf", -n[x]))[0]  # the same choice as mainPdf() in the page
+        main = sorted(n, key=lambda x: (x != "paper.pdf", -n[x]))[0]
         path = collection_dir / pid / main
         try:
             if path not in pdf_cache:
@@ -260,7 +249,7 @@ def _build_data(out_root: Path, collection_dir: Path, assets_name: str = "viewer
                                  "h": doc[pno - 1].rect.height, "n": doc.page_count}
                 keys.append(pk)
             reading[pid] = {"src": main, "pages": keys, "n": doc.page_count}
-        except Exception:  # a PDF that cannot be opened leaves the reader out for that paper, nothing else
+        except Exception:
             continue
     _TEXTPAGES.clear()
     for d in pdf_cache.values():
@@ -1120,7 +1109,6 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const CITES = [];  // append-only: index -> citation object, so markup built earlier stays valid
 
-// ---- language: Spanish by default, English one click away. The review text itself is the model's, in the paper's language.
 const pl = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const I18N = {
   es: {
@@ -1383,9 +1371,6 @@ const tm = (map, v) => { const m = I18N[LANG][map] || {}, s = String(v ?? ""); r
 
 const RUBRIC = {"Supported": "Verified", "Not supported": "Contradicted", "Cannot be assessed": "Cannot be assessed"};
 const label = e => (e && (e.label || RUBRIC[e.verdict] || e.verdict)) || "";  // rubric label (pipeline.assign_rubric_labels)
-// dossiers written before the rubric labels existed get them here, by the pipeline's own deterministic rule: a partly
-// supported claim is Contradicted only when cited evidence contradicts it, a reproduction of it failed, a critical
-// problem is tied to it or the second referee found a problem that contradicts it; otherwise Verified
 function fillLabels(data){
   for (const d of data.dossiers || []){
     const r = d.review || {}, ev = r.evidence_check || [];
@@ -1415,15 +1400,12 @@ const short = d => { const p = d.paper_id.replace(/^\d+[_ -]*/, "").split(/[_ ]+
 const shortId = pid => { const d = D.dossiers.find(x => x.paper_id === pid); return d ? short(d) : pid; };
 const attrStr = o => Object.entries(o || {}).map(([k, v]) => `${k}="${esc(v)}"`).join(" ");
 const models = u => Object.entries(u || {}).map(([m, n]) => m + " ×" + n).join(", ");
-// a block that opens smoothly (sections that are useful but not needed at first sight)
 const fold = (head, body, cls = "") => `<details class="fold ${cls}"><summary>${head}</summary><div class="fb"><div class="fi">${body}</div></div></details>`;
-// a row that shows its head and first two lines, and opens in place
 const acc = (head, line, body, id = "", c = "") => `<details class="fold acc"${id ? ` id="${esc(id)}"` : ""}${c ? ` style="--lc:${c}"` : ""}><summary>` +
   `<span class="ah">${head}</span><span class="al">${line}</span></summary><div class="fb"><div class="fi">${body}</div></div></details>`;
 const clampText = (s, n) => s ? `<div class="clamp" style="--l:${n}"><p class="sumt sm">${esc(s)}</p></div>` +
   (String(s).length > n * 46 ? `<button class="more" data-more>${esc(t("more"))}</button>` : "") : "";
 
-// ---- motion helpers
 const REDUCED = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const EASE = t => t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
 const OUT = t => 1 - Math.pow(1 - t, 3);
@@ -1438,10 +1420,7 @@ const FLOOR_HEX = "#1c1d25";
 const tint = (hex, f) => "#" + rgb(hex).map(x => Math.round(x + (255 - x) * f).toString(16).padStart(2, "0")).join("");
 const pts = a => a.map(p => p[0].toFixed(1) + "," + p[1].toFixed(1)).join(" ");
 
-// Switching paper moves the way you go: SWDIR is +1 going forward, -1 going back, 0 for a plain refresh (language, a live run).
-// The old content stays a moment as a copy over the new and leaves the other way while the new one slides in: the two cross.
 let SWDIR = 0;
-// every place is measured in one read before anything is written, so making the copies never forces the page to lay out again
 const GHOSTABLE = "#kicker,#title,#lede,#dec,#decsub,#decdef,#stageT,#stageS,#notes,#alerts,#panal .slot,#sX,#sK,#gK,#tR,#lK,[id^='rs-']";
 function premeasure(){
   if (!SWDIR || REDUCED) return;
@@ -1460,7 +1439,6 @@ function ghost(el){
 }
 const enterKF = () => SWDIR ? [{opacity: 0, transform: `translateX(${SWDIR * 26}px)`}, {opacity: 1, transform: "none"}]
                             : [{opacity: 0, transform: "translateY(8px)"}, {opacity: 1, transform: "none"}];
-// a text block whose content is replaced in place: it fades and settles (opacity and transform only: no blur, no layout)
 function swapText(el, html, delay = 0){
   if (el._h === html) return;
   const live = !REDUCED && (el._geo ? el._geo[2] > 0 : el.offsetParent !== null);  // a measured place needs no new read
@@ -1470,7 +1448,6 @@ function swapText(el, html, delay = 0){
   if (el._sw) el._sw.cancel();
   el._sw = el.animate(enterKF(), {duration: SWDIR ? 480 : 380, delay: delay + (SWDIR ? 90 : 0), easing: EASE_CSS, fill: "backwards"});
 }
-// the title: the old one slides away and the new one rises word by word, each out of its own mask
 function revealTitle(el, html){
   if (el._h === html) return;
   const live = !REDUCED && (el._geo ? el._geo[2] > 0 : el.offsetParent !== null);  // a measured place needs no new read
@@ -1488,9 +1465,6 @@ function revealTitle(el, html){
   el.querySelectorAll(".wm > span").forEach((w, i) => w.animate([{transform: "translateY(108%)", opacity: 0}, {transform: "none", opacity: 1}],
     {duration: 640, delay: (SWDIR ? 110 : 40) + i * 36, easing: EASE_CSS, fill: "backwards"}));
 }
-// sections of the mold: new content is poured in and fades up. Nothing animates a height: a height animation lays out and
-// repaints the whole page on every frame, so the section takes its new size at once and what sits below glides (flipPlay).
-// Only opacity and transform move, which the compositor does without touching layout.
 function fillAll(list){
   list = list.filter(([el, html]) => el && el._h !== html);
   const live = list.map(([el]) => !REDUCED && (el._geo ? el._geo[2] > 0 : el.offsetParent !== null));
@@ -1501,7 +1475,6 @@ function fillAll(list){
     if (live[i]) el._anims.push(el.animate(enterKF(), {duration: SWDIR ? 500 : 320, delay: delay + (SWDIR ? 90 : 0), easing: EASE_CSS, fill: "backwards"}));
   });
 }
-// FLIP: sections below a change glide to their new place instead of jumping; a newer switch replaces a running glide
 const flipFirst = els => els.map(e => { if (e._flip){ e._flip.cancel(); e._flip = null; } return [e, e.getBoundingClientRect().top]; });
 function flipPlay(first){
   if (REDUCED) return;
@@ -1527,7 +1500,6 @@ function toggleFold(dt){
   a.onfinish = () => { dt._a = null; if (!opening) dt.open = false; };
 }
 
-// ---- figures: big numbers whose secondary part (decimals, "/ total", units) is set lighter
 function figHTML(str){
   if (/^(\d+m )?\d+s$/.test(str)) return str.replace(/(\d+)([ms])/g, (_, n, u) => `${n}<span class="lt">${u}</span>`);
   const m = /^(\$?-?[\d,]+)(.*)$/.exec(str);
@@ -1545,7 +1517,6 @@ const ICON = {
   c: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M14.6 9.4c-.5-.9-1.5-1.4-2.6-1.4-1.5 0-2.6.8-2.6 2s1 1.7 2.6 2 2.6.9 2.6 2.1-1.1 2-2.6 2c-1.2 0-2.2-.5-2.7-1.5M12 6.4V8M12 16v1.6"/></svg>',
   doc: '<svg viewBox="0 0 24 24"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4M10 12h5M10 16h5"/></svg>',
 };
-// a number on an LED display rolls from its old value to the new one
 function roll(el, to, fmt){
   cancelAnimationFrame(el._raf);
   if (to == null){ el._num = null; setFig(el, "–"); return; }
@@ -1558,7 +1529,6 @@ function roll(el, to, fmt){
   el._raf = requestAnimationFrame(step);
 }
 
-// ---- citations: a compact chip per citation (its place in the source); the quote shows on hover and in the evidence column
 function key(c){ return `${c.paper_id||""}|${c.source||""}|${c.page||0}|${c.quote||""}`; }
 function locText(c){
   const p = [c.source];
@@ -1632,8 +1602,6 @@ function flaggedKeys(d){
   return s;
 }
 
-// ---- isometric blocks (GitHub-style skyline); rows run down-left, columns down-right.
-// One chart for the whole page: a new data set does not redraw it, every block grows, shrinks, recolours or moves to its new place.
 const FLOOR = "#1c1d25";
 class Iso {
   constructor(host){
@@ -1706,7 +1674,6 @@ class Iso {
       for (const [k, s] of this.cells) if (s.gone){ s.tile.remove(); s.sh.remove(); s.g.remove(); this.cells.delete(k); }
     }
   }
-  // most blocks stand still in a morph: an attribute is written only when its value changed, so the browser redraws only what moved
   static put(e, k, v){ const c = e._w || (e._w = {}); if (c[k] !== v){ c[k] = v; e.setAttribute(k, v); } }
   static op(e, v){ v = Math.round(v * 100) / 100; if (e._o !== v){ e._o = v; e.style.opacity = v; } }
   draw(){
@@ -1741,7 +1708,6 @@ class Iso {
   }
 }
 
-// ---- honeycomb: one hexagon per verified quote
 function honeycomb(cs, rows = 4, R = 12){
   const W = Math.sqrt(3) * R, H = 1.5 * R, n = cs.length, cols = Math.max(8, Math.ceil(n / rows) + 2);
   const hex = (cx, cy) => [0,1,2,3,4,5].map(i => { const a = Math.PI / 180 * (60 * i - 90);
@@ -1763,19 +1729,14 @@ function claimSquares(d){
     return `<i style="background:${lcol(l)}" data-claim="${esc(c.id)}" data-pid="${esc(d.paper_id)}" data-tip="${esc(c.id + " · " + tm("L", l))}" data-tipb="${esc(c.statement || "")}"></i>`; }).join("") + `</span>`;
 }
 
-// ---- the two data sets the mold shows: the collection and one paper
 let ORDER = ["summary", ...D.dossiers.map(d => d.paper_id)];
 let RUN = (D.run || {}).run || (D.collection || {}).run || {};
-// the demo launcher (demo.py) runs reviews inside this page: while one runs, LIVE = {model(), el} replaces the
-// collection view (its readouts, chart and an element of its own); LANG_HOOKS redraw its labels on a language switch
 let LIVE = null;
 const LANG_HOOKS = [];
 const usd = a => "$" + a[0].toFixed(2), int = a => String(Math.round(a[0])), frac = a => Math.round(a[0]) + "/" + Math.round(a[1]);
 const dur = a => { const s = Math.round(a[0]), m = Math.floor(s / 60); return m ? `${m}m ${String(s % 60).padStart(2, "0")}s` : `${s}s`; };
 const READOUTS = [["q", int], ["p", frac], ["s", dur], ["c", usd]];
 
-// the claim map: one block per claim, one row per paper; with a paper chosen, its row stays lit and the others fade and sink
-// (their tooltips keep the real counts)
 function landscape(hi){
   const cells = []; let cols = 0;
   D.dossiers.forEach((d, r) => {
@@ -1793,7 +1754,6 @@ function landscape(hi){
 }
 
 function skyline(d){
-  // rows: the paper's pages (back, the tallest), supplementary PDF pages, data tables, reproduction steps, other files (front)
   const cs = paperCites(d), flag = flaggedKeys(d), ROW = t("ROW");
   const groups = Object.fromEntries(KINDS.map(k => [k[0], new Map()]));
   const mainSrc = mainPdf(d.paper_id);
@@ -1883,11 +1843,8 @@ function paperModel(d){
     lab: [c.V, c.X, c.C]
   }, mapModel(d));
 }
-// a paper's map: the collection's claim map with its row lit, or (switched in the map's corner) its own evidence skyline
 let MAPMODE = "claims";
 function claimGrid(d){
-  // rows: the paper's claims; columns: where the verified quotes behind each come from (its text, a supplement, data or code,
-  // the reviewer's own re-run), and last the problems documented against it. Height: how many. Colour: the claim's label.
   const ev = evMap(d), main = mainPdf(d.paper_id), r = d.review || {}, G = t("GCOL"), cells = [], K = ["paper", "supp", "data", "repro"];
   const kindOf = c => { const s = c.source || ""; return s.startsWith("repro/") ? "repro" : /\.pdf$/i.test(s) ? (s === main ? "paper" : "supp") : "data"; };
   const claims = d.claims || [];
@@ -1923,14 +1880,12 @@ function mapModel(d){
   return {stageT: t("stPaper"), stageS: t("ssPaper"), spec: sk.spec, notes, empty: sk.total ? "" : t("emptyPaper")};
 }
 
-// a claim's evidence items stay folded behind a one-line count of what they do (supports, contradicts, limits)
 function evidenceFold(evs){
   if (!evs || !evs.length) return "";
   const n = {}; for (const x of evs) n[x.effect] = (n[x.effect] || 0) + 1;
   const head = `${esc(t("evid"))} <span class="effs">${Object.entries(n).map(([k, m]) => `<span class="pill eff-${esc(k)}">${m} ${esc(tm("EFF", k))}</span>`).join("")}</span>`;
   return fold(head, evs.map(x => `<div class="ev"><span class="pill eff-${esc(x.effect)}">${esc(tm("EFF", x.effect))}</span> ${esc(x.finding)}${citeList(x.citations)}</div>`).join(""), "quiet evf");
 }
-// the paper's sections, poured into the fixed slots of the mold
 function paperSections(d){
   const r = d.review || {}, st = d.study || {}, rec = r.recommendation || {}, run = d.run || {}, ev = evMap(d);
   const dcc = r.data_code_check || {}, S = {}, sl = t("study");
@@ -1964,7 +1919,6 @@ function paperSections(d){
     }
     h += fold(`${esc(t("scripts"))} <span class="pill">${steps.length}</span>`, tb + `</table></div>`);
   }
-  // rule 5(a)(ii): what the paper itself cites, and whether the folder has it (found by code in the paper's text)
   const res = d.cited_resources || [];
   if (res.length){
     const ST = t("RST"), miss = res.filter(x => x.status === "not found by name" || x.status === "not supplied").length;
@@ -2007,19 +1961,16 @@ function paperSections(d){
 }
 const nvf = dcc => ["verified", "failed", "not_run"].reduce((a, k) => a + (dcc[k] || []).length, 0);
 
-// the collection's own sections: its papers (or the editor's overview) in the summary cell; the problem heatmap below the comb
 function collLeft(){
   return `<div class="plist">` + D.dossiers.map(d => {
       const r = (d.review || {}).recommendation || {}, c = counts(d);
       return `<button class="prow2" data-go="${esc(d.paper_id)}" data-tip="${esc(d.paper_id)}" data-tipb="${esc(t("pcRow", c.X, c.T, (d.run || {}).citations_verified || 0))}">` +
         `<span><b>${esc(short(d))}</b></span><span class="dpill ${hot(r.decision) ? "r" : ""}">${esc(decT(r.decision || "-"))}</span></button>`; }).join("") + `</div>`;
 }
-// the editor's overview of the collection waits in the summary cell's drawer
 function collOverview(){
   const S = (D.collection || {}).summary || {};
   return S.overview ? `<div class="hdt">${esc(t("ovT"))}</div>${clampText(S.overview, 7)}` : "";
 }
-// problems by category: one row per category, one column per paper, coloured by the most severe
 function heatCard(){
   const n = D.dossiers.length, SEVO = {critical: 0, major: 1, minor: 2}, cats = new Map();
   D.dossiers.forEach((d, j) => { for (const p of ((d.review || {}).documented_problems || [])){
@@ -2044,7 +1995,6 @@ function heatCard(){
 function collCenter(){
   const S = (D.collection || {}).summary || {}, B = t("boxes");
   let h = "";
-  // the editor's findings across papers, one tab each
   const pidPills = list => (list || []).map(p => `<span class="pill go" data-go="${esc(p)}" title="${esc(p)}">${esc(shortId(p))}</span>`).join(" ");
   const ids = x => (x.citations || []).length ? "" : pidPills(x.paper_ids);
   const ov = (D.collection||{}).overlaps || {}, oc = S.overlap_citations || {};
@@ -2062,7 +2012,6 @@ function collCenter(){
       (items.length ? items.map(x => `<div class="row">${f(x)}</div>`).join("") : `<div class="muted">${esc(k === "o" ? t("noOverlap") : t("noneId"))}</div>`) + `</div>`).join("") + `</section>`;
   return h;
 }
-// how the review ran: the figures of the run, then one bar per paper (they run side by side) and the collection summary
 function journey(){
   const n = D.dossiers.length; if (!n) return "";
   let T = 0, cit = 0;
@@ -2088,7 +2037,6 @@ function journey(){
 function collectionBody(){
   const S = (D.collection || {}).summary || {}, B = t("boxes"), KL = t("KIND"), n = D.dossiers.length;
   let h = "";
-  // where the quotes come from
   const kindN = Object.fromEntries(KINDS.map(k => [k[0], 0]));
   let bands = "", tot = 0;
   for (const d of D.dossiers){
@@ -2102,11 +2050,9 @@ function collectionBody(){
   return h;
 }
 
-// ---- the six cells around the map, for the collection (d null) or one paper (S: its sections)
 const DCC = {verified: "var(--mint)", failed: "var(--red)", not_run: "var(--grey)"};
 function hexCards(d, S){
   const ds = d ? [d] : D.dossiers, H = {};
-  // the contradicted claims, the most quoted first: one square per claim and the first of them; the others wait in the drawer
   const contra = []; let T = 0, maj = 0, pi = 0;
   for (const p of ds){
     const ev = evMap(p); T += (p.claims || []).length;
@@ -2127,11 +2073,9 @@ function hexCards(d, S){
            (contra.length > 4 ? `<div class="hmore">${esc(t("hxMore", contra.length - 4))}</div>` : "") : "";
   H.xf = T ? [contra.length, T] : null;
   H.xs = T ? esc(t("hxXs", maj)) : "";
-  // the paper's summary (its study design in the drawer), or the papers of the collection (a running review shows its own list)
   H.r = (d ? S.left : LIVE && LIVE.left ? LIVE.left() : collLeft()) || `<div class="hnone">—</div>`;
   H.rd = d ? S.study : LIVE ? "" : collOverview();
   H.rt = !d && D.dossiers.length ? esc(t("nArt", D.dossiers.length)) : "";
-  // where the quotes come from: the paper's own honeycomb, or the mix of file kinds across the collection
   const cs = ds.flatMap(p => paperCites(p)), kn = Object.fromEntries(KINDS.map(k => [k[0], 0])), KL = t("KIND");
   for (const c of cs) kn[c._k]++;
   const used = KINDS.filter(k => kn[k[0]]);
@@ -2139,7 +2083,6 @@ function hexCards(d, S){
   H.q = !cs.length ? `<div class="hnone">${esc(t("hxNoQ"))}</div>`
       : d ? honeycomb(cs, Math.min(8, Math.max(4, Math.ceil(Math.sqrt(cs.length / 2.6)))), 9) + legend
           : `<div class="kbar">${used.map(k => `<i style="--w:${kn[k[0]]};--c:${k[1]}"></i>`).join("")}</div>` + legend;
-  // the reproductions: the paper's own as one bar (each of them in the drawer, those that failed first), or one bar per paper
   H.pd = "";
   if (d){
     const dcc = (d.review || {}).data_code_check || {}, items = [], n = {};
@@ -2160,7 +2103,6 @@ function hexCards(d, S){
         ks.filter(k => n[k]).map(k => `<i style="--w:${n[k]};--c:${DCC[k]}"></i>`).join("") + `</span><b>${den ? n.verified + "/" + den : "—"}</b></button>`; }).join("") + `</div>`
       : `<div class="hnone">${esc(t("hxNoP"))}</div>`;
   }
-  // the questions for the authors (the first one; the rest in the panel below), or the editor's findings across papers by kind
   if (d){
     const qs = (d.review || {}).questions_for_authors || [];
     H.kf = [qs.length]; H.ks = esc(t("hxKs"));
@@ -2178,7 +2120,6 @@ function hexCards(d, S){
   return H;
 }
 
-// the panel under the comb shows one section at a time; each kind of view (collection, paper) remembers its tab
 const PANE = {sum: "f", paper: "r"};
 function movePind(){
   const b = document.querySelector("#ptabs .ptab.on"), ind = $("#pind");
@@ -2202,7 +2143,6 @@ function renderTabs(d, cnt){
   setPane(PANE[d ? "paper" : "sum"]);
 }
 
-// ---- applying a data set to the mold
 let CHART = null;
 function applyModel(M){
   swapText($("#kicker"), M.kicker);
@@ -2231,13 +2171,11 @@ function applyChart(M){
   const msg = $("#chartmsg"); msg.textContent = M.empty; msg.classList.toggle("on", !!M.empty);
   document.querySelectorAll("#mapseg button").forEach(b => b.classList.toggle("on", b.dataset.map === MAPMODE));
 }
-// a paper's map switches between its row of the claim map and its evidence skyline; the rest of the page stays
 function setMap(m){
   MAPMODE = m;
   const d = D.dossiers.find(x => x.paper_id === CURRENT); if (!d) return;
   const M = mapModel(d); applyChart(M); fillAll([[$("#notes"), M.notes, 0]]);
 }
-// pointing at a paper or a claim in the cells around the map picks out its blocks
 let HOV;
 function hoverMap(el){
   const claim = el ? el.dataset.claim : null, pid = el ? (claim ? el.dataset.pid : el.dataset.go) : null, k = el ? pid + "|" + (claim || "") : null;
@@ -2290,7 +2228,6 @@ function show(v){
   moveNav(v);
   SWDIR = 0; for (const el of document.querySelectorAll(GHOSTABLE)) el._geo = null;
   const rb = $("#readbtn"); rb.hidden = !(d && (D.reading || {})[v]);
-  // between papers the reader stays where they are, so the same section of the next paper replaces the one they were reading
   if (prev !== null && (prev === "summary") !== (v === "summary")) scroller().scrollTo({top: 0, behavior: REDUCED ? "auto" : "smooth"});
   if (decodeURIComponent(location.hash.slice(1)) !== v) history.replaceState(null, "", "#" + encodeURIComponent(v));
 }
@@ -2357,7 +2294,6 @@ function showEvidence(c, btn){
   if (img && !img.complete) img.onload = go; else setTimeout(go, opening ? 440 : 60);  // after the column has opened
 }
 
-// ---- language switch: every label is redrawn in place; the page, the chart and the scroll position stay
 function staticText(){
   document.documentElement.lang = LANG;
   document.title = t("doc", D.collection_name);
@@ -2379,13 +2315,11 @@ function setLang(l){
   LANG_HOOKS.forEach(f => f());
   const v = CURRENT; CURRENT = null; show(v);
 }
-// the collection view's sections, or the live run's element while a review runs
 function fillSum(){
   const S = $("#bodySum");
   if (LIVE){ if (S.firstChild !== LIVE.el || S.childNodes.length > 1){ S.textContent = ""; S.append(LIVE.el); } }
   else S.innerHTML = collectionBody();
 }
-// another data set (another run, or more dossiers of the running one) poured into the same mold
 function loadData(nd, more){
   D = fillLabels(nd); ORDER = ["summary", ...D.dossiers.map(d => d.paper_id)];
   RUN = (D.run || {}).run || (D.collection || {}).run || {};
@@ -2397,7 +2331,6 @@ function loadData(nd, more){
   CURRENT = null; show(v);
 }
 
-// one delegated handler for every clickable thing
 document.addEventListener("click", ev => {
   const sm = (ev.target.closest ? ev.target : document.body).closest("details.fold > summary");
   if (sm){ ev.preventDefault(); return toggleFold(sm.parentElement); }
@@ -2445,7 +2378,6 @@ document.addEventListener("keydown", ev => {
   if (ev.key === "ArrowRight" || ev.key === "ArrowLeft"){ ev.preventDefault(); step(ev.key === "ArrowRight" ? 1 : -1); }
 });
 
-// tooltip
 const tip = $("#tip");
 document.addEventListener("mouseover", ev => {
   const el = (ev.target.closest ? ev.target : document.body).closest("[data-tipc],[data-tip]");
@@ -2471,9 +2403,7 @@ document.addEventListener("mousemove", ev => {
 });
 
 
-// ---- the intro page: shown on arrival (not when the address names a paper, nor again in the same tab)
 
-// ---- the annotated PDF: every page of the paper's own PDF, and beside it the review's notes, each at the height of the passage it cites
 const READER = $("#reader");
 let RDPID = null;
 function readerItems(d){
@@ -2537,7 +2467,6 @@ function closeReader(){
   READER.classList.add("off"); RDPID = null;
   setTimeout(() => { if (!RDPID){ READER.hidden = true; $("#rdB").innerHTML = ""; } }, REDUCED ? 0 : 400);
 }
-// notes go at the height of their passage; when two would overlap the later one moves down, and a page grows if its notes need it
 function layoutReader(){
   if (READER.hidden || matchMedia("(max-width:860px)").matches) return;
   const B = $("#rdB"), col = B.querySelector(".rcol"); if (!col) return;

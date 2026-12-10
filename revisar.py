@@ -1,12 +1,12 @@
 #!/usr/bin/env python
-"""Review every paper in a collection and write one dossier per paper plus a collection summary.
+"""Provenance: review every paper in a collection; one dossier per paper plus a collection summary.
 
-    python revisar.py --collection path/to/collection --out outputs
+    python revisar.py --collection AI_Robotix_Hackathon_Papers --out outputs
 
-Provider/model: --provider anthropic (default, needs ANTHROPIC_API_KEY; model claude-haiku-5-5),
---provider openai (needs OPENAI_API_KEY; model gpt-6-luna), --provider gemini (needs GEMINI_API_KEY; model
-gemini-3.5-flash) or --provider local (a model served by Ollama on this machine, no key; for offline testing -
-much slower and weaker). With only one key set, that provider is used.
+--provider anthropic (default, ANTHROPIC_API_KEY), openai (OPENAI_API_KEY), gemini (GEMINI_API_KEY)
+or local (Ollama). With only one key set, that provider is used.
+
+Provenance · AI Robotix Hackathon 2026 · pangel1005 · MIT
 """
 from __future__ import annotations
 
@@ -30,12 +30,12 @@ from reviewer.render import render_collection
 
 DEFAULT_MODELS = {"anthropic": "claude-haiku-5-5", "openai": "gpt-6-luna", "gemini": "gemini-3.5-flash",
                   "local": "qwen3.5:4b"}
-LOCAL_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434")  # Ollama speaks the Messages API
+LOCAL_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434")
 _print_lock = threading.Lock()
 
 
 def _default_provider() -> str:
-    """Anthropic (Claude Haiku) is the benchmarked default; Gemini is used when only a Gemini key is set."""
+    """Anthropic (Claude Haiku) is the benchmarked default."""
     if os.environ.get("ANTHROPIC_API_KEY"):
         return "anthropic"
     if os.environ.get("OPENAI_API_KEY"):
@@ -46,7 +46,7 @@ def _default_provider() -> str:
 
 
 def preflight(folders) -> int:
-    """Offline check of a collection: what the reviewer can read in each paper folder. Returns an exit code."""
+    """Offline check of a collection."""
     from reviewer.checks import run_text_checks
     from reviewer.ingest import load_paper
     bad = 0
@@ -89,10 +89,7 @@ def preflight(folders) -> int:
 
 
 def check_access(models) -> str | None:
-    """Free start-up check that the key and model(s) work, so that a wrong key or model name stops the run with a
-    clear message instead of producing fallback dossiers. Token counting costs nothing and sends no paper data.
-    Only definite answers (bad key, no access, no credit, unknown model) stop the run; anything else (network,
-    overload) is left to the run's own retries."""
+    """Free start-up check that the key and model work, so a wrong key stops the run with a clear message."""
     import anthropic
     client = anthropic.Anthropic(max_retries=1, timeout=30)
     for m in dict.fromkeys(m for m in models if m and m.startswith("claude")):
@@ -116,8 +113,6 @@ def log(msg: str):
 
 
 PRESETS = {
-    # all three Claude models: Haiku does the heavy lifting (extraction, reproduction agent, numeric error hunt),
-    # Sonnet reads for wording problems, Opus is the second referee and writes the collection summary
     "max": {"hunt_model": "numbers=claude-haiku-5-5,wording=claude-sonnet-5-5", "verify_model": "claude-opus-5-5",
             "collection_model": "claude-opus-5-5"},
 }
@@ -212,7 +207,6 @@ def main():
         if args.provider not in ("anthropic", "openai"):
             sys.exit("--replay works with runs recorded with Claude or GPT")
         recording.RECORDER = recording.Recorder("replay", rdir / recording.FILE)
-        # the client objects want a key; no request ever leaves this machine in a replay
         os.environ.setdefault({"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY"}[args.provider], "replay-no-key")
     else:
         recording.RECORDER = recording.Recorder("record")
@@ -223,7 +217,7 @@ def main():
     collection = Path(args.collection).resolve()
     out_root = Path(args.out).resolve()
     out_root.mkdir(parents=True, exist_ok=True)
-    folders = [f for f in discover_papers(collection) if f != out_root]  # --out may lie inside the collection
+    folders = [f for f in discover_papers(collection) if f != out_root]
     if args.papers:
         folders = [f for f in folders if f.name in set(args.papers)]
     if not folders:
@@ -252,12 +246,10 @@ def main():
         if bad:
             sys.exit(f"The API rejected the key or model, so no review was started: {bad}. "
                      "Check OPENAI_API_KEY and --model.")
-    # one local GPU serves one paper at a time; the API serves all papers at once
     workers = args.workers if args.workers > 0 else (1 if args.provider == "local" else min(len(folders), 8))
 
     def make_llm(model_override=None, usage=None):
-        """One client per paper/stage. model_override selects a stage-specific model (cascade); usage is shared so
-        that every call of a paper is priced, by the model that served it, in one account."""
+        """One client per paper/stage."""
         m = model_override or model
         usage = usage or Usage()
         if args.provider == "gemini":
@@ -290,7 +282,7 @@ def main():
             d = refinalize_dossier(f, out_root, log)
             if d is not None:
                 dossiers[f.name] = d
-    for f in folders:  # an empty folder still gets a (minimal) dossier; no model call
+    for f in folders:
         if f.name not in dossiers and not _has_files(f):
             log(f"[{f.name}] the folder holds no files; writing a minimal dossier")
             dossiers[f.name] = write_fallback_dossier(f, out_root, "the paper folder contains no files to review")
@@ -305,7 +297,7 @@ def main():
             f = futs[fut]
             try:
                 dossiers[f.name] = fut.result()
-            except Exception as e:  # review_paper already writes a fallback dossier; this is a last resort
+            except Exception as e:
                 log(f"[{f.name}] fatal: {type(e).__name__}: {e}; writing a fallback dossier")
                 dossiers[f.name] = write_fallback_dossier(f, out_root, f"{type(e).__name__}: {e}")
     ordered = [dossiers[f.name] for f in folders if f.name in dossiers]
@@ -313,7 +305,7 @@ def main():
     if missing:
         log(f"WARNING: no dossier for {missing}")
 
-    if fetched:  # the summary and the viewer read every paper from one folder: the mirror, completed with the others
+    if fetched:
         from reviewer.resources import _link_tree
         mirror = out_root / "_with_cited"
         for f in folders:
@@ -338,7 +330,7 @@ def main():
     from reviewer.audit import fingerprints
     report = {"run": run, "per_paper": {d["paper_id"]: d.get("run", {}) for d in ordered},
               "collection_usage": cl.usage.as_dict(), "settings": vars(args),
-              "inputs": {f.name: fingerprints(f) for f in folders}}  # SHA-256 of every input file, for --audit
+              "inputs": {f.name: fingerprints(f) for f in folders}}
     if args.replay:
         rec = recording.RECORDER
         report["replay"] = {"from": str(Path(args.replay).resolve()), "replies_used": len(rec.used),
@@ -350,7 +342,7 @@ def main():
         if saved:
             log(f"Model replies recorded in {saved.name}: `--replay {out_root}` repeats this run with no key and no cost")
     (out_root / "run_report.json").write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
-    try:  # offline HTML viewer; never fails the run
+    try:
         from reviewer.viewer import build_viewer
         build_viewer(out_root, collection, log)
     except Exception as e:

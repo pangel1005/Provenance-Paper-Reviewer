@@ -1,10 +1,6 @@
 """Mechanical verification of every citation the model produces.
 
-A citation is ``{source, page, locator, quote}``. We never trust the model's
-page number or location: we search for the verbatim quote in the cited file
-and *rewrite* the location from where it is actually found. Citations whose
-quote cannot be found are removed and logged (a fabricated citation scores
-zero, so dropping it is always better than keeping it).
+Provenance · AI Robotix Hackathon 2026 · pangel1005 · MIT
 """
 from __future__ import annotations
 
@@ -23,8 +19,7 @@ NUMTOK = re.compile(r"\d+(?:\s?[.·]\s?\d+)*")
 
 
 def compact(s: str) -> str:
-    """Letters and digits only, lower case: a quote matches its source whatever the spacing, hyphenation or
-    punctuation. A decimal point between two digits is kept (as the letter "d"): "1.5%" must not match "15%"."""
+    """Letters and digits only, lower case."""
     for k, v in _LIG.items():
         s = s.replace(k, v)
     return re.sub(r"[^0-9a-z]", "", DECIMAL.sub("d", s.lower()))
@@ -38,7 +33,7 @@ def numbers(s: str) -> set:
 @dataclass
 class Resolution:
     ok: bool
-    status: str            # exact | approximate | not_found | no_such_file | too_short
+    status: str
     source: str = ""
     page: int = 0
     section: str = ""
@@ -46,14 +41,12 @@ class Resolution:
     matched_text: str = ""
 
 
-# ------------------------------------------------------------ PDF index
-
 class PdfIndex:
     def __init__(self, doc: PdfDoc):
         self.doc = doc
         self.pages: dict[int, str] = {}
-        self.offsets: dict[int, list[tuple[int, int]]] = {}  # page -> [(compact_offset, line_idx)]
-        self.nums: dict[int, set] = {}  # page -> the numbers printed on it
+        self.offsets: dict[int, list[tuple[int, int]]] = {}
+        self.nums: dict[int, set] = {}
         for i, ln in enumerate(doc.lines):
             buf = self.pages.get(ln.page, "")
             self.offsets.setdefault(ln.page, []).append((len(buf), i))
@@ -70,15 +63,13 @@ class PdfIndex:
         return best if best is not None else 0
 
     def find(self, quote: str, page_hint: int = 0) -> tuple[str, int, int, float]:
-        """Return (status, page, first_line_idx, coverage). When the quote is printed on several pages (an abstract
-        sentence repeated in the results), the page the model named wins if the quote is there; otherwise the first."""
+        """Return (status, page, first_line_idx, coverage)."""
         segments = [compact(s) for s in ELLIPSIS.split(quote) if compact(s)]
         if not segments:
             return "too_short", 0, 0, 0.0
         q = max(segments, key=len)
-        order = sorted(self.pages.items(), key=lambda kv: kv[0] != page_hint)  # stable: the named page first
+        order = sorted(self.pages.items(), key=lambda kv: kv[0] != page_hint)
         if len(q) < 10:
-            # very short quotes (a single number) are only accepted if they occur exactly once in the document
             hits = [(p, t.find(q)) for p, t in order if q in t]
             once = sum(t.count(q) for t in self.pages.values()) == 1
             if once or (hits and len(q) >= 6):
@@ -90,7 +81,6 @@ class PdfIndex:
             if off >= 0:
                 if all(s in t for s in segments):
                     return "exact", p, self.line_at(p, off), 1.0
-        # fuzzy: fraction of 12-char shingles present on the same page
         k = 12
         sh = [q[i:i + k] for i in range(0, max(1, len(q) - k + 1), 6)]
         best = (0.0, 0, 0)
@@ -101,13 +91,10 @@ class PdfIndex:
                 first = min([h for h in hits if h >= 0], default=0)
                 best = (cov, p, first)
         cov, p, off = best
-        # a near match may differ in a word or two, never in a number: every number quoted must be printed on that page
         if cov >= 0.75 and numbers(quote) <= self.nums.get(p, set()):
             return "approximate", p, self.line_at(p, off), cov
         return "not_found", 0, 0, cov
 
-
-# ------------------------------------------------------------ tables
 
 def _load_sheets(path) -> dict:
     """Parsed tables of a data file, cached per process (see formats.load_tables)."""
@@ -127,7 +114,6 @@ def _find_in_table(path: str, quote: str, sheet_hint: str = "") -> tuple[str, st
     for name, df in order:
         df = df.fillna("")
         vals = df.values
-        # 1) a single cell that contains the quote
         if q:
             for r in range(vals.shape[0]):
                 row = vals[r]
@@ -135,7 +121,6 @@ def _find_in_table(path: str, quote: str, sheet_hint: str = "") -> tuple[str, st
                     cell = compact(str(row[c]))
                     if cell and (q == cell or (len(q) >= 4 and q in cell)):
                         return "exact", f"sheet '{name}', cell {_excel_col(c)}{r + 1}", str(row[c])[:200]
-        # 2) a row that contains all the quote's numbers and/or its text
         for r in range(vals.shape[0]):
             joined = " | ".join(str(x) for x in vals[r])
             jc = compact(joined)
@@ -178,7 +163,6 @@ def _find_in_text(text: str, quote: str) -> tuple[str, int, int, str]:
     for i, l in enumerate(lines):
         if q in compact(l):
             return "exact", i + 1, i + 1, l.strip()[:200]
-    # multi-line quotes
     comp, starts = "", []
     for i, l in enumerate(lines):
         starts.append(len(comp))
@@ -190,8 +174,6 @@ def _find_in_text(text: str, quote: str) -> tuple[str, int, int, str]:
         return "exact", a + 1, b + 1, " ".join(x.strip() for x in lines[a:b + 1])[:300]
     return "not_found", 0, 0, ""
 
-
-# ------------------------------------------------------------ public API
 
 class CitationResolver:
     def __init__(self, bundle: PaperBundle, repro_dir: Path | None = None):
@@ -211,8 +193,6 @@ class CitationResolver:
         if src.startswith(self.b.paper_id + "/"):
             src = src[len(self.b.paper_id) + 1:]
 
-        # ---- reproduction scripts / outputs written by the agent
-        # (a file the paper itself supplies under outputs/ or repro/ is a data file like any other)
         if (src.startswith("repro/") or src.startswith("outputs/")) and self.b.data(src) is None:
             name = Path(src).name
             if not self.repro_dir:
@@ -229,11 +209,9 @@ class CitationResolver:
                         return Resolution(True, "exact", f"repro/{f.name}", 0, "", f"lines {a}-{b}" if b != a else f"line {a}", txt)
             return Resolution(False, "not_found" if any(f.is_file() for f in cands) else "no_such_file", src)
 
-        # ---- no PDF: "the paper" is the text document that holds it (Word, HTML...; see ingest.MAIN_TEXT_EXT)
         if (src == "" or src.lower() in ("paper", "main paper")) and self.b.main_pdf is None \
                 and getattr(self.b, "main_text", ""):
             src = self.b.main_text
-        # ---- PDFs (paper or supplements)
         if src.lower().endswith(".pdf") or src == "" or src.lower() in ("paper", "main paper"):
             doc = self.b.pdf(src) if src.lower().endswith(".pdf") else self.b.main_pdf
             if doc is None:
@@ -245,7 +223,6 @@ class CitationResolver:
                 ln = doc.lines[line_i] if doc.lines else None
                 loc = self._clean_locator(locator, doc)
                 return Resolution(True, st, doc.rel_path, page, ln.section if ln else "", loc, ln.text if ln else "")
-            # quote not found in the cited PDF: maybe the model cited the wrong PDF
             for other in self.b.all_pdfs():
                 if other is doc:
                     continue
@@ -255,7 +232,6 @@ class CitationResolver:
                     return Resolution(True, st2, other.rel_path, page2, ln.section, self._clean_locator(locator, other), ln.text)
             return Resolution(False, st, doc.rel_path)
 
-        # ---- data / code / text files
         df = self.b.data(src)
         if df is None:
             return Resolution(False, "no_such_file", src)
@@ -266,7 +242,7 @@ class CitationResolver:
             m = re.search(r"sheet\s*['\"]?([^'\",]+)", locator, re.I)
             try:
                 st, loc, txt = _find_in_table(path, quote, m.group(1).strip() if m else "")
-            except Exception as e:  # unreadable table
+            except Exception as e:
                 return Resolution(False, f"unreadable: {e}", df.rel_path)
             return Resolution(st != "not_found", st, df.rel_path, 0, "", loc, txt)
         text = df.searchable or Path(path).read_text(encoding="utf-8", errors="replace")
@@ -294,10 +270,7 @@ class CitationResolver:
 
 
 def verify_citations(obj, resolver: CitationResolver, audit: list, path: str = "") -> int:
-    """Walk a dossier dict; replace each ``citations`` list with only verified, rewritten citations.
-
-    Returns the number of verified citations kept. Every decision is appended to ``audit``.
-    """
+    """Walk a dossier dict."""
     kept = 0
     if isinstance(obj, dict):
         for k, v in list(obj.items()):
@@ -312,7 +285,6 @@ def verify_citations(obj, resolver: CitationResolver, audit: list, path: str = "
                                      "section": r.section, "locator": r.locator or c.get("locator", ""),
                                      "quote": (c.get("quote") or "").strip(), "match": r.status,
                                      "model_page": c.get("page", 0)})
-                # de-duplicate
                 seen, uniq = set(), []
                 for g in good:
                     key = (g["source"], g["page"], compact(g["quote"])[:60], g["locator"])

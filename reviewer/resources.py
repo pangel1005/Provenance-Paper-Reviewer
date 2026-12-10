@@ -1,14 +1,6 @@
-"""Resources a paper itself cites: datasets (accession numbers), code repositories, archives, supplementary
-materials and data-availability statements.
+"""Resources a paper itself cites.
 
-Rule 5(a)(ii) of the competition lets a system obtain the data, code and materials that the paper itself cites;
-rule 5(b) forbids looking for other people's assessments of the paper. So:
-
-* `cited_resources(bundle)` finds, offline, every resource the paper's own text names, where it is named
-  (a verifiable page and quote) and whether the paper folder already holds it.
-* `fetch_cited(...)` downloads only those, and only from public archives whose address is in the paper
-  (GitHub, GitLab, Bitbucket, Zenodo, Figshare, OSF, GEO). No search engine, no other site, size-capped; anything
-  that needs an account (dbGaP, EGA, Synapse) is listed, not fetched. The model never gets network access.
+Provenance · AI Robotix Hackathon 2026 · pangel1005 · MIT
 """
 from __future__ import annotations
 
@@ -24,7 +16,6 @@ from pathlib import Path
 
 from .ingest import PaperBundle
 
-# kind, regex, access, label
 PATTERNS = [
     ("GEO", r"\bG(?:SE|DS)\d{1,8}\b", "public", "GEO dataset"),
     ("SRA/ENA", r"\b(?:SRP|SRX|SRR|ERP|ERX|DRP|PRJNA|PRJEB|PRJDB)\d{4,9}\b", "public", "sequence archive"),
@@ -68,7 +59,7 @@ def _cite(b: PaperBundle, doc, pno: int, text: str, m: re.Match) -> dict:
 
 
 def _supplied(b: PaperBundle, ident: str) -> list[str]:
-    """Files of the folder whose path names the resource (e.g. GSE12345_series_matrix.txt, cited/GitHub_x_y/...)."""
+    """Files of the paper's folder whose path names the resource."""
     keys = {ident.lower(), ident.split("/")[-1].lower(), ident.lower().replace("/", "_")}
     keys = {k for k in keys if len(k) >= 4}
     paths = [f.rel_path for f in b.data_files] + [d.rel_path for d in b.other_pdfs]
@@ -82,7 +73,7 @@ def cited_resources(b: PaperBundle) -> list[dict]:
         for kind, rx, access, label in PATTERNS:
             for m in re.finditer(rx, text, re.I if kind in ("GitHub", "GitLab", "Bitbucket", "Zenodo", "Figshare", "OSF", "Dryad") else 0):
                 ident = m.group(0)
-                if ident.endswith("-"):  # an address broken at a hyphen at the end of a line goes on in the next word
+                if ident.endswith("-"):
                     nx = re.match(r"\s+([A-Za-z0-9_.-]+)", text[m.end():])
                     if nx:
                         ident += nx.group(1)
@@ -99,7 +90,6 @@ def cited_resources(b: PaperBundle) -> list[dict]:
         r["in_folder"] = files
         r["status"] = ("fetched" if any(f.startswith("cited/") for f in files) else "in folder") if files else "not found by name"
         out.append(r)
-    # supplementary materials and data-availability statements
     supp = [(doc, pno, text, m) for doc, pno, text in _pages(b) if doc is b.main_pdf for m in re.finditer(SUPP_RX, text, re.I)]
     if supp:
         doc, pno, text, m = supp[0]
@@ -118,7 +108,7 @@ def cited_resources(b: PaperBundle) -> list[dict]:
 
 
 def prompt_block(res: list[dict]) -> str:
-    """What the reviewer is told: the resources the paper cites and which of them are in the folder."""
+    """What the reviewer is told."""
     if not res:
         return ""
     lines = ["=== RESOURCES THE PAPER CITES (found by code in the paper's text; status checked against the folder) ===",
@@ -133,8 +123,6 @@ def prompt_block(res: list[dict]) -> str:
                      f"[named on {r['citation']['source']} p.{r['citation']['page']}]")
     return "\n".join(lines)
 
-
-# ---------------------------------------------------------------- fetching (only with --fetch-cited)
 
 class _Budget:
     def __init__(self, max_bytes: int, seconds: float):
@@ -178,7 +166,7 @@ def _safe(s: str) -> str:
 
 
 def _files_for(r: dict) -> list[tuple[str, str]]:
-    """(url, file name) pairs to download for one resource; [] when it cannot be fetched."""
+    """(url, file name) pairs to download for one resource."""
     kind, ident = r["kind"], r["id"]
     if kind in ("GitHub", "GitLab", "Bitbucket"):
         owner, repo = ident.split("/", 1)[1].split("/")[:2]
@@ -201,7 +189,7 @@ def _files_for(r: dict) -> list[tuple[str, str]]:
                 if f.get("attributes", {}).get("kind") == "file" and f.get("links", {}).get("download")]
     if kind == "GEO" and ident.upper().startswith("GSE"):
         acc = ident.upper()
-        base = f"https://ftp.ncbi.nlm.nih.gov/geo/series/GSE{acc[3:-3]}nnn/{acc}/"  # GSE1 -> GSEnnn, GSE12345 -> GSE12nnn
+        base = f"https://ftp.ncbi.nlm.nih.gov/geo/series/GSE{acc[3:-3]}nnn/{acc}/"
         out = []
         for sub in ("matrix/", "suppl/"):
             try:
@@ -217,7 +205,7 @@ def _files_for(r: dict) -> list[tuple[str, str]]:
 
 def fetch_cited(paper_dir: Path, res: list[dict], dest: Path, log=print, max_bytes: int = 300_000_000,
                 max_file: int = 80_000_000, seconds: float = 240) -> list[dict]:
-    """Download the not-supplied, fetchable resources into dest/<kind>_<id>/; returns what was fetched."""
+    """Download the not-supplied, fetchable resources into dest/<kind>_<id>/."""
     budget, got = _Budget(max_bytes, seconds), []
     for r in res:
         if r["kind"] not in FETCHABLE or r["status"] != "not found by name" or not budget.ok():
@@ -245,7 +233,7 @@ def fetch_cited(paper_dir: Path, res: list[dict], dest: Path, log=print, max_byt
                             "url": url, "bytes": n})
         if n_ok:
             log(f"  [{paper_dir.name}] fetched {n_ok} file(s) for {r['kind']} {r['id']}")
-    for g in got:  # archives are unpacked too, so their scripts and tables are read like supplied files
+    for g in got:
         p = dest.parent / g["file"]
         if p.suffix.lower() == ".gz" and not p.name.lower().endswith(".tar.gz"):
             try:
@@ -292,8 +280,7 @@ def _link_tree(src: Path, dst: Path):
 
 
 def needs_fetch(folder: Path, mode: str) -> bool:
-    """auto: only a paper whose folder holds nothing but PDFs (and a README) - the case the organisers describe,
-    where the data and code must come from what the paper cites. all: every paper."""
+    """Whether to download what the paper cites: auto, only when its folder holds just PDFs; all, always."""
     if mode == "all":
         return True
     if mode != "auto":
@@ -303,8 +290,7 @@ def needs_fetch(folder: Path, mode: str) -> bool:
 
 
 def prepare_cited_collection(folders: list[Path], out_root: Path, mode: str, log=print) -> tuple[list[Path], dict]:
-    """With --fetch-cited: for the papers that need it, a mirror of the paper folder plus cited/ with what the
-    paper cites, under out_root/_with_cited/. Returns the folders to review and what was fetched per paper."""
+    """With --fetch-cited."""
     from .ingest import load_paper
     todo = [f for f in folders if needs_fetch(f, mode)]
     if not todo:
