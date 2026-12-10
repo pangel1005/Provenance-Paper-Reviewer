@@ -1,6 +1,6 @@
 # Provenance — a traceable paper reviewer
 
-[Español](README.md) · **English**
+[Español](README.md) · **English** · [▶ Watch the video (2:41)](https://www.youtube.com/watch?v=cvZVM7-bQZk)
 
 *AI Robotix Hackathon entry.* Provenance reads each paper in a collection together with its supplements, data and
 code. It **re-runs the analyses it can** in an isolated Python sandbox and labels every main claim **Verified**,

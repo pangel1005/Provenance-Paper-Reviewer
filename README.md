@@ -1,6 +1,6 @@
 # Provenance — revisor de artículos científicos con trazabilidad
 
-**Español** · [English](README.en.md)
+**Español** · [English](README.en.md) · [▶ Ver el video (2:41)](https://www.youtube.com/watch?v=cvZVM7-bQZk)
 
 *Proyecto para el AI Robotix Hackathon.* Provenance lee cada artículo de una colección junto con sus suplementos,
 datos y código. **Vuelve a correr los análisis que puede** en un entorno de Python aislado y califica cada afirmación
