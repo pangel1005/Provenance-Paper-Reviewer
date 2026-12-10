@@ -99,8 +99,8 @@ artículos*: se suelta un PDF o una carpeta y cada dossier aparece en cuanto se 
 * **Costo y tiempo mínimos.** Un solo modelo barato (Claude Haiku 5.5) en todas las etapas, con razonamiento
   medio para la revisión final y bajo para los pasos intermedios. Todos los papers van en paralelo, y la
   colección y el paper se guardan en caché.
-* **Proveedor intercambiable.** Claude por defecto; Gemini como alternativa, con una cadena de modelos de
-  respaldo. Cada etapa puede usar otro modelo (`--hunt-model`, `--verify-model`).
+* **Proveedor intercambiable.** Claude por defecto; GPT o Gemini como alternativas (8/8 errores sembrados con
+  cada uno). Cada etapa puede usar otro modelo (`--hunt-model`, `--verify-model`).
 * **Cualquier área científica**: PDF, CSV/Excel, Stata, SPSS, Parquet, datos de R, Word, código y ZIP; el
   sandbox trae SciPy, statsmodels, scikit-learn y lifelines para rehacer regresiones, curvas ROC y supervivencia.
 * **Siempre hay dossier**: si algo falla, se escribe uno de respaldo (un dossier faltante anula la colección).

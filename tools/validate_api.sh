@@ -29,7 +29,7 @@ grep -c '^ok' "$OUT/tests.log" | sed 's/$/ offline tests passed/'
 echo "== 2/3 v3 planted errors ($EXTRA)"
 # shellcheck disable=SC2086
 "$PY" run_review.py --collection "$V3/collection" --out "$OUT/v3" $EXTRA > "$OUT/v3.log" 2>&1 || { tail -20 "$OUT/v3.log"; exit 1; }
-"$PY" tools/score_planted.py --out "$OUT/v3" --key "$V3/planted_answer_key.json" > "$OUT/v3.score.txt"
+"$PY" evaluation/score_planted.py --out "$OUT/v3" --key "$V3/planted_answer_key.json" > "$OUT/v3.score.txt"
 grep -E '^H[0-9]|^Recall' "$OUT/v3.score.txt" | cut -c1-150
 "$PY" tools/summarize_run.py "$OUT/v3" > "$OUT/v3.summary.txt" || { cat "$OUT/v3.summary.txt"; exit 1; }
 head -1 "$OUT/v3.summary.txt"

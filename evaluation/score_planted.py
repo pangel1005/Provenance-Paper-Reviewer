@@ -1,6 +1,6 @@
 """Score a run on a planted-error collection: was each planted error reported as a problem?
 
-    python tools/score_planted.py --out outputs/planted1 --key ../planted_test/planted_answer_key.json [--json]
+    python evaluation/score_planted.py --out outputs/planted1 --key ../planted_test/planted_answer_key.json [--json]
 
 An error counts as detected when a documented problem, a failed data/code check, a 'contradicts'/'limits'
 evidence item or an automated check mentions the planted value (the number that is in "replace" but not in

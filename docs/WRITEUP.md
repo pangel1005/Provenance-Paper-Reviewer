@@ -91,7 +91,7 @@ as soon as it is written.
 * **Low cost and time.** One cheap model (Claude Haiku 5.5) for every stage; medium thinking for the final review,
   low for intermediate steps. All papers run in parallel; the paper prefix is prompt-cached, and each Excel sheet is
   parsed once per run and shared with the reproduction scripts (identical values).
-* **Swappable provider.** Claude by default; Gemini as an alternative with a fallback chain; a local Ollama model
+* **Swappable provider.** Claude by default; GPT or Gemini as alternatives (8/8 planted errors with each); a local Ollama model
   for offline testing. Each stage can use another model (`--hunt-model`, `--verify-model`).
 * **Any scientific field**: PDF, CSV/Excel, Stata, SPSS, Parquet, R data, Word, code and ZIP; the sandbox has
   SciPy, statsmodels, scikit-learn and lifelines to redo regressions, ROC curves and survival analyses.
