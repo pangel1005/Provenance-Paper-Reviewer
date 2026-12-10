@@ -209,7 +209,7 @@ SPSS, Parquet/Feather, R data, Word, JSON/text and code files, and ZIP archives.
 * **The browser does not open by itself:** go to `http://127.0.0.1:8770`.
 * **The provider rejects the key or has no credit:** check the key and credit on the provider's site, or pick
   another engine. "Check only" works without a key.
-* **You want to see the results without paying:** replay the recorded run (section "See the results without a key").
+* **You want to see the results without paying:** replay the recorded run (section "See the results with no key and no cost").
 
 ## Security
 

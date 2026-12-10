@@ -207,7 +207,7 @@ La tabla completa de requisitos está en la [sección 7](docs/TECHNICAL.md#7-com
 * **El navegador no se abre solo:** entra en `http://127.0.0.1:8770`.
 * **El proveedor rechaza la clave o no tiene saldo:** revisa la clave y el saldo en la página del proveedor, o
   elige otro motor. «Solo comprobación» funciona sin clave.
-* **Quieres ver los resultados sin gastar:** usa la ejecución grabada (sección «Ver los resultados sin clave»).
+* **Quieres ver los resultados sin gastar:** usa la ejecución grabada (sección «Ver los resultados sin clave y sin gastar»).
 
 ## Seguridad
 
