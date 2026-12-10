@@ -30,7 +30,7 @@ strict. Accuracy is measured by the planted-error test.
 |---|---|---|
 | `revisar.py` ("review" in Spanish) | **Reviews the papers.** The main program: reads each paper with its data, redoes the analyses, writes the dossiers and the results page. | `python revisar.py --collection AI_Robotix_Hackathon_Papers --out outputs` |
 | `demo.py` | **Opens the demo page** in the browser: upload papers, pick the model, press one button, see the results. It runs `revisar.py` underneath. | `python demo.py` |
-| `Iniciar_demo.bat` ("start demo") | The same as `demo.py`, with a **double-click on Windows**. The first time it installs everything. | double-click |
+| `Iniciar_demo.bat` ("start demo") | The same as `demo.py`, with a **double-click on Windows**. The first time it installs everything, Python included if missing. | double-click |
 
 **The rest:**
 
@@ -54,14 +54,13 @@ redistributing them: go to the [competition data page](https://www.kaggle.com/co
 
 ### Option A: Windows, double-click (the easiest)
 
-1. Install **Python 3.12** from [python.org](https://www.python.org/downloads/). On the installer's first screen, tick
-   **Add python.exe to PATH**.
-2. Download this project with the green **Code → Download ZIP** button and unzip it.
-3. Unzip the competition papers **inside the project folder**. You should get a folder
+1. Download this project with the green **Code → Download ZIP** button and unzip it.
+2. Unzip the competition papers **inside the project folder**. You should get a folder
    `AI_Robotix_Hackathon_Papers` next to `Iniciar_demo.bat`.
-4. Double-click **`Iniciar_demo.bat`**. The first time it installs everything (about 5 minutes). Then the Provenance
-   page opens in your browser.
-5. Click **Upload papers** and pick the engine for the key you have. When you pick it, paste your key in the box
+3. Double-click **`Iniciar_demo.bat`**. The first time it installs everything by itself, **Python too if it is
+   missing** (5 to 10 minutes, needs internet). Then the Provenance page opens in your browser. Later runs open
+   it directly.
+4. Click **Upload papers** and pick the engine for the key you have. When you pick it, paste your key in the box
    that appears:
    * **Claude Haiku 5.5** (Anthropic key, recommended): the 5 papers in about 2 minutes for about $0.22.
    * **GPT-6 Luna** (OpenAI key): about $0.16.

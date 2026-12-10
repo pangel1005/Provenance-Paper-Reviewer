@@ -30,7 +30,7 @@ revisor que contradice todo no es estricto: se equivoca. La medida de acierto es
 |---|---|---|
 | `revisar.py` | **Revisa los artículos.** Es el programa principal: lee cada artículo con sus datos, rehace los análisis y escribe los dossiers y la página de resultados. | `python revisar.py --collection AI_Robotix_Hackathon_Papers --out outputs` |
 | `demo.py` | **Abre la página de demo** en el navegador: subes los artículos, eliges el modelo, pulsas un botón y ves los resultados. Por dentro corre `revisar.py`. | `python demo.py` |
-| `Iniciar_demo.bat` | Lo mismo que `demo.py`, con **doble clic en Windows**. La primera vez instala todo solo. | doble clic |
+| `Iniciar_demo.bat` | Lo mismo que `demo.py`, con **doble clic en Windows**. La primera vez instala todo solo, incluido Python si falta. | doble clic |
 
 **El resto:**
 
@@ -54,14 +54,13 @@ redistribuirlos: entra en la [página de datos del concurso](https://www.kaggle.
 
 ### Opción A: Windows, con doble clic (la más fácil)
 
-1. Instala **Python 3.12** desde [python.org](https://www.python.org/downloads/). En la primera pantalla del
-   instalador, marca **Add python.exe to PATH**.
-2. Descarga este proyecto con el botón verde **Code → Download ZIP** y descomprímelo.
-3. Descomprime los artículos del concurso **dentro de la carpeta del proyecto**. Debe quedar una carpeta
+1. Descarga este proyecto con el botón verde **Code → Download ZIP** y descomprímelo.
+2. Descomprime los artículos del concurso **dentro de la carpeta del proyecto**. Debe quedar una carpeta
    `AI_Robotix_Hackathon_Papers` junto a `Iniciar_demo.bat`.
-4. Haz doble clic en **`Iniciar_demo.bat`**. La primera vez instala todo (unos 5 minutos). Después se abre la
-   página de Provenance en el navegador.
-5. Pulsa **Subir artículos** y elige el motor con la clave que tengas. Al elegirlo, pega tu clave en el cuadro que
+3. Haz doble clic en **`Iniciar_demo.bat`**. La primera vez instala todo solo, **también Python si no lo tienes**
+   (unos 5 a 10 minutos, con internet). Después se abre la página de Provenance en el navegador. Las siguientes
+   veces abre directo.
+4. Pulsa **Subir artículos** y elige el motor con la clave que tengas. Al elegirlo, pega tu clave en el cuadro que
    aparece:
    * **Claude Haiku 5.5** (clave de Anthropic, recomendado): los 5 artículos en unos 2 minutos por unos $0.22.
    * **GPT-6 Luna** (clave de OpenAI): unos $0.16.
