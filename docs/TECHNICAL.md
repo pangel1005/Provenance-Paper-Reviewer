@@ -53,7 +53,7 @@ instead of producing fallback dossiers.
 
 ## 3. Setup and run
 
-Requirements: Python ≥ 3.10.
+Requirements: Python 3.11 to 3.14 (3.12 recommended).
 
 ```bash
 python -m venv .venv

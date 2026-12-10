@@ -22,33 +22,55 @@ elimina; nunca se muestra.
 contra de esa afirmación. En artículos publicados y revisados, la mayoría de las afirmaciones se sostienen. Un
 revisor que contradice todo no es estricto: se equivoca. La medida de acierto es la prueba de errores sembrados.
 
-## Cómo probarlo (6 pasos)
+## Cómo probarlo
 
-Solo necesitas Python 3.10 o más reciente.
+Antes de empezar, descarga los artículos del concurso. No están en este repositorio, porque las reglas no permiten
+redistribuirlos: entra en la [página de datos del concurso](https://www.kaggle.com/competitions/ai-robotix-hackathon/data), acepta las reglas y descarga el archivo.
 
-**Paso 1. Descarga e instala**
+### Opción A: Windows, con doble clic (la más fácil)
+
+1. Instala **Python 3.12** desde [python.org](https://www.python.org/downloads/). En la primera pantalla del
+   instalador, marca **Add python.exe to PATH**.
+2. Descarga este proyecto con el botón verde **Code → Download ZIP** y descomprímelo.
+3. Descomprime los artículos del concurso **dentro de la carpeta del proyecto**. Debe quedar una carpeta
+   `AI_Robotix_Hackathon_Papers` junto a `Iniciar_demo.bat`.
+4. Haz doble clic en **`Iniciar_demo.bat`**. La primera vez instala todo (unos 5 minutos). Después se abre la
+   página de Provenance en el navegador.
+5. Pulsa **Subir artículos**. Elige el motor:
+   * **Solo comprobación**: gratis y sin clave. Lee todos los archivos y hace los chequeos numéricos.
+   * **Claude Haiku 5.5**: pega tu clave de Anthropic. Revisa los 5 artículos en unos 2 minutos por unos $0.22.
+
+   Pulsa **Ejecutar revisión**. Cada artículo aparece en la página en cuanto termina.
+
+Para volver a abrir la página otro día, haz doble clic otra vez en `Iniciar_demo.bat`.
+
+### Opción B: desde la terminal (Windows, Mac o Linux)
+
+Necesitas Python 3.11, 3.12, 3.13 o 3.14 (recomendado 3.12).
+
+**1. Descarga e instala**
 
 ```bash
 git clone https://github.com/pangel1005/Provenance-Paper-Reviewer.git
 cd Provenance-Paper-Reviewer
+python -m venv .venv
+```
+
+Activa el entorno. En Windows: `.venv\Scripts\activate`. En Mac o Linux: `source .venv/bin/activate`. Luego:
+
+```bash
 pip install -r requirements.txt
 ```
 
-**Paso 2. Descarga los artículos del concurso.** No están en este repositorio, porque las reglas no permiten
-redistribuirlos. Entra en la [página de datos del concurso](https://www.kaggle.com/competitions/ai-robotix-hackathon/data),
-acepta las reglas y descarga los datos (o usa `kaggle competitions download -c ai-robotix-hackathon`). Descomprímelos
-dentro de la carpeta del proyecto. En los pasos siguientes, `AI_Robotix_Hackathon_Papers` es esa carpeta; si la tuya
-se llama distinto, usa su nombre.
+**2. Pon los artículos** del concurso dentro de la carpeta del proyecto, en `AI_Robotix_Hackathon_Papers`.
 
-También sirve cualquier otra carpeta de artículos, con un PDF o una subcarpeta por artículo.
-
-**Paso 3. Prueba gratis, sin clave** (20 segundos). Comprueba que lee todos los archivos de los artículos.
+**3. Prueba gratis, sin clave** (20 segundos):
 
 ```bash
 python run_review.py --collection AI_Robotix_Hackathon_Papers --check
 ```
 
-**Paso 4. Pon una clave** de cualquiera de estos tres proveedores:
+**4. Pon una clave** de cualquiera de estos tres proveedores:
 
 | Proveedor | Mac / Linux | Windows (PowerShell) |
 |---|---|---|
@@ -56,7 +78,7 @@ python run_review.py --collection AI_Robotix_Hackathon_Papers --check
 | GPT | `export OPENAI_API_KEY=tu_clave` | `$env:OPENAI_API_KEY="tu_clave"` |
 | Gemini | `export GEMINI_API_KEY=tu_clave` | `$env:GEMINI_API_KEY="tu_clave"` |
 
-**Paso 5. Corre la revisión** (2 minutos y unos $0.22 para 5 artículos con Claude).
+**5. Corre la revisión** (2 minutos y unos $0.22 para 5 artículos con Claude):
 
 ```bash
 python run_review.py --collection AI_Robotix_Hackathon_Papers
@@ -64,39 +86,34 @@ python run_review.py --collection AI_Robotix_Hackathon_Papers
 
 Para tener los dossiers en español, añade `--lang es`.
 
-**Paso 6. Mira los resultados.** Abre `outputs/index.html` en el navegador. Haz clic en cualquier cita y verás la
-frase resaltada en el PDF, la celda en la tabla o la línea del script.
+**6. Mira los resultados:** abre `outputs/index.html` en el navegador, o corre `python launcher.py` para la página de
+Provenance. Haz clic en cualquier cita y verás la frase resaltada en el PDF, la celda en la tabla o la línea del
+script. En `outputs/` están también el dossier de cada artículo (`<artículo>/dossier.md`), el resumen de la colección
+(`collection_summary.md`) y el tiempo y costo (`run_report.json`).
 
-Los archivos están en la carpeta `outputs/`:
+### Ver los resultados sin clave y sin gastar
 
-* `index.html`: la página de resultados (funciona sin internet).
-* `<artículo>/dossier.md`: la revisión de cada artículo.
-* `collection_summary.md`: el resumen de la colección.
-* `run_report.json`: tiempo y costo.
+La entrega en Kaggle trae adjunta nuestra ejecución grabada (`Provenance_recorded_run.zip`). Descomprímela dentro de
+la carpeta del proyecto y corre:
 
-### Comprobarlo sin clave y sin gastar
+```bash
+python run_review.py --collection AI_Robotix_Hackathon_Papers --replay recorded_run
+```
+
+En 40 segundos, sin clave, repite la revisión completa con las respuestas grabadas del modelo y deja la página de
+resultados en `outputs/`. Para revisar cada cita de nuevo, sin ningún modelo:
 
 ```bash
 python run_review.py --collection AI_Robotix_Hackathon_Papers --audit
 ```
 
-Vuelve a buscar cada cita en su archivo, sin usar ningún modelo. En nuestra ejecución encontró las 366 de 366.
+Si instalaste con la opción A, abre una terminal en la carpeta del proyecto y escribe `.venv\Scripts\python` en lugar
+de `python`.
 
-```bash
-python run_review.py --collection AI_Robotix_Hackathon_Papers --replay carpeta_grabada --out outputs_repeticion
-```
+### Opción C: en Kaggle, sin instalar nada
 
-Repite una revisión completa con las respuestas grabadas del modelo, sin clave. Con la ejecución grabada que va
-adjunta a la entrega, da los mismos 5 dossiers en 40 segundos.
-
-### Otras formas de probarlo
-
-* **Kaggle (lo más fácil, sin descargar nada):** abre [`notebooks/provenance_review.ipynb`](notebooks/provenance_review.ipynb)
-  en un notebook del concurso, que ya trae los artículos. Guarda tu clave en *Secrets* y ejecuta todas las celdas.
-  También funciona en Colab.
-* **Página de demo:** corre `python launcher.py` (en Windows, doble clic en `Iniciar_demo.bat`). Se abre
-  `http://127.0.0.1:8770`. Pulsa **Subir artículos**, arrastra los PDF o carpetas, pega tu clave y pulsa
-  **Ejecutar revisión**. La opción **Solo comprobación** es gratis.
+Abre [`notebooks/provenance_review.ipynb`](notebooks/provenance_review.ipynb) en un notebook del concurso, que ya
+trae los artículos. Guarda tu clave en *Add-ons → Secrets* y ejecuta todas las celdas. También funciona en Colab.
 
 ## Por qué Claude Haiku y no un modelo más grande
 

@@ -505,7 +505,9 @@ class Server(ThreadingHTTPServer):
 
 def main():
     global OPTS
-    default_coll = ROOT.parent / "AI_Robotix_Hackathon_Papers"
+    # the competition papers, unzipped inside the project folder (as the README says) or next to it
+    default_coll = next((d for d in (ROOT / "AI_Robotix_Hackathon_Papers", ROOT.parent / "AI_Robotix_Hackathon_Papers")
+                         if d.is_dir()), ROOT / "AI_Robotix_Hackathon_Papers")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--collection", default=str(default_coll) if default_coll.is_dir() else "",
                     help="collection folder shown on the page (it can be changed there)")

@@ -22,33 +22,55 @@ strict. Accuracy is measured by the planted-error test.
 
 ---
 
-## How to try it (6 steps)
+## How to try it
 
-All you need is Python 3.10 or newer.
+First, download the competition papers. They are not in this repository, because the rules do not allow
+redistributing them: go to the [competition data page](https://www.kaggle.com/competitions/ai-robotix-hackathon/data), accept the rules and download the file.
 
-**Step 1. Download and install**
+### Option A: Windows, double-click (the easiest)
+
+1. Install **Python 3.12** from [python.org](https://www.python.org/downloads/). On the installer's first screen, tick
+   **Add python.exe to PATH**.
+2. Download this project with the green **Code → Download ZIP** button and unzip it.
+3. Unzip the competition papers **inside the project folder**. You should get a folder
+   `AI_Robotix_Hackathon_Papers` next to `Iniciar_demo.bat`.
+4. Double-click **`Iniciar_demo.bat`**. The first time it installs everything (about 5 minutes). Then the Provenance
+   page opens in your browser.
+5. Click **Upload papers**. Pick the engine:
+   * **Check only**: free, no key. Reads every file and runs the numeric checks.
+   * **Claude Haiku 5.5**: paste your Anthropic key. Reviews the 5 papers in about 2 minutes for about $0.22.
+
+   Click **Run the review**. Each paper appears on the page as soon as it is done.
+
+To open the page again another day, double-click `Iniciar_demo.bat` again.
+
+### Option B: from the terminal (Windows, Mac or Linux)
+
+You need Python 3.11, 3.12, 3.13 or 3.14 (3.12 recommended).
+
+**1. Download and install**
 
 ```bash
 git clone https://github.com/pangel1005/Provenance-Paper-Reviewer.git
 cd Provenance-Paper-Reviewer
+python -m venv .venv
+```
+
+Activate the environment. On Windows: `.venv\Scripts\activate`. On Mac or Linux: `source .venv/bin/activate`. Then:
+
+```bash
 pip install -r requirements.txt
 ```
 
-**Step 2. Download the competition papers.** They are not in this repository, because the rules do not allow
-redistributing them. Go to the [competition data page](https://www.kaggle.com/competitions/ai-robotix-hackathon/data),
-accept the rules and download the data (or use `kaggle competitions download -c ai-robotix-hackathon`). Unzip it
-inside the project folder. In the next steps, `AI_Robotix_Hackathon_Papers` is that folder; if yours has another
-name, use it.
+**2. Put the papers** of the competition inside the project folder, in `AI_Robotix_Hackathon_Papers`.
 
-Any other folder of papers works too, with one PDF or one subfolder per paper.
-
-**Step 3. Free test, no key** (20 seconds). Checks that every file of the papers can be read.
+**3. Free test, no key** (20 seconds):
 
 ```bash
 python run_review.py --collection AI_Robotix_Hackathon_Papers --check
 ```
 
-**Step 4. Set one key**, from any of these three providers:
+**4. Set one key**, from any of these three providers:
 
 | Provider | Mac / Linux | Windows (PowerShell) |
 |---|---|---|
@@ -56,45 +78,40 @@ python run_review.py --collection AI_Robotix_Hackathon_Papers --check
 | GPT | `export OPENAI_API_KEY=your_key` | `$env:OPENAI_API_KEY="your_key"` |
 | Gemini | `export GEMINI_API_KEY=your_key` | `$env:GEMINI_API_KEY="your_key"` |
 
-**Step 5. Run the review** (2 minutes and about $0.22 for 5 papers with Claude).
+**5. Run the review** (2 minutes and about $0.22 for 5 papers with Claude):
 
 ```bash
 python run_review.py --collection AI_Robotix_Hackathon_Papers
 ```
 
-**Step 6. See the results.** Open `outputs/index.html` in a browser. Click any citation to see the quote highlighted
-in the PDF, the cell in the table, or the line of the script.
+**6. See the results:** open `outputs/index.html` in a browser, or run `python launcher.py` for the Provenance page.
+Click any citation to see the quote highlighted in the PDF, the cell in the table, or the line of the script.
+`outputs/` also holds each paper's dossier (`<paper>/dossier.md`), the collection summary (`collection_summary.md`)
+and the time and cost (`run_report.json`).
 
-The files are in the `outputs/` folder:
+### See the results with no key and no cost
 
-* `index.html`: the results page (works offline).
-* `<paper>/dossier.md`: the review of each paper.
-* `collection_summary.md`: the collection summary.
-* `run_report.json`: time and cost.
+The Kaggle submission has our recorded run attached (`Provenance_recorded_run.zip`). Unzip it inside the project
+folder and run:
 
-### Check it without a key, at no cost
+```bash
+python run_review.py --collection AI_Robotix_Hackathon_Papers --replay recorded_run
+```
+
+In 40 seconds, with no key, it repeats the whole review from the recorded model replies and writes the results page
+to `outputs/`. To look up every citation again, with no model at all:
 
 ```bash
 python run_review.py --collection AI_Robotix_Hackathon_Papers --audit
 ```
 
-Looks up every citation again in its file, with no model. On our run it found all 366 of 366.
+If you installed with option A, open a terminal in the project folder and type `.venv\Scripts\python` instead of
+`python`.
 
-```bash
-python run_review.py --collection AI_Robotix_Hackathon_Papers --replay recorded_folder --out outputs_replay
-```
+### Option C: on Kaggle, nothing to install
 
-Repeats a whole review from the recorded model replies, with no key. With the recorded run attached to the
-submission, it gives the same 5 dossiers in 40 seconds.
-
-### Other ways to try it
-
-* **Kaggle (easiest, nothing to download):** open [`notebooks/provenance_review.ipynb`](notebooks/provenance_review.ipynb)
-  in a competition notebook, which already has the papers. Save your key in *Secrets* and run all cells. It also
-  works on Colab.
-* **Demo page:** run `python launcher.py` (on Windows, double-click `Iniciar_demo.bat`). It opens
-  `http://127.0.0.1:8770`. Click **Upload papers**, drop the PDFs or folders, paste your key and click **Run the review**.
-  The **Check only** option is free.
+Open [`notebooks/provenance_review.ipynb`](notebooks/provenance_review.ipynb) in a competition notebook, which already
+has the papers. Save your key in *Add-ons → Secrets* and run all cells. It also works on Colab.
 
 ## Why Claude Haiku and not a bigger model
 
