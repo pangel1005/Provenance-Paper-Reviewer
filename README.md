@@ -198,6 +198,44 @@ Las siete secciones requeridas, en este orden:
 
 La tabla completa de requisitos está en la [sección 7](docs/TECHNICAL.md#7-competition-rules-compliance).
 
+## Si algo falla
+
+* **El doble clic no abre nada o se cierra enseguida:** abre una terminal en la carpeta y escribe
+  `Iniciar_demo.bat`; verás el mensaje de error. Lo más común es no tener internet la primera vez.
+* **No encuentra los artículos:** la carpeta debe llamarse `AI_Robotix_Hackathon_Papers` y estar junto a
+  `Iniciar_demo.bat`, con una subcarpeta por artículo. También puedes arrastrarla a la página.
+* **El navegador no se abre solo:** entra en `http://127.0.0.1:8770`.
+* **El proveedor rechaza la clave o no tiene saldo:** revisa la clave y el saldo en la página del proveedor, o
+  elige otro motor. «Solo comprobación» funciona sin clave.
+* **Quieres ver los resultados sin gastar:** usa la ejecución grabada (sección «Ver los resultados sin clave»).
+
+## Seguridad
+
+* El código Python que escribe el modelo corre en un **proceso aparte**, con la carpeta del artículo como única
+  entrada, un límite de 180 s por cálculo, y se rechaza si intenta usar la red, lanzar otros programas o borrar
+  archivos.
+* No es un aislamiento del sistema operativo: para artículos de origen desconocido, conviene correrlo en una
+  máquina virtual o con Docker (`Dockerfile`).
+* Las claves se leen del entorno o de la página y **nunca se escriben** en disco ni en los resultados.
+
+## Límites conocidos
+
+* **Detección frente a etiquetas:** detecta los 8 errores sembrados, pero solo 5 de 8 cambian la etiqueta de su
+  afirmación, porque la búsqueda de errores corre antes de que existan las afirmaciones.
+* **Variación entre ejecuciones:** una de cuatro ejecuciones encontró 7 de 8, y el número de afirmaciones cambia en
+  uno o dos. Por eso existe `--replay`: repite una revisión concreta exactamente.
+* **Errores de diseño propio:** los errores sembrados los diseñamos nosotros; otros tipos de error pueden
+  detectarse menos.
+
+El detalle, con el fallo documentado, está en el [writeup](docs/WRITEUP_es.md).
+
+## Créditos
+
+Provenance usa estas bibliotecas de código abierto: PyMuPDF (PDF), pandas, NumPy, SciPy, statsmodels,
+scikit-learn y lifelines (cálculos), openpyxl y xlrd (Excel), pyreadr y pyreadstat (R, SPSS y Stata), pyarrow
+(Parquet) y los SDK oficiales de Anthropic, OpenAI y Google. Los artículos del concurso no están en este
+repositorio. Licencia MIT.
+
 ## Documentación
 
 * [`README.en.md`](README.en.md): este README en inglés.

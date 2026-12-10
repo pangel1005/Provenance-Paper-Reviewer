@@ -200,6 +200,41 @@ The system accepts papers from any field in the starter folder layout. It reads 
 SPSS, Parquet/Feather, R data, Word, JSON/text and code files, and ZIP archives. Papers are reviewed in parallel
 (up to 8; `--workers` changes this). The model has no web search or retrieval tool.
 
+## If something goes wrong
+
+* **The double-click opens nothing or closes at once:** open a terminal in the folder and type
+  `Iniciar_demo.bat` to see the error. The usual cause is no internet the first time.
+* **It cannot find the papers:** the folder must be called `AI_Robotix_Hackathon_Papers` and sit next to
+  `Iniciar_demo.bat`, with one subfolder per paper. You can also drag it onto the page.
+* **The browser does not open by itself:** go to `http://127.0.0.1:8770`.
+* **The provider rejects the key or has no credit:** check the key and credit on the provider's site, or pick
+  another engine. "Check only" works without a key.
+* **You want to see the results without paying:** replay the recorded run (section "See the results without a key").
+
+## Security
+
+* The Python code the model writes runs in a **separate process**, with the paper's folder as its only input and
+  a 180 s limit per calculation; it is refused if it tries to use the network, start other programs or delete files.
+* This is not an operating-system sandbox: for papers of unknown origin, run it in a virtual machine or with Docker
+  (`Dockerfile`).
+* Keys are read from the environment or the page and are **never written** to disk or to the results.
+
+## Known limits
+
+* **Detection vs labels:** all 8 planted errors are detected, but only 5 of 8 change their claim's label, because
+  the error hunt runs before the claims exist.
+* **Run-to-run variation:** one of four runs found 7 of 8, and claim counts move by one or two. That is why
+  `--replay` exists: it repeats one review exactly.
+* **Our own planted errors:** we designed them; other kinds of error may be found less often.
+
+Details, with the documented failure, are in the [write-up](docs/WRITEUP.md).
+
+## Credits
+
+Provenance uses these open-source libraries: PyMuPDF (PDF), pandas, NumPy, SciPy, statsmodels, scikit-learn and
+lifelines (calculations), openpyxl and xlrd (Excel), pyreadr and pyreadstat (R, SPSS and Stata), pyarrow (Parquet)
+and the official Anthropic, OpenAI and Google SDKs. The competition papers are not in this repository. MIT licence.
+
 ## Documentation
 
 * [`docs/TECHNICAL.md`](docs/TECHNICAL.md): design, pipeline, setup options, all results, the documented failure, run
