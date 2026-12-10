@@ -27,12 +27,7 @@ __pycache__/
 # Folders dropped on the demo page (copies of papers: never committed)
 uploads/
 
-# Video work files (copies of run outputs, recordings, voice)
-tools/video/site/
-tools/video/clips/
-tools/video/shots/
-tools/video/voz/
-tools/video/tts*/
+# Video and voice files
 *.mp4
 *.m4a
 *.wav

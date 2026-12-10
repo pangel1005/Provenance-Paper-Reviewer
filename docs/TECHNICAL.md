@@ -1,6 +1,6 @@
 # Provenance — technical details
 
-*Back to the [README](../README.md). The full technical documentation in Spanish is in [`WRITEUP_es.md`](WRITEUP_es.md).*
+*Back to the [README](../README.en.md). The full technical documentation in Spanish is in [`WRITEUP_es.md`](WRITEUP_es.md).*
 
 ## 1. Why this design
 
@@ -124,9 +124,7 @@ layout at the top for where each part of the code lives.
 To measure recall on planted errors: `python evaluation/plant_errors.py --src <collection> --dst <copy> --spec evaluation/planted_v2.json`,
 run the reviewer on the copy, then `python evaluation/score_planted.py --out <run> --key <copy>/../planted_answer_key.json`.
 The scorer reports, for each planted error, whether it was detected and whether the claim the review ties it to is
-labelled *Contradicted* (the rubric's label). `python tools/summarize_run.py <run>` prints time, cost, labels,
-recommendations, citations and any error of a finished run; `bash tools/validate_api.sh` runs the offline tests, the
-v3 planted set (scored) and the starter collection with the final settings in one command.
+labelled *Contradicted* (the rubric's label).
 
 ## 4. Results
 
