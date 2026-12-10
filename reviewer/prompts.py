@@ -234,7 +234,7 @@ HUNT_FOCI = {
 }
 
 
-# ---- output language: the reviews can be written in Spanish (run_review.py --lang es); English is the default
+# ---- output language: the reviews can be written in Spanish (revisar.py --lang es); English is the default
 LANG = "en"
 LANG_NOTES = {"es": """
 

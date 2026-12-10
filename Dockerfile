@@ -12,8 +12,8 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY reviewer ./reviewer
 COPY tests ./tests
-COPY run_review.py README.md LICENSE ./
+COPY revisar.py README.md LICENSE ./
 RUN python tests/test_offline.py
 
-ENTRYPOINT ["python", "run_review.py"]
+ENTRYPOINT ["python", "revisar.py"]
 CMD ["--collection", "/data", "--out", "/out"]

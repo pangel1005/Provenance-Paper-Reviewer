@@ -22,6 +22,31 @@ strict. Accuracy is measured by the planted-error test.
 
 ---
 
+## What is in this repository
+
+**Only two files are needed to use it:**
+
+| File | What it does | How to use it |
+|---|---|---|
+| `revisar.py` ("review" in Spanish) | **Reviews the papers.** The main program: reads each paper with its data, redoes the analyses, writes the dossiers and the results page. | `python revisar.py --collection AI_Robotix_Hackathon_Papers --out outputs` |
+| `demo.py` | **Opens the demo page** in the browser: upload papers, pick the model, press one button, see the results. It runs `revisar.py` underneath. | `python demo.py` |
+| `Iniciar_demo.bat` ("start demo") | The same as `demo.py`, with a **double-click on Windows**. The first time it installs everything. | double-click |
+
+**The rest:**
+
+| File or folder | What it is |
+|---|---|
+| `reviewer/` | the reviewer's code, one file per task (detail below) |
+| `resultados/` ("results") | the measured numbers of every test: time, cost, labels and errors found by each model |
+| `evaluation/` | the planted-error test: the errors we planted in copies of the papers and the script that scores a run |
+| `tests/` | 40 automatic tests that need no key, no data and no internet: `python tests/test_offline.py` |
+| `notebooks/` | the same review from a Kaggle or Colab notebook |
+| `docs/` | the write-up (English and Spanish) and the technical documentation |
+| `requirements.txt` | the libraries `pip install -r requirements.txt` installs |
+| `Dockerfile`, `.dockerignore` | optional: to run it inside a Docker container |
+| `LICENSE` | MIT licence: free to use and modify |
+| `.gitignore`, `.gitattributes` | Git settings (what is not uploaded, line endings); nothing to change |
+
 ## How to try it
 
 First, download the competition papers. They are not in this repository, because the rules do not allow
@@ -70,7 +95,7 @@ pip install -r requirements.txt
 **3. Free test, no key** (20 seconds):
 
 ```bash
-python run_review.py --collection AI_Robotix_Hackathon_Papers --check
+python revisar.py --collection AI_Robotix_Hackathon_Papers --check
 ```
 
 **4. Set one key**, from any of these three providers:
@@ -84,10 +109,10 @@ python run_review.py --collection AI_Robotix_Hackathon_Papers --check
 **5. Run the review** (2 minutes and about $0.22 for 5 papers with Claude):
 
 ```bash
-python run_review.py --collection AI_Robotix_Hackathon_Papers
+python revisar.py --collection AI_Robotix_Hackathon_Papers
 ```
 
-**6. See the results:** open `outputs/index.html` in a browser, or run `python launcher.py` for the Provenance page.
+**6. See the results:** open `outputs/index.html` in a browser, or run `python demo.py` for the Provenance page.
 Click any citation to see the quote highlighted in the PDF, the cell in the table, or the line of the script.
 `outputs/` also holds each paper's dossier (`<paper>/dossier.md`), the collection summary (`collection_summary.md`)
 and the time and cost (`run_report.json`).
@@ -98,14 +123,14 @@ The Kaggle submission has our recorded run attached (`Provenance_recorded_run.zi
 folder and run:
 
 ```bash
-python run_review.py --collection AI_Robotix_Hackathon_Papers --replay recorded_run
+python revisar.py --collection AI_Robotix_Hackathon_Papers --replay recorded_run
 ```
 
 In 40 seconds, with no key, it repeats the whole review from the recorded model replies and writes the results page
 to `outputs/`. To look up every citation again, with no model at all:
 
 ```bash
-python run_review.py --collection AI_Robotix_Hackathon_Papers --audit
+python revisar.py --collection AI_Robotix_Hackathon_Papers --audit
 ```
 
 If you installed with option A, open a terminal in the project folder and type `.venv\Scripts\python` instead of
@@ -140,11 +165,11 @@ The seven required sections, in this order:
 6. **Questions for the authors.**
 7. **Recommendation**, with its confidence.
 
-## Repository layout
+## Inside the code
 
 ```
-run_review.py          command-line entry point (what the judges run)
-launcher.py            optional demo page: the same pipeline, started from the browser
+revisar.py             command-line entry point (what the judges run)
+demo.py                optional demo page: the same pipeline, started from the browser
 Iniciar_demo.bat       Windows shortcut for the demo page
 Dockerfile             optional container
 requirements.txt       pinned dependencies

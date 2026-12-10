@@ -88,13 +88,13 @@ abre la evidencia misma**: la página del PDF con el pasaje resaltado, las filas
 script de reproducción con la línea marcada, así que un juez comprueba cada hallazgo en segundos. La vista *PDF
 anotado* pone las notas de la revisión en el margen, junto a los pasajes que citan. Un gráfico da un bloque por
 afirmación (altura: citas verificadas que la respaldan; color: su etiqueta), y cada bloque abre su fuente. La página
-está en inglés o en español. Para una demostración en vivo, `launcher.py` sirve la misma página con un botón *Subir
+está en inglés o en español. Para una demostración en vivo, `demo.py` sirve la misma página con un botón *Subir
 artículos*: se suelta un PDF o una carpeta y cada dossier aparece en cuanto se escribe.
 
 ## Decisiones de diseño
 
 * **Python en lugar de "razonar" números**: los LLM se equivocan con la aritmética; el código no.
-* **Un solo comando** (`python run_review.py --collection ... --out ...`), sin pasos manuales. Con `--check` los
+* **Un solo comando** (`python revisar.py --collection ... --out ...`), sin pasos manuales. Con `--check` los
   jueces pueden verificar en 20 s, sin clave, que el sistema lee todos los archivos de su colección.
 * **Costo y tiempo mínimos.** Un solo modelo barato (Claude Haiku 5.5) en todas las etapas, con razonamiento
   medio para la revisión final y bajo para los pasos intermedios. Todos los papers van en paralelo, y la

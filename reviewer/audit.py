@@ -2,7 +2,7 @@
 looked up again, word for word, in the file it names (on the page it names, for a PDF), and the input files are
 compared with the SHA-256 fingerprints the run recorded.
 
-    python run_review.py --collection <papers> --out <run folder> --audit
+    python revisar.py --collection <papers> --out <run folder> --audit
 """
 from __future__ import annotations
 

@@ -1766,7 +1766,7 @@ function claimSquares(d){
 // ---- the two data sets the mold shows: the collection and one paper
 let ORDER = ["summary", ...D.dossiers.map(d => d.paper_id)];
 let RUN = (D.run || {}).run || (D.collection || {}).run || {};
-// the demo launcher (launcher.py) runs reviews inside this page: while one runs, LIVE = {model(), el} replaces the
+// the demo launcher (demo.py) runs reviews inside this page: while one runs, LIVE = {model(), el} replaces the
 // collection view (its readouts, chart and an element of its own); LANG_HOOKS redraw its labels on a language switch
 let LIVE = null;
 const LANG_HOOKS = [];

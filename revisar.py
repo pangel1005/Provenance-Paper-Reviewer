@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """Review every paper in a collection and write one dossier per paper plus a collection summary.
 
-    python run_review.py --collection path/to/collection --out outputs
+    python revisar.py --collection path/to/collection --out outputs
 
 Provider/model: --provider anthropic (default, needs ANTHROPIC_API_KEY; model claude-haiku-5-5),
 --provider openai (needs OPENAI_API_KEY; model gpt-6-luna), --provider gemini (needs GEMINI_API_KEY; model

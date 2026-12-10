@@ -1,6 +1,6 @@
 """Record every model reply of a run, and replay a recorded run without a key, a model call or any cost.
 
-Every run writes ``model_responses.json.gz`` in its output folder. ``run_review.py --replay <that folder>`` then runs
+Every run writes ``model_responses.json.gz`` in its output folder. ``revisar.py --replay <that folder>`` then runs
 the whole review again with the same settings: the model replies come from the recording, and everything else runs
 for real - reading the files, the Python re-analyses in the sandbox, the citation search, the deterministic rules,
 the dossiers and the viewer. A reply is looked up by a SHA-256 of its full request; if a request differs slightly
@@ -112,4 +112,4 @@ class Recorder:
         return path
 
 
-RECORDER: Recorder | None = None  # set by run_review.py; None: neither recorded nor replayed (e.g. in tests)
+RECORDER: Recorder | None = None  # set by revisar.py; None: neither recorded nor replayed (e.g. in tests)

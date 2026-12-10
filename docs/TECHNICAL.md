@@ -62,7 +62,7 @@ pip install -r requirements.txt
 
 # Anthropic (default provider, model claude-haiku-5-5)
 export ANTHROPIC_API_KEY=...         # PowerShell: $env:ANTHROPIC_API_KEY="..."
-python run_review.py --collection /path/to/collection --out outputs
+python revisar.py --collection /path/to/collection --out outputs
 ```
 
 `--collection` may also be **a single paper folder** (its PDF at the top level). The collection folder contains one
@@ -109,9 +109,9 @@ outputs/
 The viewer can be rebuilt for any finished run with `python -m reviewer.viewer --out <out> --collection <collection>`.
 Add `?lang=en` or `?lang=es` to its address to pick the language (the switch at the top remembers the choice).
 
-**Demo launcher.** `python launcher.py [--collection <folder>] [--key-file <file>] [--port 8770]` serves one page on
+**Demo launcher.** `python demo.py [--collection <folder>] [--key-file <file>] [--port 8770]` serves one page on
 `127.0.0.1`: the viewer, showing the latest run of the collection, with a **New review** button that runs
-`run_review.py` on the papers ticked. While it runs, the same page is the run: its log is streamed, each paper's
+`revisar.py` on the papers ticked. While it runs, the same page is the run: its log is streamed, each paper's
 four stages advance under the chart, the time and the cost tick, and each dossier is poured into the charts and the
 tabs as soon as it is written (the page's data is rebuilt from the run folder). Engines: Claude Haiku (needs the
 key), a local Ollama model (free, slow), or `--check` (free, no model). Each run gets its own folder,
@@ -275,7 +275,7 @@ Techniques adopted from published error-detection and reproduction work:
 
 ### Starter collection (final run of the submitted code)
 
-`python run_review.py --collection AI_Robotix_Hackathon_Papers --out outputs/final`, using the defaults (Dec 9, 2026).
+`python revisar.py --collection AI_Robotix_Hackathon_Papers --out outputs/final`, using the defaults (Dec 9, 2026).
 Outputs are not committed, because they quote competition data. The command reproduces them.
 
 | Paper | Labels (Verified / Contradicted / Cannot be assessed) | Documented problems | Reproduction (verified / failed / not run) | Recommendation | Citations kept / rejected | Time | Cost |
@@ -424,7 +424,7 @@ No web search, retrieval or other external tool was available to the model in an
 | Time and cost reported | `run_report.json`, each dossier footer, section 6 |
 | A documented failure | section 5 |
 | No credentials in files | keys from the environment only; never written to outputs |
-| No hand-editing of judged output | dossiers are written only by `run_review.py` |
+| No hand-editing of judged output | dossiers are written only by `revisar.py` |
 | OSI-approved licence allowing commercial use | MIT (`LICENSE`) |
 
 * **Evidence = the paper folder, plus what the paper itself cites (rules 5(a) and 5(a)(ii)).** No web search or
@@ -445,7 +445,7 @@ No web search, retrieval or other external tool was available to the model in an
 * **No credentials in files:** keys are read from environment variables, removed from the sandbox environment,
   and never written to outputs.
 * **Competition data is not in this repository** (`.gitignore` excludes it).
-* **No hand-editing of judged output:** dossiers are produced only by `run_review.py`.
+* **No hand-editing of judged output:** dossiers are produced only by `revisar.py`.
 
 ## 8. Dependencies and credits
 

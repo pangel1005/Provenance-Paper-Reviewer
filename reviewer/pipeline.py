@@ -476,7 +476,7 @@ class _Paper:
 
 def text_layer_warning(bundle) -> str:
     """A warning when the main PDF has (almost) no text layer - a scanned paper. Its text cannot be read or quoted,
-    so citations into it cannot be verified (no OCR engine is used). Same threshold as `run_review.py --check`."""
+    so citations into it cannot be verified (no OCR engine is used). Same threshold as `revisar.py --check`."""
     doc = getattr(bundle, "main_pdf", None)
     pages = list(getattr(doc, "pages", []) or [])
     if not pages:

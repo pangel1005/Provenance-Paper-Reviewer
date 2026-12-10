@@ -80,13 +80,13 @@ page with the passage highlighted, the table rows with the cited cell, or the re
 marked, so a judge can check any finding in seconds. An *Annotated PDF* view puts the review's notes in the margin
 beside the passages they cite. A chart gives one block per claim (height: verified quotes behind it; colour: its
 label), and every block opens its source. The page reads in English or Spanish. For a live demonstration,
-`launcher.py` serves the same page with an *Upload papers* button: drop a PDF or a folder, and each dossier appears
+`demo.py` serves the same page with an *Upload papers* button: drop a PDF or a folder, and each dossier appears
 as soon as it is written.
 
 ## Design decisions
 
 * **Python instead of "reasoning" about numbers**: LLMs make arithmetic mistakes; code does not.
-* **One command** (`python run_review.py --collection ... --out ...`), no manual steps. With `--check`, judges can
+* **One command** (`python revisar.py --collection ... --out ...`), no manual steps. With `--check`, judges can
   confirm in about 20 s, without a key, that the system reads every file of their collection.
 * **Low cost and time.** One cheap model (Claude Haiku 5.5) for every stage; medium thinking for the final review,
   low for intermediate steps. All papers run in parallel; the paper prefix is prompt-cached, and each Excel sheet is

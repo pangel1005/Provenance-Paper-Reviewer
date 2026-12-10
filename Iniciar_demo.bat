@@ -23,5 +23,5 @@ if errorlevel 1 (
 )
 :run
 echo  Abriendo Provenance en el navegador: http://127.0.0.1:8770  (cierra esta ventana para detenerlo)
-".venv\Scripts\python.exe" launcher.py %*
+".venv\Scripts\python.exe" demo.py %*
 if errorlevel 1 pause

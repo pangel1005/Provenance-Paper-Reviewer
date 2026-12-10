@@ -22,6 +22,31 @@ elimina; nunca se muestra.
 contra de esa afirmación. En artículos publicados y revisados, la mayoría de las afirmaciones se sostienen. Un
 revisor que contradice todo no es estricto: se equivoca. La medida de acierto es la prueba de errores sembrados.
 
+## Qué hay en este repositorio
+
+**Para usarlo solo hacen falta dos archivos:**
+
+| Archivo | Qué hace | Cómo se usa |
+|---|---|---|
+| `revisar.py` | **Revisa los artículos.** Es el programa principal: lee cada artículo con sus datos, rehace los análisis y escribe los dossiers y la página de resultados. | `python revisar.py --collection AI_Robotix_Hackathon_Papers --out outputs` |
+| `demo.py` | **Abre la página de demo** en el navegador: subes los artículos, eliges el modelo, pulsas un botón y ves los resultados. Por dentro corre `revisar.py`. | `python demo.py` |
+| `Iniciar_demo.bat` | Lo mismo que `demo.py`, con **doble clic en Windows**. La primera vez instala todo solo. | doble clic |
+
+**El resto:**
+
+| Archivo o carpeta | Qué es |
+|---|---|
+| `reviewer/` | el código del revisor, un archivo por tarea (detalle más abajo) |
+| `resultados/` | las cifras medidas de cada prueba: tiempo, costo, etiquetas y errores encontrados por cada modelo |
+| `evaluation/` | la prueba de errores sembrados: los errores que metimos en copias de los artículos y el script que los puntúa |
+| `tests/` | 40 pruebas automáticas que no necesitan clave, datos ni internet: `python tests/test_offline.py` |
+| `notebooks/` | la misma revisión desde un notebook de Kaggle o Colab |
+| `docs/` | el writeup (español e inglés) y la documentación técnica |
+| `requirements.txt` | la lista de librerías que instala `pip install -r requirements.txt` |
+| `Dockerfile`, `.dockerignore` | opcional: para correrlo dentro de un contenedor Docker |
+| `LICENSE` | licencia MIT: se puede usar y modificar libremente |
+| `.gitignore`, `.gitattributes` | configuración de Git (qué no se sube, finales de línea); no hay que tocarlos |
+
 ## Cómo probarlo
 
 Antes de empezar, descarga los artículos del concurso. No están en este repositorio, porque las reglas no permiten
@@ -70,7 +95,7 @@ pip install -r requirements.txt
 **3. Prueba gratis, sin clave** (20 segundos):
 
 ```bash
-python run_review.py --collection AI_Robotix_Hackathon_Papers --check
+python revisar.py --collection AI_Robotix_Hackathon_Papers --check
 ```
 
 **4. Pon una clave** de cualquiera de estos tres proveedores:
@@ -84,12 +109,12 @@ python run_review.py --collection AI_Robotix_Hackathon_Papers --check
 **5. Corre la revisión** (2 minutos y unos $0.22 para 5 artículos con Claude):
 
 ```bash
-python run_review.py --collection AI_Robotix_Hackathon_Papers
+python revisar.py --collection AI_Robotix_Hackathon_Papers
 ```
 
 Para tener los dossiers en español, añade `--lang es`.
 
-**6. Mira los resultados:** abre `outputs/index.html` en el navegador, o corre `python launcher.py` para la página de
+**6. Mira los resultados:** abre `outputs/index.html` en el navegador, o corre `python demo.py` para la página de
 Provenance. Haz clic en cualquier cita y verás la frase resaltada en el PDF, la celda en la tabla o la línea del
 script. En `outputs/` están también el dossier de cada artículo (`<artículo>/dossier.md`), el resumen de la colección
 (`collection_summary.md`) y el tiempo y costo (`run_report.json`).
@@ -100,14 +125,14 @@ La entrega en Kaggle trae adjunta nuestra ejecución grabada (`Provenance_record
 la carpeta del proyecto y corre:
 
 ```bash
-python run_review.py --collection AI_Robotix_Hackathon_Papers --replay recorded_run
+python revisar.py --collection AI_Robotix_Hackathon_Papers --replay recorded_run
 ```
 
 En 40 segundos, sin clave, repite la revisión completa con las respuestas grabadas del modelo y deja la página de
 resultados en `outputs/`. Para revisar cada cita de nuevo, sin ningún modelo:
 
 ```bash
-python run_review.py --collection AI_Robotix_Hackathon_Papers --audit
+python revisar.py --collection AI_Robotix_Hackathon_Papers --audit
 ```
 
 Si instalaste con la opción A, abre una terminal en la carpeta del proyecto y escribe `.venv\Scripts\python` en lugar
@@ -144,12 +169,12 @@ Las siete secciones requeridas, en este orden:
 6. **Preguntas para los autores.**
 7. **Recomendación**, con su confianza.
 
-## Estructura del repositorio
+## El código por dentro
 
 | Carpeta o archivo | Qué es |
 |---|---|
-| `run_review.py` | el comando principal (el que corren los jueces) |
-| `launcher.py`, `Iniciar_demo.bat` | la página de demo, opcional: el mismo proceso, lanzado desde el navegador |
+| `revisar.py` | el comando principal (el que corren los jueces) |
+| `demo.py`, `Iniciar_demo.bat` | la página de demo, opcional: el mismo proceso, lanzado desde el navegador |
 | `reviewer/` | el revisor, un archivo por tarea: lectura (`ingest.py`), chequeos numéricos (`checks.py`), recursos citados (`resources.py`), el flujo de cada artículo (`pipeline.py`), clientes de modelos (`llm.py` Claude, `openai_llm.py` GPT, `gemini_llm.py` Gemini), entorno aislado (`sandbox.py`), verificación de citas (`locate.py`), auditoría sin modelo (`audit.py`), grabar y repetir (`recording.py`), dossiers (`render.py`), resumen de colección (`collection.py`) y la página de resultados (`viewer.py`) |
 | `tests/` | 40 tests sin clave, sin datos y sin red: `python tests/test_offline.py` |
 | `notebooks/` | la misma ejecución desde un notebook (Kaggle, Colab, Jupyter) |
@@ -169,7 +194,7 @@ Las siete secciones requeridas, en este orden:
   `gemini-3.5-flash` como alternativas.
 * **Sin claves en archivos:** se leen del entorno y nunca se escriben en los resultados.
 * **Los datos de la competición no están en este repositorio** (`.gitignore` los excluye).
-* **Sin edición a mano** de los resultados: los dossiers los escribe solo `run_review.py`.
+* **Sin edición a mano** de los resultados: los dossiers los escribe solo `revisar.py`.
 * **Licencia MIT**, aprobada por la OSI y compatible con uso comercial.
 
 La tabla completa de requisitos está en la [sección 7](docs/TECHNICAL.md#7-competition-rules-compliance).

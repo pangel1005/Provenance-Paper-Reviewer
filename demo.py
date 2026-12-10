@@ -1,17 +1,17 @@
 #!/usr/bin/env python
 """One page for the demo: the review dossiers and the button that makes them.
 
-    python launcher.py                     # opens http://127.0.0.1:8770 in the browser
-    python launcher.py --collection PATH --key-file PATH --port 8770 --no-browser
+    python demo.py                     # opens http://127.0.0.1:8770 in the browser
+    python demo.py --collection PATH --key-file PATH --port 8770 --no-browser
 
 The page is the offline viewer (reviewer/viewer.py) showing the latest run in outputs/, with a "New review" button
-that runs run_review.py on the papers and the engine picked there. While a run goes on, the same page fills in:
+that runs revisar.py on the papers and the engine picked there. While a run goes on, the same page fills in:
 each paper's four stages advance live, and each dossier joins the charts and the tabs the moment it is written.
 Earlier runs open in place. The page is in Spanish or English (switch at the top); a run started on the Spanish page
-writes its dossiers in Spanish (run_review.py --lang es).
+writes its dossiers in Spanish (revisar.py --lang es).
 
 Only this computer can reach it: the server listens on 127.0.0.1, refuses other host names, and takes actions only
-with a token made at start-up. The launcher itself sends nothing anywhere; the review is run_review.py, unchanged,
+with a token made at start-up. The launcher itself sends nothing anywhere; the review is revisar.py, unchanged,
 with the options picked on the page. An API key comes from the environment (ANTHROPIC_API_KEY, GEMINI_API_KEY) or is
 read from --key-file when a run starts; it goes to that run's process only and is never shown, logged or written.
 """
@@ -131,7 +131,7 @@ def previous_runs(limit: int = 8) -> list[dict]:
 
 
 def same_folder(a, b) -> bool:
-    """Whether two collection paths (absolute, or relative to the project as run_review.py was run) are one folder."""
+    """Whether two collection paths (absolute, or relative to the project as revisar.py was run) are one folder."""
     try:
         pa, pb = Path(a), Path(b)
         return (pa if pa.is_absolute() else ROOT / pa).resolve() == (pb if pb.is_absolute() else ROOT / pb).resolve()
@@ -216,7 +216,7 @@ class Job:
         all_papers = list_papers(collection)
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         out = OUTPUTS / f"demo_{stamp}"
-        cmd = [sys.executable, "-u", str(ROOT / "run_review.py"), "--collection", str(collection), "--out", str(out)]
+        cmd = [sys.executable, "-u", str(ROOT / "revisar.py"), "--collection", str(collection), "--out", str(out)]
         if papers and sorted(papers) != sorted(all_papers):
             cmd += ["--papers", *papers]
         env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")

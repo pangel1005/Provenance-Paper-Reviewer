@@ -498,7 +498,7 @@ def test_wrong_key_stops_the_run_early():
     import threading
     from http.server import BaseHTTPRequestHandler, HTTPServer
 
-    import run_review
+    import revisar
     status = {"code": 401}
 
     class H(BaseHTTPRequestHandler):
@@ -521,9 +521,9 @@ def test_wrong_key_stops_the_run_early():
     old = {k: os.environ.get(k) for k in ("ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY")}
     os.environ.update(ANTHROPIC_BASE_URL=f"http://127.0.0.1:{srv.server_port}", ANTHROPIC_API_KEY="stub")
     try:
-        assert "AuthenticationError" in (run_review.check_access(["claude-haiku-5-5"]) or "")
+        assert "AuthenticationError" in (revisar.check_access(["claude-haiku-5-5"]) or "")
         status["code"] = 200
-        assert run_review.check_access(["claude-haiku-5-5", None]) is None
+        assert revisar.check_access(["claude-haiku-5-5", None]) is None
     finally:
         srv.shutdown()
         for k, v in old.items():
@@ -679,12 +679,12 @@ def test_the_final_review_is_written_in_two_parallel_parts_and_joined():
 
 
 def test_the_notebook_is_valid_and_runs_the_same_command():
-    """notebooks/provenance_review.ipynb is valid JSON, every code cell compiles, and it runs run_review.py."""
+    """notebooks/provenance_review.ipynb is valid JSON, every code cell compiles, and it runs revisar.py."""
     nb = json.loads((Path(__file__).resolve().parents[1] / "notebooks" / "provenance_review.ipynb").read_text(encoding="utf-8"))
     code = ["".join(c["source"]) for c in nb["cells"] if c["cell_type"] == "code"]
     for i, c in enumerate(code):
         compile(c, f"cell-{i}", "exec")
-    assert any('"run_review.py", "--collection"' in c and '"--check"' in c for c in code)
+    assert any('"revisar.py", "--collection"' in c and '"--check"' in c for c in code)
     assert any('"--out"' in c for c in code)
     assert not any("sk-ant" in c for c in code), "no key in the notebook"
 
